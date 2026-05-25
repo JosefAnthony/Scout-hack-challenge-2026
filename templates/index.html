@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Scout</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="container">
+
+    <h1>Scout</h1>
+    <p style="text-align:center;">
+        Generate actionable Wikidata editing tasks for underrepresented knowledge.
+    </p>
+
+    <!-- ================= CAMPAIGNS ================= -->
+    <h2>Campaigns</h2>
+    <div id="campaigns"></div>
+
+    <hr>
+
+    <!-- ================= FILTER FORM ================= -->
+    <h2>🎯 Custom Task Generator</h2>
+
+    <form id="taskForm">
+
+        <select id="country">
+            <option value="nigeria">Nigeria</option>
+            <option value="ghana">Ghana</option>
+            <option value="kenya">Kenya</option>
+            <option value="southafrica">South Africa</option>
+        </select>
+
+        <select id="topic">
+            <option value="musicians">Musicians</option>
+            <option value="writers">Writers</option>
+            <option value="politicians">Politicians</option>
+            <option value="actors">Actors</option>
+        </select>
+
+        <select id="type">
+            <option value="missing_birthdate">Missing Birthdate</option>
+            <option value="missing_genre">Missing Genre</option>
+            <!-- <option value="missing_reference">Missing References</option>
+            <option value="missing_description">Missing Description</option> -->
+        </select>
+
+        <button type="submit">Generate Tasks</button>
+    </form>
+
+    <!-- ================= RESULTS ================= -->
+    <div id="results"></div>
+
+</div>
+
+<script>
+let currentTasks = [];
+
+// ================= LOAD CAMPAIGNS =================
+async function loadCampaigns() {
+    try {
+        const res = await fetch('/api/tasks/campaigns');
+        const campaigns = await res.json();
+
+        const container = document.getElementById("campaigns");
+        container.innerHTML = "";
+
+        campaigns.forEach(c => {
+            const btn = document.createElement("button");
+            btn.innerText = c.name;
+            btn.onclick = () => runCampaign(c.id);
+            btn.style.margin = "5px";
+
+            container.appendChild(btn);
+        });
+
+    } catch (err) {
+        console.error("Failed to load campaigns", err);
+    }
+}
+
+// ================= RUN CAMPAIGN =================
+async function runCampaign(id) {
+    const resultsDiv = document.getElementById("results");
+    resultsDiv.innerHTML = "⏳ Loading campaign...";
+
+    try {
+        const res = await fetch(`/api/tasks/campaign/${id}`);
+        const data = await res.json();
+
+        currentTasks = data;
+
+        if (data.length === 0) {
+            resultsDiv.innerHTML = "⚠️ No tasks found.";
+            return;
+        }
+
+        resultsDiv.innerHTML = `
+            <h2>Campaign Tasks</h2>
+            <button onclick="downloadCSV()">⬇ Export CSV</button>
+        `;
+
+        renderTasks(data);
+
+    } catch (err) {
+        resultsDiv.innerHTML = "❌ Failed to load campaign.";
+        console.error(err);
+    }
+}
+
+// ================= FORM SUBMIT =================
+document.getElementById("taskForm").addEventListener("submit", async function(e) {
+    e.preventDefault();
+
+    const country = document.getElementById("country").value;
+    const topic = document.getElementById("topic").value;
+    const type = document.getElementById("type").value;
+
+    const resultsDiv = document.getElementById("results");
+    resultsDiv.innerHTML = "⏳ Loading tasks...";
+
+    try {
+        const res = await fetch(`/api/tasks/?country=${country}&topic=${topic}&type=${type}`);
+        const data = await res.json();
+
+        currentTasks = data;
+
+        if (data.length === 0) {
+            resultsDiv.innerHTML = "⚠️ No tasks found.";
+            return;
+        }
+
+        resultsDiv.innerHTML = `
+            <h2>Generated Tasks</h2>
+            <button onclick="downloadCSV()">⬇ Export CSV</button>
+        `;
+
+        renderTasks(data);
+
+    } catch (err) {
+        resultsDiv.innerHTML = "❌ Error loading tasks.";
+        console.error(err);
+    }
+});
+
+// ================= RENDER TASKS =================
+function renderTasks(tasks) {
+    const resultsDiv = document.getElementById("results");
+
+    tasks.forEach(task => {
+        const div = document.createElement("div");
+        div.className = "card";
+
+        div.innerHTML = `
+            <h3>${task.label}</h3>
+
+            <p><b>QID:</b> ${task.qid}</p>
+
+            <p>📌 <b>Issue:</b> ${task.message}</p>
+
+            <p>🛠 <b>What to do:</b> ${task.action}</p>
+
+            <p>🏷 <b>Property:</b> ${task.property}</p>
+
+            <span class="badge">${task.difficulty}</span>
+
+            <br><br>
+
+            <a href="${task.wikidataUrl}" target="_blank">
+                🔗 Edit on Wikidata
+            </a>
+        `;
+
+        resultsDiv.appendChild(div);
+    });
+}
+
+// ================= EXPORT CSV =================
+function downloadCSV() {
+    if (!currentTasks.length) return;
+
+    let csv = "QID,Label,Issue,Action,Property,Difficulty,URL\n";
+
+    currentTasks.forEach(task => {
+        csv += `${task.qid},"${task.label}","${task.message}","${task.action}","${task.property}",${task.difficulty},${task.wikidataUrl}\n`;
+    });
+
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = window.URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "wikidata_tasks.csv";
+    a.click();
+}
+
+// ================= INIT =================
+loadCampaigns();
+</script>
+
+</body>
+</html>
