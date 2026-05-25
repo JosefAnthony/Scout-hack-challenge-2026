@@ -1,0 +1,6 @@
+version: v1
+build:
+  builder: heroku/buildpacks
+deploy:
+  web:
+    port: 8000
