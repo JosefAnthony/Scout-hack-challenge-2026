@@ -1,7 +1,19 @@
-import requests
+import logging
 import time
 
+import requests
+
+logger = logging.getLogger(__name__)
+
+
+class FetchError(Exception):
+    """Raised when the Wikidata Query Service could not be queried successfully."""
+
+
 def run_query(query):
+
+    if not query or not query.strip():
+        raise FetchError("Empty SPARQL query")
 
     url = "https://query.wikidata.org/sparql"
 
@@ -26,37 +38,44 @@ def run_query(query):
             # ================= SUCCESS =================
             if response.status_code == 200:
 
-                data = response.json()
+                try:
+                    data = response.json()
+                except ValueError as e:
+                    raise FetchError(f"Malformed JSON response from WDQS: {e}")
 
-                return data["results"]["bindings"]
+                try:
+                    return data["results"]["bindings"]
+                except (KeyError, TypeError) as e:
+                    raise FetchError(f"Unexpected WDQS response shape: {e}")
 
-            # ================= HANDLE RATE LIMITS =================
+            # ================= RATE LIMITS / TRANSIENT SERVER ERRORS =================
             if response.status_code in [429, 502, 503]:
 
                 wait_time = 5 * (attempt + 1)
 
-                print(f"SPARQL ERROR: {response.status_code}")
-                print(f"Retrying in {wait_time} seconds...")
+                logger.warning(
+                    "SPARQL error %s — retrying in %ss (attempt %s/%s)",
+                    response.status_code, wait_time, attempt + 1, retries
+                )
 
                 time.sleep(wait_time)
 
                 continue
 
-            # ================= OTHER ERRORS =================
-            print("SPARQL ERROR:", response.status_code)
-            print(response.text[:300])
+            # ================= PERMANENT ERRORS (malformed query etc.) =================
+            raise FetchError(
+                f"SPARQL error {response.status_code}: {response.text[:200]}"
+            )
 
-            return []
-
-        except Exception as e:
+        except requests.RequestException as e:
 
             wait_time = 5 * (attempt + 1)
 
-            print("Fetch error:", e)
-            print(f"Retrying in {wait_time} seconds...")
+            logger.warning(
+                "Fetch error: %s — retrying in %ss (attempt %s/%s)",
+                e, wait_time, attempt + 1, retries
+            )
 
             time.sleep(wait_time)
 
-    print("All retries failed.")
-
-    return []
+    raise FetchError("All retries failed — Wikidata Query Service is unreachable")

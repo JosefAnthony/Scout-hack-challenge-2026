@@ -1,0 +1,272 @@
+[
+  {
+    "qid": "Q262",
+    "name": "Algeria",
+    "iso2": "DZ"
+  },
+  {
+    "qid": "Q916",
+    "name": "Angola",
+    "iso2": "AO"
+  },
+  {
+    "qid": "Q962",
+    "name": "Benin",
+    "iso2": "BJ"
+  },
+  {
+    "qid": "Q963",
+    "name": "Botswana",
+    "iso2": "BW"
+  },
+  {
+    "qid": "Q965",
+    "name": "Burkina Faso",
+    "iso2": "BF"
+  },
+  {
+    "qid": "Q967",
+    "name": "Burundi",
+    "iso2": "BI"
+  },
+  {
+    "qid": "Q1009",
+    "name": "Cameroon",
+    "iso2": "CM"
+  },
+  {
+    "qid": "Q1011",
+    "name": "Cape Verde",
+    "iso2": "CV"
+  },
+  {
+    "qid": "Q929",
+    "name": "Central African Republic",
+    "iso2": "CF"
+  },
+  {
+    "qid": "Q657",
+    "name": "Chad",
+    "iso2": "TD"
+  },
+  {
+    "qid": "Q970",
+    "name": "Comoros",
+    "iso2": "KM"
+  },
+  {
+    "qid": "Q974",
+    "name": "Democratic Republic of the Congo",
+    "iso2": "CD"
+  },
+  {
+    "qid": "Q977",
+    "name": "Djibouti",
+    "iso2": "DJ"
+  },
+  {
+    "qid": "Q79",
+    "name": "Egypt",
+    "iso2": "EG"
+  },
+  {
+    "qid": "Q983",
+    "name": "Equatorial Guinea",
+    "iso2": "GQ"
+  },
+  {
+    "qid": "Q986",
+    "name": "Eritrea",
+    "iso2": "ER"
+  },
+  {
+    "qid": "Q1050",
+    "name": "Eswatini",
+    "iso2": "SZ"
+  },
+  {
+    "qid": "Q115",
+    "name": "Ethiopia",
+    "iso2": "ET"
+  },
+  {
+    "qid": "Q1000",
+    "name": "Gabon",
+    "iso2": "GA"
+  },
+  {
+    "qid": "Q117",
+    "name": "Ghana",
+    "iso2": "GH"
+  },
+  {
+    "qid": "Q1006",
+    "name": "Guinea",
+    "iso2": "GN"
+  },
+  {
+    "qid": "Q1007",
+    "name": "Guinea-Bissau",
+    "iso2": "GW"
+  },
+  {
+    "qid": "Q1008",
+    "name": "Ivory Coast",
+    "iso2": "CI"
+  },
+  {
+    "qid": "Q114",
+    "name": "Kenya",
+    "iso2": "KE"
+  },
+  {
+    "qid": "Q1013",
+    "name": "Lesotho",
+    "iso2": "LS"
+  },
+  {
+    "qid": "Q1014",
+    "name": "Liberia",
+    "iso2": "LR"
+  },
+  {
+    "qid": "Q1016",
+    "name": "Libya",
+    "iso2": "LY"
+  },
+  {
+    "qid": "Q1019",
+    "name": "Madagascar",
+    "iso2": "MG"
+  },
+  {
+    "qid": "Q1020",
+    "name": "Malawi",
+    "iso2": "MW"
+  },
+  {
+    "qid": "Q912",
+    "name": "Mali",
+    "iso2": "ML"
+  },
+  {
+    "qid": "Q1025",
+    "name": "Mauritania",
+    "iso2": "MR"
+  },
+  {
+    "qid": "Q1027",
+    "name": "Mauritius",
+    "iso2": "MU"
+  },
+  {
+    "qid": "Q1028",
+    "name": "Morocco",
+    "iso2": "MA"
+  },
+  {
+    "qid": "Q1029",
+    "name": "Mozambique",
+    "iso2": "MZ"
+  },
+  {
+    "qid": "Q1030",
+    "name": "Namibia",
+    "iso2": "NA"
+  },
+  {
+    "qid": "Q1032",
+    "name": "Niger",
+    "iso2": "NE"
+  },
+  {
+    "qid": "Q1033",
+    "name": "Nigeria",
+    "iso2": "NG"
+  },
+  {
+    "qid": "Q971",
+    "name": "Republic of the Congo",
+    "iso2": "CG"
+  },
+  {
+    "qid": "Q1037",
+    "name": "Rwanda",
+    "iso2": "RW"
+  },
+  {
+    "qid": "Q1041",
+    "name": "Senegal",
+    "iso2": "SN"
+  },
+  {
+    "qid": "Q1042",
+    "name": "Seychelles",
+    "iso2": "SC"
+  },
+  {
+    "qid": "Q1044",
+    "name": "Sierra Leone",
+    "iso2": "SL"
+  },
+  {
+    "qid": "Q1045",
+    "name": "Somalia",
+    "iso2": "SO"
+  },
+  {
+    "qid": "Q258",
+    "name": "South Africa",
+    "iso2": "ZA"
+  },
+  {
+    "qid": "Q958",
+    "name": "South Sudan",
+    "iso2": "SS"
+  },
+  {
+    "qid": "Q1049",
+    "name": "Sudan",
+    "iso2": "SD"
+  },
+  {
+    "qid": "Q1039",
+    "name": "São Tomé and Príncipe",
+    "iso2": "ST"
+  },
+  {
+    "qid": "Q924",
+    "name": "Tanzania",
+    "iso2": "TZ"
+  },
+  {
+    "qid": "Q1005",
+    "name": "The Gambia",
+    "iso2": "GM"
+  },
+  {
+    "qid": "Q945",
+    "name": "Togo",
+    "iso2": "TG"
+  },
+  {
+    "qid": "Q948",
+    "name": "Tunisia",
+    "iso2": "TN"
+  },
+  {
+    "qid": "Q1036",
+    "name": "Uganda",
+    "iso2": "UG"
+  },
+  {
+    "qid": "Q953",
+    "name": "Zambia",
+    "iso2": "ZM"
+  },
+  {
+    "qid": "Q954",
+    "name": "Zimbabwe",
+    "iso2": "ZW"
+  }
+]

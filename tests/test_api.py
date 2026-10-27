@@ -1,0 +1,253 @@
+import pytest
+
+from routes import tasks as tasks_routes
+from services.cache_service import save_tasks
+from utils.fetcher import FetchError
+
+
+def make_task(qid="Q1", label="Test Person", difficulty="beginner", **overrides):
+    task = {
+        "qid": qid,
+        "label": label,
+        "country": "Nigeria",
+        "topic": "musicians",
+        "taskType": "missing_birthdate",
+        "message": "Missing date of birth",
+        "action": "Find and add a valid birth date",
+        "property": "Date of Birth (P569)",
+        "wikidataUrl": f"http://www.wikidata.org/entity/{qid}",
+        "difficulty": difficulty,
+        "hint": "try obituaries",
+        "fetchedAt": None,
+    }
+    task.update(overrides)
+    return task
+
+
+@pytest.fixture
+def client(temp_db):
+    import app as flask_app
+    flask_app.app.config["TESTING"] = True
+    with flask_app.app.test_client() as c:
+        yield c
+
+
+# ================= COUNTRIES ENDPOINT =================
+
+def test_countries_returns_seed_with_africa_first(client):
+
+    res = client.get("/api/tasks/countries")
+    body = res.get_json()
+
+    assert res.status_code == 200
+    assert isinstance(body, list)
+    assert body[0]["qid"] == "Q15"
+    assert any(c["qid"] == "Q1033" and c["iso2"] == "NG" for c in body)
+
+
+# ================= TASKS ENDPOINT — FORMAT =================
+
+def test_tasks_returns_array_for_backward_compatibility(client, temp_db):
+
+    save_tasks([make_task()])
+
+    res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate")
+    body = res.get_json()
+
+    assert res.status_code == 200
+    assert isinstance(body, list)
+    assert len(body) == 1
+    assert body[0]["qid"] == "Q1"
+    assert body[0]["hint"] is not None
+    assert "fetchedAt" in body[0]
+
+
+def test_tasks_meta_response(client, temp_db):
+
+    save_tasks([make_task(qid=f"Q{i}") for i in range(25)])
+
+    res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&meta=1")
+    body = res.get_json()
+
+    assert res.status_code == 200
+    assert isinstance(body, dict)
+    assert body["total"] == 25
+    assert body["limit"] == 20
+    assert body["offset"] == 0
+    assert len(body["tasks"]) == 20
+
+
+def test_tasks_pagination(client, temp_db):
+
+    save_tasks([make_task(qid=f"Q{i}") for i in range(25)])
+
+    res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&meta=1&limit=10&offset=20")
+    body = res.get_json()
+
+    assert len(body["tasks"]) == 5
+    assert body["offset"] == 20
+
+
+def test_tasks_difficulty_filter(client, temp_db):
+
+    save_tasks([
+        make_task(qid="Q1", difficulty="beginner"),
+        make_task(qid="Q2", difficulty="intermediate"),
+    ])
+
+    res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&difficulty=beginner")
+    body = res.get_json()
+
+    assert len(body) == 1
+    assert body[0]["difficulty"] == "beginner"
+
+
+# ================= TASKS ENDPOINT — ERRORS =================
+
+def test_tasks_unknown_country_is_400(client):
+
+    res = client.get("/api/tasks/?country=atlantis")
+
+    assert res.status_code == 400
+    assert "Unknown country" in res.get_json()["error"]
+
+
+def test_tasks_unknown_country_no_trailing_slash(client):
+
+    res = client.get("/api/tasks?country=atlantis")
+
+    assert res.status_code == 400
+
+
+def test_tasks_invalid_difficulty_is_400(client):
+
+    res = client.get("/api/tasks/?difficulty=impossible")
+
+    assert res.status_code == 400
+
+
+def test_tasks_invalid_limit_is_400(client):
+
+    res = client.get("/api/tasks/?limit=9999")
+
+    assert res.status_code == 400
+
+
+def test_tasks_unknown_topic_is_400(client):
+
+    res = client.get("/api/tasks/?topic=chefs")
+
+    assert res.status_code == 400
+
+
+# ================= LIVE QUERIES (mocked WDQS) =================
+
+def test_live_query_fetches_and_caches(client, temp_db, monkeypatch):
+
+    bindings = [{"item": {"value": "http://www.wikidata.org/entity/Q77"},
+                 "itemLabel": {"value": "Mock Person"}}]
+    monkeypatch.setattr(tasks_routes, "run_query", lambda q: bindings)
+
+    res = client.get("/api/tasks/?country=tanzania&topic=writers&type=missing_description&live=1")
+    body = res.get_json()
+
+    assert res.status_code == 200
+    assert len(body) == 1
+    assert body[0]["label"] == "Mock Person"
+    assert body[0]["country"] == "Tanzania"
+
+    cached = client.get("/api/tasks/?country=tanzania&topic=writers&type=missing_description").get_json()
+    assert len(cached) == 1
+
+
+def test_live_failure_is_502(client, monkeypatch):
+
+    def failing(q):
+        raise FetchError("WDQS down")
+
+    monkeypatch.setattr(tasks_routes, "run_query", failing)
+
+    res = client.get("/api/tasks/?country=nigeria&live=1")
+
+    assert res.status_code == 502
+    assert "unavailable" in res.get_json()["error"]
+
+
+def test_default_mode_never_hits_wdqs(client, monkeypatch):
+
+    def failing(q):
+        raise AssertionError("live WDQS query must not happen in cache-only mode")
+
+    monkeypatch.setattr(tasks_routes, "run_query", failing)
+
+    res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate")
+
+    assert res.status_code == 200
+    assert res.get_json() == []
+
+
+# ================= CAMPAIGNS =================
+
+def test_campaigns_list(client):
+
+    res = client.get("/api/tasks/campaigns")
+    body = res.get_json()
+
+    assert res.status_code == 200
+    ids = {c["id"] for c in body}
+    assert "nigerian_musicians" in ids
+    assert "women_in_science" in ids
+
+
+def test_campaign_unknown_is_404(client):
+
+    res = client.get("/api/tasks/campaign/nonexistent")
+
+    assert res.status_code == 404
+
+
+def test_campaign_run_merges_task_types_and_dedupes(client, monkeypatch):
+
+    def fake_run_query(query):
+        if "P136" in query:
+            return [{"item": {"value": "http://www.wikidata.org/entity/Q1"},
+                     "itemLabel": {"value": "Same Person"}}]
+        return [
+            {"item": {"value": "http://www.wikidata.org/entity/Q1"},
+             "itemLabel": {"value": "Same Person"}},
+            {"item": {"value": "http://www.wikidata.org/entity/Q2"},
+             "itemLabel": {"value": "Other Person"}},
+        ]
+
+    monkeypatch.setattr(tasks_routes, "run_query", fake_run_query)
+
+    res = client.get("/api/tasks/campaign/nigerian_musicians")
+    body = res.get_json()
+
+    assert res.status_code == 200
+    qids = [t["qid"] for t in body]
+    q1_tasks = [t for t in body if t["qid"] == "Q1"]
+
+    # Same item may appear once per gap type (item + property + task type dedup)
+    assert len(q1_tasks) == 2
+    assert {t["taskType"] for t in q1_tasks} == {"missing_genre", "missing_birthdate"}
+    assert set(qids) == {"Q1", "Q2"}
+
+
+def test_campaign_wdqs_failure_is_502(client, monkeypatch):
+
+    def failing(q):
+        raise FetchError("WDQS down")
+
+    monkeypatch.setattr(tasks_routes, "run_query", failing)
+
+    res = client.get("/api/tasks/campaign/nigerian_musicians")
+
+    assert res.status_code == 502
+
+
+# ================= HOME PAGE =================
+
+def test_home_page_serves(client):
+    res = client.get("/")
+    assert res.status_code == 200

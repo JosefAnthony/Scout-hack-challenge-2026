@@ -2,60 +2,338 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Scout</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Scout finds gaps in African knowledge on Wikidata and turns them into small, doable editing tasks.">
+    <title>Scout — field guide to Wikidata gaps</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23C6512B'/%3E%3Ccircle cx='16' cy='14' r='7' fill='none' stroke='%23FAF3E7' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='14' r='2.5' fill='%23FAF3E7'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 
-<div class="container">
+<div class="band"></div>
 
-    <h1>Scout</h1>
-    <p style="text-align:center;">
-        Generate actionable Wikidata editing tasks for underrepresented knowledge.
-    </p>
+<header class="site-header">
+    <div class="inner">
+        <a class="logo" href="/">
+            <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+                <rect width="32" height="32" rx="8" class="pin-accent"/>
+                <circle cx="16" cy="14" r="7" fill="none" stroke="#FAF3E7" stroke-width="2.5"/>
+                <circle cx="16" cy="14" r="2.5" fill="#FAF3E7"/>
+            </svg>
+            Scout
+        </a>
+        <nav class="header-links">
+            <a href="#campaigns">Campaigns</a>
+            <a href="#builder">Task generator</a>
+            <a href="https://www.wikidata.org" target="_blank" rel="noopener">Wikidata ↗</a>
+        </nav>
+    </div>
+</header>
+
+<main>
+
+    <!-- ================= HERO ================= -->
+    <section class="hero">
+        <div>
+            <p class="eyebrow">Field guide to Wikidata gaps</p>
+            <h1 class="hero-title">Every gap is a story <em>waiting to be told.</em></h1>
+            <p class="hero-copy">
+                Scout scans Wikidata for African musicians, writers, scientists and
+                public figures whose records are incomplete — no birth date, no
+                description, no sources — and turns each gap into a small, doable edit.
+                Five minutes. One fact. Knowledge made a little more whole.
+            </p>
+            <div class="cta-row">
+                <a class="btn btn-primary" href="#builder">Start scouting ↓</a>
+                <a class="btn btn-ghost" href="#campaigns">Browse campaigns</a>
+            </div>
+        </div>
+
+        <div class="mosaic-wrap" aria-hidden="true">
+            <div class="mosaic">
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled accent"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled leaf"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled sunny"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled leaf"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled accent"></div>
+                <div class="mosaic-cell filled sunny"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled leaf"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled accent"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled sunny"></div>
+                <div class="mosaic-cell filled leaf"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled accent"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled sunny"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell gap"></div>
+                <div class="mosaic-cell filled leaf"></div>
+                <div class="mosaic-cell filled"></div>
+                <div class="mosaic-cell filled accent"></div>
+            </div>
+            <div class="mosaic-legend">
+                <span><i class="legend-dot solid"></i> Documented</span>
+                <span><i class="legend-dot hollow"></i> The gap — that's your task</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- ================= STATS ================= -->
+    <div class="stats">
+        <span class="stat"><strong id="statCountries">…</strong> countries</span>
+        <span class="stat"><strong>6</strong> topics</span>
+        <span class="stat"><strong>4</strong> kinds of gap</span>
+        <span class="stat"><strong>2</strong> difficulty levels</span>
+    </div>
+
+    <!-- ================= HOW IT WORKS ================= -->
+    <div class="how" aria-label="How Scout works">
+        <div class="how-step">
+            <span class="how-num">1</span>
+            <div>
+                <h3>Pick a trail</h3>
+                <p>A country — or all of Africa — and a community of people.</p>
+            </div>
+        </div>
+        <div class="how-step">
+            <span class="how-num">2</span>
+            <div>
+                <h3>Choose your gap</h3>
+                <p>Birth dates, descriptions, genres or missing references.</p>
+            </div>
+        </div>
+        <div class="how-step">
+            <span class="how-num">3</span>
+            <div>
+                <h3>Make the edit</h3>
+                <p>Verify the fact against a reliable source, then add it on Wikidata.</p>
+            </div>
+        </div>
+    </div>
 
     <!-- ================= CAMPAIGNS ================= -->
-    <h2>Campaigns</h2>
-    <div id="campaigns"></div>
+    <section class="section" id="campaigns">
+        <p class="kicker">Curated hunts</p>
+        <h2 class="section-title">Campaigns</h2>
+        <p class="section-sub">
+            Ready-made gap hunts, assembled by the community. Pick one and Scout
+            fetches a fresh task list for you.
+        </p>
+        <div class="campaign-grid" id="campaigns"></div>
+    </section>
 
-    <hr>
+    <!-- ================= BUILDER ================= -->
+    <section class="section" id="builder">
+        <p class="kicker">Your own hunt</p>
+        <h2 class="section-title">Task generator</h2>
+        <p class="section-sub">
+            Combine a country, a topic and the kind of gap you want to close.
+            Scout serves its cached tasks instantly; you can also ask it to
+            query Wikidata live.
+        </p>
 
-    <!-- ================= FILTER FORM ================= -->
-    <h2>🎯 Custom Task Generator</h2>
-
-    <form id="taskForm">
-
-        <select id="country">
-            <option value="nigeria">Nigeria</option>
-            <option value="ghana">Ghana</option>
-            <option value="kenya">Kenya</option>
-            <option value="southafrica">South Africa</option>
-        </select>
-
-        <select id="topic">
-            <option value="musicians">Musicians</option>
-            <option value="writers">Writers</option>
-            <option value="politicians">Politicians</option>
-            <option value="actors">Actors</option>
-        </select>
-
-        <select id="type">
-            <option value="missing_birthdate">Missing Birthdate</option>
-            <option value="missing_genre">Missing Genre</option>
-            <!-- <option value="missing_reference">Missing References</option>
-            <option value="missing_description">Missing Description</option> -->
-        </select>
-
-        <button type="submit">Generate Tasks</button>
-    </form>
+        <form class="builder" id="taskForm">
+            <div class="builder-grid">
+                <div class="field">
+                    <label for="country">Country</label>
+                    <select id="country" name="country">
+                        <option value="" disabled>Loading countries…</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="topic">Topic</label>
+                    <select id="topic" name="topic">
+                        <option value="musicians">Musicians</option>
+                        <option value="writers">Writers</option>
+                        <option value="politicians">Politicians</option>
+                        <option value="actors">Actors</option>
+                        <option value="scientists">Scientists</option>
+                        <option value="women_scientists">Women scientists</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="type">Gap to close</label>
+                    <select id="type" name="type">
+                        <option value="missing_birthdate">Missing birth date</option>
+                        <option value="missing_genre">Missing genre</option>
+                        <option value="missing_description">Missing description</option>
+                        <option value="missing_reference">Missing references</option>
+                    </select>
+                </div>
+                <button class="btn btn-primary" type="submit" id="generateBtn">Scout tasks 🔍</button>
+            </div>
+        </form>
+    </section>
 
     <!-- ================= RESULTS ================= -->
-    <div id="results"></div>
+    <section class="section" id="results" aria-live="polite">
+        <div class="results-head" id="resultsHead" hidden>
+            <h2 class="results-title" id="resultsTitle">Tasks</h2>
+            <span class="count-chip" id="countChip">0</span>
+            <div class="filter-chips" id="filterChips">
+                <button class="chip-btn active" data-diff="all" type="button">All</button>
+                <button class="chip-btn" data-diff="beginner" type="button">Beginner</button>
+                <button class="chip-btn" data-diff="intermediate" type="button">Intermediate</button>
+            </div>
+            <button class="btn btn-ghost" type="button" id="resetBtn" title="Reset all filters">↺ Reset</button>
+            <button class="btn btn-ghost" type="button" onclick="downloadCSV()">⬇ Export CSV</button>
+        </div>
 
-</div>
+        <div class="task-grid" id="taskGrid"></div>
+
+        <div class="load-more" id="loadMore" hidden>
+            <button class="btn btn-ghost" type="button" id="loadMoreBtn">Load more tasks ↓</button>
+        </div>
+
+        <div class="state" id="loadingState">
+            <div class="state-icon">🧭</div>
+            <h3 class="state-title">On the trail…</h3>
+            <p>Scouting Wikidata for incomplete records.</p>
+        </div>
+
+        <div class="state" id="emptyState">
+            <div class="state-icon">🎉</div>
+            <h3 class="state-title">Nothing in the cache for this hunt</h3>
+            <p>Either this trail is already well documented, or Scout hasn't cached it yet.</p>
+            <button class="btn btn-primary" type="button" id="liveBtn">Fetch live from Wikidata 🔍</button>
+        </div>
+
+        <div class="state" id="errorState">
+            <div class="state-icon">⚠️</div>
+            <h3 class="state-title">The trail went cold</h3>
+            <p id="errorMessage">Something went wrong while fetching tasks. Please try again.</p>
+            <button class="btn btn-ghost" type="button" id="retryBtn">Try again ↺</button>
+        </div>
+    </section>
+
+</main>
+
+<footer class="site-footer">
+    <div class="band band-thin"></div>
+    <div class="inner">
+        <span class="footer-mark">Scout</span>
+        <span>A community field tool for closing knowledge gaps about Africa.</span>
+        <span>Data from the <a href="https://www.wikidata.org" target="_blank" rel="noopener">Wikidata</a> Query Service.</span>
+    </div>
+</footer>
 
 <script>
 let currentTasks = [];
+let currentFilter = "all";
+let lastRequest = null;
+let paging = { offset: 0, limit: 20, total: 0 };
+
+const TASK_TYPE_LABELS = {
+    missing_birthdate: "Missing birth date",
+    missing_genre: "Missing genre",
+    missing_description: "Missing description",
+    missing_reference: "Missing references"
+};
+
+const FALLBACK_COUNTRIES = [
+    { qid: "Q1033", name: "Nigeria", iso2: "NG" },
+    { qid: "Q117", name: "Ghana", iso2: "GH" },
+    { qid: "Q114", name: "Kenya", iso2: "KE" }
+];
+
+// ================= HELPERS =================
+function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+}
+
+function flagEmoji(iso2) {
+    if (!iso2 || iso2.length !== 2) return "";
+    return String.fromCodePoint(...[...iso2.toUpperCase()].map(c => 127397 + c.charCodeAt()));
+}
+
+function formatDate(iso) {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (isNaN(d)) return null;
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function setState(state) {
+    document.getElementById("loadingState").classList.toggle("show", state === "loading");
+    document.getElementById("emptyState").classList.toggle("show", state === "empty");
+    document.getElementById("errorState").classList.toggle("show", state === "error");
+}
+
+function hideResultsHead() {
+    document.getElementById("resultsHead").hidden = true;
+}
+
+function showResultsHead() {
+    document.getElementById("resultsHead").hidden = false;
+}
+
+function showSkeletons(count = 6) {
+    setState("loading");
+    hideResultsHead();
+    const grid = document.getElementById("taskGrid");
+    grid.innerHTML = "";
+    for (let i = 0; i < count; i++) {
+        const card = document.createElement("div");
+        card.className = "skeleton-card";
+        card.innerHTML =
+            '<div class="sk-line title"></div>' +
+            '<div class="sk-line w40"></div>' +
+            '<div class="sk-line w80"></div>' +
+            '<div class="sk-line w80"></div>';
+        grid.appendChild(card);
+    }
+}
+
+// ================= COUNTRY DROPDOWN =================
+async function loadCountries() {
+    const select = document.getElementById("country");
+    let countries;
+
+    try {
+        const res = await fetch('/api/tasks/countries');
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data) || data.length === 0) throw new Error("bad response");
+        countries = data;
+    } catch (err) {
+        console.error("Country API failed, using fallback list", err);
+        countries = FALLBACK_COUNTRIES;
+    }
+
+    document.getElementById("statCountries").textContent = countries.length;
+
+    select.innerHTML = "";
+
+    countries.forEach(c => {
+        const option = document.createElement("option");
+        option.value = c.qid;
+        option.textContent = `${flagEmoji(c.iso2) || "🏳"} ${c.name}`.trim();
+        select.appendChild(option);
+    });
+
+    const nigeria = select.querySelector('option[value="Q1033"]') || select.querySelector("option");
+    if (nigeria) nigeria.selected = true;
+}
 
 // ================= LOAD CAMPAIGNS =================
 async function loadCampaigns() {
@@ -68,10 +346,18 @@ async function loadCampaigns() {
 
         campaigns.forEach(c => {
             const btn = document.createElement("button");
-            btn.innerText = c.name;
-            btn.onclick = () => runCampaign(c.id);
-            btn.style.margin = "5px";
-
+            btn.className = "campaign-card";
+            btn.type = "button";
+            btn.innerHTML = `
+                <span class="campaign-emoji">${esc(c.name.split(" ")[0])}</span>
+                <h3 class="campaign-name">${esc(c.name.replace(/^\S+\s/, ""))}</h3>
+                <div class="chips">
+                    <span class="chip">${esc(c.country)}</span>
+                    <span class="chip">${esc(c.topic).replace(/_/g, " ")}</span>
+                </div>
+                <span class="campaign-scan">Run this hunt →</span>
+            `;
+            btn.addEventListener("click", () => runCampaign(c.id, btn));
             container.appendChild(btn);
         });
 
@@ -81,121 +367,264 @@ async function loadCampaigns() {
 }
 
 // ================= RUN CAMPAIGN =================
-async function runCampaign(id) {
-    const resultsDiv = document.getElementById("results");
-    resultsDiv.innerHTML = "⏳ Loading campaign...";
+async function runCampaign(id, cardBtn) {
+    const scanLabel = cardBtn ? cardBtn.querySelector(".campaign-scan") : null;
+    const originalText = scanLabel ? scanLabel.textContent : "";
 
-    try {
-        const res = await fetch(`/api/tasks/campaign/${id}`);
-        const data = await res.json();
+    if (scanLabel) { scanLabel.textContent = "Scouting…"; cardBtn.disabled = true; }
 
-        currentTasks = data;
+    document.getElementById("resultsTitle").textContent = "Campaign tasks";
+    lastRequest = null;
 
-        if (data.length === 0) {
-            resultsDiv.innerHTML = "⚠️ No tasks found.";
-            return;
-        }
+    await fetchUrl(`/api/tasks/campaign/${id}`, { fromCacheOnly: false });
 
-        resultsDiv.innerHTML = `
-            <h2>Campaign Tasks</h2>
-            <button onclick="downloadCSV()">⬇ Export CSV</button>
-        `;
-
-        renderTasks(data);
-
-    } catch (err) {
-        resultsDiv.innerHTML = "❌ Failed to load campaign.";
-        console.error(err);
-    }
+    if (scanLabel) { scanLabel.textContent = originalText; cardBtn.disabled = false; }
 }
 
 // ================= FORM SUBMIT =================
-document.getElementById("taskForm").addEventListener("submit", async function(e) {
+document.getElementById("taskForm").addEventListener("submit", function (e) {
     e.preventDefault();
+    document.getElementById("resultsTitle").textContent = "Scouted tasks";
+    fetchFormTasks(false, true);
+});
 
+document.getElementById("liveBtn").addEventListener("click", () => fetchFormTasks(true, true));
+document.getElementById("retryBtn").addEventListener("click", () => {
+    if (lastRequest) {
+        fetchUrl(lastRequest.url, { live: lastRequest.live });
+    } else {
+        fetchFormTasks(false, true);
+    }
+});
+
+function fetchFormTasks(live) {
     const country = document.getElementById("country").value;
     const topic = document.getElementById("topic").value;
     const type = document.getElementById("type").value;
 
-    const resultsDiv = document.getElementById("results");
-    resultsDiv.innerHTML = "⏳ Loading tasks...";
+    const params = new URLSearchParams({
+        country, topic, type, meta: "1", limit: String(paging.limit), offset: "0"
+    });
+    if (live) params.set("live", "1");
+
+    fetchUrl(`/api/tasks/?${params}`, { live });
+}
+
+// ================= FETCH + RENDER =================
+async function fetchUrl(url, options = {}) {
+
+    lastRequest = { url, live: options.live || false };
+
+    showSkeletons();
+    const grid = document.getElementById("taskGrid");
+    grid.scrollIntoView({ behavior: "smooth", block: "start" });
 
     try {
-        const res = await fetch(`/api/tasks/?country=${country}&topic=${topic}&type=${type}`);
+        const res = await fetch(url);
         const data = await res.json();
 
-        currentTasks = data;
-
-        if (data.length === 0) {
-            resultsDiv.innerHTML = "⚠️ No tasks found.";
+        if (!res.ok || data.error) {
+            setState("error");
+            document.getElementById("errorMessage").textContent =
+                data.error || `Request failed (${res.status}).`;
+            hideResultsHead();
             return;
         }
 
-        resultsDiv.innerHTML = `
-            <h2>Generated Tasks</h2>
-            <button onclick="downloadCSV()">⬇ Export CSV</button>
-        `;
+        let tasks;
+        if (Array.isArray(data)) {
+            tasks = data;
+            paging.total = data.length;
+            if (options.live) lastRequest = null;
+        } else {
+            tasks = data.tasks || [];
+            paging.total = data.total || tasks.length;
+            paging.offset = data.offset || 0;
+        }
 
-        renderTasks(data);
+        currentTasks = tasks;
+        currentFilter = "all";
+        document.querySelectorAll(".chip-btn").forEach(b =>
+            b.classList.toggle("active", b.dataset.diff === "all"));
+
+        if (currentTasks.length === 0) {
+            setState("empty");
+            document.getElementById("taskGrid").innerHTML = "";
+            document.getElementById("loadMore").hidden = true;
+            if (Array.isArray(data)) hideResultsHead(); else showResultsHead();
+            document.getElementById("countChip").textContent = "0";
+            return;
+        }
+
+        setState("none");
+        showResultsHead();
+        renderTasks();
+
+        const moreAvailable = !Array.isArray(data) &&
+            paging.offset + tasks.length < paging.total;
+        document.getElementById("loadMore").hidden = !moreAvailable;
 
     } catch (err) {
-        resultsDiv.innerHTML = "❌ Error loading tasks.";
+        setState("error");
+        hideResultsHead();
         console.error(err);
+    }
+}
+
+function renderTasks() {
+    const grid = document.getElementById("taskGrid");
+    grid.innerHTML = "";
+
+    const visible = currentFilter === "all"
+        ? currentTasks
+        : currentTasks.filter(t => t.difficulty === currentFilter);
+
+    document.getElementById("countChip").textContent =
+        currentFilter === "all"
+            ? `${currentTasks.length}${paging.total > currentTasks.length ? " of " + paging.total : ""}`
+            : `${visible.length} of ${currentTasks.length}`;
+
+    visible.forEach(task => {
+        const card = document.createElement("article");
+        card.className = "task-card";
+
+        const checked = formatDate(task.fetchedAt);
+
+        card.innerHTML = `
+            <div class="task-top">
+                <h3 class="task-label">${esc(task.label)}</h3>
+                <span class="badge badge-${esc(task.difficulty)}">${esc(task.difficulty)}</span>
+            </div>
+            <div class="chips">
+                <span class="chip mono">${esc(task.qid)}</span>
+                <span class="chip">${esc(task.property)}</span>
+            </div>
+            <p class="task-issue"><strong>The gap</strong>${esc(task.message)}</p>
+            <p class="task-action"><strong>Your move</strong>${esc(task.action)}</p>
+            ${task.hint ? `<p class="task-hint"><strong>Where to look</strong>${esc(task.hint)}</p>` : ""}
+            <div class="task-foot">
+                <span class="chip">${esc(TASK_TYPE_LABELS[task.taskType] || task.taskType)}</span>
+                ${checked ? `<span class="checked-date">🕒 Checked ${esc(checked)}</span>` : ""}
+                <a class="edit-link" href="${esc(task.wikidataUrl)}" target="_blank" rel="noopener">
+                    Edit on Wikidata ↗
+                </a>
+            </div>
+        `;
+
+        grid.appendChild(card);
+    });
+}
+
+// ================= LOAD MORE =================
+document.getElementById("loadMoreBtn").addEventListener("click", async function () {
+    if (!lastRequest) return;
+
+    const url = new URL(lastRequest.url, window.location.origin);
+    url.searchParams.set("offset", String(paging.offset + currentTasks.length));
+    url.searchParams.delete("live");
+
+    this.disabled = true;
+    const original = this.textContent;
+    this.textContent = "Loading…";
+
+    try {
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (!res.ok || data.error) throw new Error(data.error || res.status);
+
+        currentTasks = currentTasks.concat(data.tasks || []);
+        paging.total = data.total || currentTasks.length;
+        paging.offset = data.offset || 0;
+
+        renderTasks();
+        document.getElementById("loadMore").hidden =
+            paging.offset + currentTasks.length >= paging.total;
+    } catch (err) {
+        console.error(err);
+    } finally {
+        this.disabled = false;
+        this.textContent = original;
     }
 });
 
-// ================= RENDER TASKS =================
-function renderTasks(tasks) {
-    const resultsDiv = document.getElementById("results");
+// ================= DIFFICULTY FILTER =================
+document.getElementById("filterChips").addEventListener("click", function (e) {
+    const btn = e.target.closest(".chip-btn");
+    if (!btn) return;
 
-    tasks.forEach(task => {
-        const div = document.createElement("div");
-        div.className = "card";
+    currentFilter = btn.dataset.diff;
 
-        div.innerHTML = `
-            <h3>${task.label}</h3>
+    this.querySelectorAll(".chip-btn").forEach(b => b.classList.toggle("active", b === btn));
 
-            <p><b>QID:</b> ${task.qid}</p>
+    renderTasks();
+});
 
-            <p>📌 <b>Issue:</b> ${task.message}</p>
+// ================= RESET FILTERS =================
+document.getElementById("resetBtn").addEventListener("click", function () {
+    const country = document.getElementById("country");
+    const nigeria = country.querySelector('option[value="Q1033"]') || country.querySelector("option");
+    if (nigeria) nigeria.selected = true;
 
-            <p>🛠 <b>What to do:</b> ${task.action}</p>
+    document.getElementById("topic").value = "musicians";
+    document.getElementById("type").value = "missing_birthdate";
 
-            <p>🏷 <b>Property:</b> ${task.property}</p>
+    currentFilter = "all";
+    document.querySelectorAll(".chip-btn").forEach(b =>
+        b.classList.toggle("active", b.dataset.diff === "all"));
 
-            <span class="badge">${task.difficulty}</span>
+    currentTasks = [];
+    paging = { offset: 0, limit: 20, total: 0 };
+    lastRequest = null;
 
-            <br><br>
+    document.getElementById("taskGrid").innerHTML = "";
+    document.getElementById("loadMore").hidden = true;
+    hideResultsHead();
+    setState("none");
 
-            <a href="${task.wikidataUrl}" target="_blank">
-                🔗 Edit on Wikidata
-            </a>
-        `;
+    document.getElementById("builder").scrollIntoView({ behavior: "smooth", block: "start" });
+});
 
-        resultsDiv.appendChild(div);
-    });
-}
+// ================= TOPIC-AWARE GAP TYPES =================
+document.getElementById("topic").addEventListener("change", function () {
+    const typeSelect = document.getElementById("type");
+    const genreOption = typeSelect.querySelector('option[value="missing_genre"]');
+
+    genreOption.hidden = this.value !== "musicians";
+    genreOption.disabled = this.value !== "musicians";
+
+    if (this.value !== "musicians" && typeSelect.value === "missing_genre") {
+        typeSelect.value = "missing_birthdate";
+    }
+});
+document.getElementById("topic").dispatchEvent(new Event("change"));
 
 // ================= EXPORT CSV =================
 function downloadCSV() {
     if (!currentTasks.length) return;
 
-    let csv = "QID,Label,Issue,Action,Property,Difficulty,URL\n";
+    const headers = ["QID", "Label", "Country", "Topic", "Gap", "Action", "Property", "Difficulty", "URL"];
+    const rows = currentTasks.map(task => [
+        task.qid, task.label, task.country, task.topic, task.message,
+        task.action, task.property, task.difficulty, task.wikidataUrl
+    ]);
 
-    currentTasks.forEach(task => {
-        csv += `${task.qid},"${task.label}","${task.message}","${task.action}","${task.property}",${task.difficulty},${task.wikidataUrl}\n`;
-    });
+    const csv = [headers, ...rows]
+        .map(row => row.map(field => `"${String(field ?? "").replace(/"/g, '""')}"`).join(","))
+        .join("\n");
 
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = window.URL.createObjectURL(blob);
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
 
     const a = document.createElement("a");
     a.href = url;
-    a.download = "wikidata_tasks.csv";
+    a.download = `scout_tasks_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
+    URL.revokeObjectURL(url);
 }
 
 // ================= INIT =================
+loadCountries();
 loadCampaigns();
 </script>
 

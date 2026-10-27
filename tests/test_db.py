@@ -1,0 +1,66 @@
+import sqlite3
+
+from database.db import ensure_schema, get_db_path
+
+
+def test_ensure_schema_creates_tables(temp_db):
+
+    ensure_schema()
+
+    conn = sqlite3.connect(temp_db)
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+
+    assert "tasks" in tables
+    assert "countries" in tables
+
+
+def test_ensure_schema_migrates_legacy_table(temp_db):
+
+    conn = sqlite3.connect(temp_db)
+    conn.execute("""
+    CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        qid TEXT,
+        label TEXT,
+        country TEXT,
+        topic TEXT,
+        task_type TEXT,
+        message TEXT,
+        action TEXT,
+        property TEXT,
+        difficulty TEXT,
+        wikidata_url TEXT,
+        UNIQUE (qid, task_type)
+    )
+    """)
+    conn.execute("""
+    INSERT INTO tasks (qid, label, country, topic, task_type, difficulty, wikidata_url)
+    VALUES ('Q42', 'Douglas Adams', 'nigeria', 'writers', 'missing_birthdate',
+            'beginner', 'http://www.wikidata.org/entity/Q42')
+    """)
+    conn.commit()
+    conn.close()
+
+    ensure_schema()
+
+    conn = sqlite3.connect(temp_db)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+    row = conn.execute("SELECT qid, fetched_at FROM tasks WHERE qid = 'Q42'").fetchone()
+    conn.close()
+
+    assert "fetched_at" in columns
+    assert row == ("Q42", None)
+
+
+def test_ensure_schema_is_idempotent(temp_db):
+
+    ensure_schema()
+    ensure_schema()
+
+    conn = sqlite3.connect(temp_db)
+    indexes = [row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='tasks'")]
+    conn.close()
+
+    assert indexes.count("idx_tasks_combo") == 1

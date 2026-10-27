@@ -1,93 +1,127 @@
 # Scout
 
+Scout finds gaps in African knowledge on Wikidata and turns them into small,
+doable editing tasks — a field guide for closing content gaps one fact at a
+time.
 
+## What it does
 
-## Getting started
+Scout queries the [Wikidata Query Service](https://query.wikidata.org) for
+people (musicians, writers, politicians, actors, scientists) whose records are
+incomplete — missing birth dates, descriptions, genres or references — and
+presents each gap as a task with a clear explanation, a suggested action, a
+difficulty rating and source-search guidance.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## Quick start
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.wikimedia.org/josefanthony/scout.git
-git branch -M main
-git push -uf origin main
+python -m venv venv
+venv\Scripts\activate        # Windows
+pip install -r requirements.txt -r requirements-dev.txt
+python database/init_db.py   # or just start the app — schema is created automatically
+python app.py                # http://localhost:5000
 ```
 
-## Integrate with your tools
+## Refreshing the cache
 
-* [Set up project integrations](https://gitlab.wikimedia.org/josefanthony/scout/-/settings/integrations)
+Ordinary page requests are served from the SQLite cache (`data/tasks.db`).
+Refresh it with:
 
-## Collaborate with your team
+```
+python refresh_tasks.py                    # refresh cached combos + country list
+python refresh_tasks.py --countries nigeria,ghana
+python refresh_tasks.py --all              # sweep all 54 countries (slow)
+python refresh_tasks.py --skip-countries   # tasks only
+```
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Failed queries keep the previous cache — a refresh never destroys valid data.
+Countries are discovered live from Wikidata (sovereign states on the African
+continent) with a bundled 54-country seed as fallback.
 
-## Test and Deploy
+## API
 
-Use the built-in continuous integration in GitLab.
+Base path: `/api/tasks`
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+### `GET /api/tasks/` — tasks
 
-***
+| Param | Default | Notes |
+|---|---|---|
+| `country` | `nigeria` | Name, slug or QID (`nigeria`, `burkina_faso`, `Q1033`), or `africa` for continent-wide |
+| `topic` | `musicians` | `musicians`, `writers`, `politicians`, `actors`, `scientists`, `women_scientists` |
+| `type` | `missing_reference` | `missing_birthdate`, `missing_genre`, `missing_description`, `missing_reference` |
+| `difficulty` | — | Optional: `beginner`, `intermediate` |
+| `limit` | `20` | 1–50 |
+| `offset` | `0` | Paging |
+| `live` | `0` | `1` queries Wikidata live (default serves cache only) |
+| `meta` | `0` | `1` returns `{tasks, total, limit, offset}` instead of a bare array |
 
-# Editing this README
+Default response (backward compatible): JSON array of task objects:
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+```json
+[
+  {
+    "qid": "Q4938872",
+    "label": "Bola Abimbola",
+    "country": "Nigeria",
+    "topic": "musicians",
+    "taskType": "missing_birthdate",
+    "message": "Missing date of birth",
+    "action": "Find and add a valid birth date from a reliable source",
+    "property": "Date of Birth (P569)",
+    "wikidataUrl": "http://www.wikidata.org/entity/Q4938872",
+    "difficulty": "beginner",
+    "hint": "Try the person's Wikipedia article, obituaries…",
+    "fetchedAt": "2026-10-27T12:00:00+00:00"
+  }
+]
+```
 
-## Suggestions for a good README
+Errors: `400` for unknown country/topic/type/difficulty or bad paging values,
+`502` when the Wikidata Query Service is unreachable.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+### `GET /api/tasks/countries` — supported countries
 
-## Name
-Choose a self-explaining name for your project.
+Array of `{qid, name, iso2}` (iso2 may be `null`), starting with the `africa`
+entry (`Q15`). Served from the database; falls back to the bundled seed when
+the database is empty. Never queries Wikidata.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### `GET /api/tasks/campaigns` — curated campaigns
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+### `GET /api/tasks/campaign/<id>` — run a campaign
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+Queries Wikidata live and returns up to 30 merged tasks. `404` if unknown.
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+## Tests
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+```
+python -m pytest tests/
+```
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+All tests mock the Wikidata Query Service — no network needed.
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+## Deployment (Toolforge)
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+The repo lives in a Toolforge Git repo (`toolforge-repos/scout`). Typical flow:
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+```
+git add -A
+git commit -m "Describe the change"
+git push origin main
+```
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+Then on Toolforge, from the tool account:
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+```
+become <tool-name>
+toolforge build start https://gitlab.wikimedia.org/toolforge-repos/scout.git
+toolforge webservice start --backend=kubernetes python3.11
+```
 
-## License
-For open source projects, say how it is licensed.
+Adapt the backend/version to the tool's existing setup. `gunicorn` is pinned in
+`requirements.txt` if a custom webserver command is used.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## Limitations
+
+- Country scope = sovereign African states (54); territories are not included yet.
+- Campaigns are curated by hand and hit Wikidata live by design.
+- `missing_reference` currently checks the citizenship statement for references.

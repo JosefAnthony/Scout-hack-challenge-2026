@@ -20,5 +20,12 @@ def get_campaigns():
             "country": "kenya",
             "topic": "politicians",
             "task_types": ["missing_description", "missing_reference"]
+        },
+        {
+            "id": "women_in_science",
+            "name": "🔬 African Women in Science",
+            "country": "africa",
+            "topic": "women_scientists",
+            "task_types": ["missing_birthdate", "missing_description", "missing_reference"]
         }
     ]
