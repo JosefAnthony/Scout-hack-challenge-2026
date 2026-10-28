@@ -84,13 +84,91 @@ def build_query(country, topic, task_type):
         return f"""
   ?item wdt:P27 wd:{resolved_country['qid']}."""
 
-    if all_topics or any_task_type:
-        query_topics = list(TOPICS) if all_topics else [topic]
+    def topic_pattern_for():
+        if not all_topics:
+            topic_definition = TOPICS[topic]
+            extra_clause = topic_definition["extra"] or ""
+            return f"""?item wdt:P106 {topic_definition['occupation']}.{extra_clause}
+  BIND("{topic}" AS ?topicName)"""
+
+        standard_topics = [name for name in TOPICS if name != "women_scientists"]
         topic_values = "\n".join(
-            f'    ({TOPICS[name]["occupation"]} "{name}")'
-            for name in query_topics
+            f'      ({TOPICS[name]["occupation"]} "{name}")'
+            for name in standard_topics
         )
-        query_types = list(TASK_TYPE_FILTERS) if any_task_type else [task_type]
+        return f"""{{
+    {{
+      ?item wdt:P106 ?occupation.
+      VALUES (?occupation ?topicName) {{
+{topic_values}
+      }}
+    }}
+    UNION
+    {{
+      ?item wdt:P106 wd:Q901.
+      ?item wdt:P21 wd:Q6581097.
+      BIND("women_scientists" AS ?topicName)
+    }}
+  }}"""
+
+    if any_task_type:
+        if all_topics:
+            candidate_branches = []
+            for candidate_topic, definition in TOPICS.items():
+                extra_clause = definition["extra"] or ""
+                if candidate_topic == "women_scientists":
+                    extra_clause = "  ?item wdt:P21 wd:Q6581097."
+                country_clause = country_clause_for(resolved)
+                candidate_branches.append(f"""{{
+  SELECT ?item ("{candidate_topic}" AS ?topicName) WHERE {{
+{country_clause}
+    ?item wdt:P106 {definition['occupation']}.{extra_clause}
+  }}
+  LIMIT 100
+}}""")
+            candidates = "\nUNION\n".join(candidate_branches)
+        else:
+            topic_definition = TOPICS[topic]
+            extra_clause = topic_definition["extra"] or ""
+            country_clause = country_clause_for(resolved)
+            candidates = f"""{{
+  SELECT ?item ("{topic}" AS ?topicName) WHERE {{
+{country_clause}
+    ?item wdt:P106 {topic_definition['occupation']}.{extra_clause}
+  }}
+  LIMIT 200
+}}"""
+        return f"""SELECT ?item ?itemLabel ?topicName ?taskType WHERE {{
+  {{
+    SELECT ?item ?topicName WHERE {{
+{candidates}
+    }}
+  }}
+  BIND(
+    IF(NOT EXISTS {{ ?item wdt:P569 ?birthDate. }}, "missing_birthdate",
+      IF(?topicName = "musicians" && NOT EXISTS {{ ?item wdt:P136 ?genre. }}, "missing_genre",
+        IF(NOT EXISTS {{
+          ?item schema:description ?itemDescription.
+          FILTER(LANG(?itemDescription) = "en")
+        }}, "missing_description",
+          IF(EXISTS {{
+            ?item p:P27 ?citizenshipStatement.
+            FILTER NOT EXISTS {{ ?citizenshipStatement prov:wasDerivedFrom ?ref. }}
+          }}, "missing_reference", "")
+        )
+      )
+    ) AS ?taskType
+  )
+  FILTER(?taskType != "")
+  SERVICE wikibase:label {{
+    bd:serviceParam wikibase:language "en".
+  }}
+}}
+LIMIT {QUERY_LIMIT}"""
+
+    if all_topics:
+        topic_pattern = topic_pattern_for()
+        query_types = [task_type]
         branches = []
         for query_type in query_types:
             if query_type == "missing_genre":
@@ -105,31 +183,34 @@ def build_query(country, topic, task_type):
         unions = "\n  UNION\n".join(branches)
         country_clause = country_clause_for(resolved)
         return f"""SELECT ?item ?itemLabel ?topicName ?taskType WHERE {{
+  {{
+    SELECT ?item ?topicName ?taskType WHERE {{
 {country_clause}
-  ?item wdt:P106 ?occupation.
-  VALUES (?occupation ?topicName) {{
-{topic_values}
-  }}
-  FILTER(?topicName != "women_scientists" || EXISTS {{ ?item wdt:P21 wd:Q6581097. }})
+  {topic_pattern}
   {{
     {unions}
+  }}
+    }}
+    LIMIT {QUERY_LIMIT}
   }}
   SERVICE wikibase:label {{
     bd:serviceParam wikibase:language "en".
   }}
-}}
-LIMIT {QUERY_LIMIT}"""
+}}"""
 
     country_clause = country_clause_for(resolved)
     extra_clause = topic_wd["extra"] or ""
 
     return f"""SELECT ?item ?itemLabel WHERE {{
+  {{
+    SELECT ?item WHERE {{
 {country_clause}
   ?item wdt:P106 {topic_wd['occupation']}.{extra_clause}
 {missing_filter}
-
+    }}
+    LIMIT {QUERY_LIMIT}
+  }}
   SERVICE wikibase:label {{
     bd:serviceParam wikibase:language "en".
   }}
-}}
-LIMIT {QUERY_LIMIT}"""
+}}"""

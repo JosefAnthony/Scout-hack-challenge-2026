@@ -73,7 +73,7 @@ def test_all_supported_filter_combinations_build_queries():
                 query = build_query(country, topic, task_type)
                 assert "SELECT ?item" in query
                 assert "LIMIT 20" in query
-                assert query.count("UNION") <= 3
+                assert query.count("UNION") <= 6
 
 
 def test_query_accepts_qid_directly():
