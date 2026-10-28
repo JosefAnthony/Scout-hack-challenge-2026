@@ -86,27 +86,34 @@ def build_query(country, topic, task_type):
 
     if all_topics or any_task_type:
         query_topics = list(TOPICS) if all_topics else [topic]
+        topic_values = "\n".join(
+            f'    ({TOPICS[name]["occupation"]} "{name}")'
+            for name in query_topics
+        )
+        query_types = list(TASK_TYPE_FILTERS) if any_task_type else [task_type]
         branches = []
-        for topic_name in query_topics:
-            topic_definition = TOPICS[topic_name]
-            query_types = list(TASK_TYPE_FILTERS) if any_task_type else [task_type]
-            for query_type in query_types:
-                if query_type == "missing_genre" and topic_name != "musicians":
-                    continue
-                country_clause = country_clause_for(resolved)
-                extra_clause = topic_definition["extra"] or ""
-                filter_clause = TASK_TYPE_FILTERS[query_type]
-                branches.append(f"""{{
-{country_clause}
-  ?item wdt:P106 {topic_definition['occupation']}.{extra_clause}
-{filter_clause}
-  BIND(\"{topic_name}\" AS ?topicName)
-  BIND(\"{query_type}\" AS ?taskType)
+        for query_type in query_types:
+            if query_type == "missing_genre":
+                topic_guard = 'FILTER(?topicName = "musicians")\n  '
+            else:
+                topic_guard = ""
+            branches.append(f"""{{
+{TASK_TYPE_FILTERS[query_type]}
+  {topic_guard}BIND(\"{query_type}\" AS ?taskType)
 }}""")
 
         unions = "\n  UNION\n".join(branches)
+        country_clause = country_clause_for(resolved)
         return f"""SELECT ?item ?itemLabel ?topicName ?taskType WHERE {{
-  {unions}
+{country_clause}
+  ?item wdt:P106 ?occupation.
+  VALUES (?occupation ?topicName) {{
+{topic_values}
+  }}
+  FILTER(?topicName != "women_scientists" || EXISTS {{ ?item wdt:P21 wd:Q6581097. }})
+  {{
+    {unions}
+  }}
   SERVICE wikibase:label {{
     bd:serviceParam wikibase:language "en".
   }}
