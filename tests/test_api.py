@@ -230,6 +230,13 @@ def test_campaigns_page_serves_full_campaign_listing(client):
     assert res.status_code == 200
     assert b"All campaigns" in res.data
     assert b"Explore tasks" in res.data
+    assert b'<button class="campaign-action"' in res.data
+    assert b'aria-expanded="false"' in res.data
+    assert b"/api/tasks/campaign/" in res.data
+    assert b"const CAMPAIGN_PAGE_SIZE = 10" in res.data
+    assert b'class="campaign-pagination"' in res.data
+    assert b"class=\"task-title\"" in res.data
+    assert b"class=\"task-open\"" in res.data
 
 
 def test_home_page_links_to_campaigns_and_features_subset(client):
@@ -239,6 +246,8 @@ def test_home_page_links_to_campaigns_and_features_subset(client):
     assert b'href="/campaigns"' in res.data
     assert b"Featured campaigns" in res.data
     assert b"Browse all campaigns" in res.data
+    assert b'button.className = "featured-campaign"' in res.data
+    assert b"runCampaign(c.id, button)" in res.data
     assert b'get("campaign")' in res.data
     assert b"fetchFormTasks(false, { auto: true })" not in res.data
     assert b"const PAGE_SIZE = 10" in res.data

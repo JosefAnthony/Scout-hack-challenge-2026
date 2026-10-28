@@ -262,7 +262,8 @@ button.is-loading::after {
     padding: 0;
 }
 
-.campaign-list a {
+.campaign-list > li > a,
+.campaign-list > li > button {
     position: relative;
     display: block;
     width: 100%;
@@ -276,11 +277,13 @@ button.is-loading::after {
     box-shadow: 0 2px 8px rgb(33 27 20 / 4%);
     color: var(--text);
     text-decoration: none;
+    font: inherit;
     transition: border-color 0.15s ease, box-shadow 0.15s ease,
         transform 0.15s ease;
 }
 
-.campaign-list a::before {
+.campaign-list > li > a::before,
+.campaign-list > li > button::before {
     position: absolute;
     inset: 0 auto 0 0;
     width: 4px;
@@ -289,7 +292,7 @@ button.is-loading::after {
     content: "";
 }
 
-.campaign-list a::after {
+.campaign-list > li > a::after {
     position: absolute;
     top: 50%;
     right: 18px;
@@ -300,15 +303,31 @@ button.is-loading::after {
     transition: transform 0.15s ease;
 }
 
-.campaign-list a:hover {
+.campaign-list > li > a:hover,
+.campaign-list > li > button:hover {
     border-color: var(--accent);
     box-shadow: 0 5px 16px rgb(33 27 20 / 9%);
     transform: translateY(-2px);
 }
 
-.campaign-list a:hover::after { transform: translate(3px, -50%); }
+.campaign-list > li > a:hover::after { transform: translate(3px, -50%); }
 
-.campaign-list a:focus-visible,
+.campaign-list > li > button:hover .campaign-arrow { transform: translateX(3px); }
+
+.campaign-arrow {
+    position: absolute;
+    top: 50%;
+    right: 18px;
+    color: var(--accent);
+    font-size: 20px;
+    transform: translateY(-50%);
+    transition: transform 0.15s ease;
+}
+
+.featured-campaign.is-loading .campaign-arrow { visibility: hidden; }
+
+.campaign-list > li > a:focus-visible,
+.campaign-list > li > button:focus-visible,
 .campaign-action:focus-visible,
 .browse-link:focus-visible { outline-offset: 4px; }
 
@@ -390,6 +409,53 @@ button.is-loading::after {
 }
 
 .campaign-action { display: inline-flex; gap: 7px; align-items: center; }
+
+button.campaign-action {
+    background: var(--accent);
+    border-color: var(--accent);
+    border-radius: 5px;
+    color: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+    padding: 7px 12px;
+    text-decoration: none;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+button.campaign-action:hover {
+    background: var(--accent-dark);
+    border-color: var(--accent-dark);
+    color: #fff;
+}
+
+button.campaign-action:disabled { cursor: wait; }
+
+.campaign-results {
+    margin-top: 12px;
+}
+
+.campaign-results[hidden] { display: none; }
+
+.campaign-task-count {
+    color: var(--muted);
+    font-size: 14px;
+    margin-bottom: 12px;
+}
+
+.campaign-pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.campaign-pagination button { font-size: 13px; padding: 5px 10px; }
+
+.campaign-pagination span { color: var(--muted); font-size: 13px; }
+
+.campaign-error { color: var(--accent-dark); }
 
 .sr-only {
     position: absolute;
@@ -654,6 +720,7 @@ button.is-loading::after {
     .section-heading-row { align-items: flex-start; flex-direction: column; }
 
     .campaign-entry article { padding: 18px; }
+
 }
 
 @media (prefers-reduced-motion: reduce) {

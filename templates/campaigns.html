@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v=2">
 </head>
 <body>
 <header class="site-header">
@@ -51,6 +51,7 @@ const TASK_LABELS = {
     missing_description: "Description",
     missing_reference: "References"
 };
+const CAMPAIGN_PAGE_SIZE = 10;
 
 function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -71,7 +72,7 @@ async function showCampaigns() {
             const taskTypes = (campaign.task_types || []).map(type =>
                 `<li>${escapeHtml(TASK_LABELS[type] || type.replace(/_/g, " "))}</li>`
             ).join("");
-            const taskUrl = `/?campaign=${encodeURIComponent(campaign.id)}#results`;
+            const resultsId = `campaign-tasks-${campaign.id}`;
             return `<li class="campaign-entry" id="campaign-${escapeHtml(campaign.id)}">
                 <article>
                     <h2 class="campaign-name">${escapeHtml(campaign.name)}</h2>
@@ -84,14 +85,126 @@ async function showCampaigns() {
                         <h3>Task types</h3>
                         <ul>${taskTypes}</ul>
                     </div>
-                    <a class="campaign-action" href="${taskUrl}">Explore tasks <span aria-hidden="true">→</span></a>
+                    <button class="campaign-action" type="button" data-campaign-id="${escapeHtml(campaign.id)}"
+                            aria-expanded="false" aria-controls="${escapeHtml(resultsId)}">
+                        Explore tasks <span aria-hidden="true">→</span>
+                    </button>
+                    <div class="campaign-results" id="${escapeHtml(resultsId)}" aria-live="polite" hidden></div>
                 </article>
             </li>`;
         }).join("");
+        list.querySelectorAll("button[data-campaign-id]").forEach(button => {
+            button.addEventListener("click", () => exploreCampaign(button));
+        });
         status.textContent = campaigns.length ? `${campaigns.length} campaigns` : "No campaigns are available right now.";
     } catch (error) {
         status.textContent = "Campaigns could not be loaded. Please try again later.";
         console.error("Failed to load campaigns", error);
+    }
+}
+
+function renderTask(task) {
+    const checked = formatTaskDate(task.fetchedAt);
+    const meta = [`<code>${escapeHtml(task.qid)}</code>`];
+    if (task.country) meta.push(escapeHtml(task.country));
+    if (task.topic) meta.push(escapeHtml(task.topic).replace(/_/g, " "));
+    if (checked) meta.push(`checked ${escapeHtml(checked)}`);
+    const hint = task.hint
+        ? `<p class="task-hint"><span class="label">Where to look: </span>${escapeHtml(task.hint)}</p>`
+        : "";
+    const referenceMessage = task.taskType === "missing_reference"
+        ? `<p class="task-message">${escapeHtml(task.message)}</p>` : "";
+    return `<li>
+        <div class="task-head">
+            <a class="task-title" href="${escapeHtml(task.wikidataUrl)}" target="_blank" rel="noopener">${escapeHtml(task.label)}</a>
+            <span class="badge badge-${escapeHtml(task.difficulty)}">${escapeHtml(task.difficulty)}</span>
+        </div>
+        <p class="task-meta">${meta.join(" · ")}</p>
+        <p class="task-missing"><span class="label">Missing: </span>${escapeHtml(task.property)}</p>
+        ${referenceMessage}
+        <p class="task-detail"><span class="label">What to do: </span><strong>${escapeHtml(task.action)}</strong></p>
+        ${hint}
+        <p class="task-open"><a href="${escapeHtml(task.wikidataUrl)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+    </li>`;
+}
+
+function formatTaskDate(value) {
+    if (!value) return null;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function renderCampaignTaskPage(results, tasks, page) {
+    const pageCount = Math.max(1, Math.ceil(tasks.length / CAMPAIGN_PAGE_SIZE));
+    const currentPage = Math.min(Math.max(page, 0), pageCount - 1);
+    const start = currentPage * CAMPAIGN_PAGE_SIZE;
+    const pageTasks = tasks.slice(start, start + CAMPAIGN_PAGE_SIZE);
+    results.dataset.page = String(currentPage);
+
+    results.innerHTML = `<p class="campaign-task-count" role="status">${tasks.length} tasks</p>
+        <ul class="task-list">${pageTasks.map(renderTask).join("")}</ul>` +
+        (pageCount > 1 ? `<nav class="campaign-pagination" aria-label="Campaign task pages">
+            <button type="button" data-page="previous" ${currentPage === 0 ? "disabled" : ""}>Previous</button>
+            <span aria-live="polite">Page ${currentPage + 1} of ${pageCount}</span>
+            <button type="button" data-page="next" ${currentPage === pageCount - 1 ? "disabled" : ""}>Next</button>
+        </nav>` : "");
+
+    results.querySelector('[data-page="previous"]')?.addEventListener("click", () =>
+        renderCampaignTaskPage(results, tasks, currentPage - 1));
+    results.querySelector('[data-page="next"]')?.addEventListener("click", () =>
+        renderCampaignTaskPage(results, tasks, currentPage + 1));
+}
+
+async function exploreCampaign(button) {
+    const results = document.getElementById(button.getAttribute("aria-controls"));
+    if (button.dataset.loaded === "true") {
+        results.hidden = !results.hidden;
+        const expanded = !results.hidden;
+        button.setAttribute("aria-expanded", String(expanded));
+        button.innerHTML = expanded
+            ? 'Hide tasks <span aria-hidden="true">↑</span>'
+            : 'Explore tasks <span aria-hidden="true">→</span>';
+        return;
+    }
+
+    const originalText = "Explore tasks";
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.classList.add("is-loading");
+    button.textContent = "Loading tasks";
+    button.setAttribute("aria-expanded", "true");
+    results.hidden = false;
+    results.setAttribute("aria-busy", "true");
+    results.innerHTML = '<p class="campaign-loading" role="status">Loading campaign tasks…</p>';
+
+    try {
+        const response = await fetch(`/api/tasks/campaign/${encodeURIComponent(button.dataset.campaignId)}`);
+        const tasks = await response.json();
+        if (!response.ok || !Array.isArray(tasks)) {
+            throw new Error(tasks.error || `Request failed (${response.status})`);
+        }
+
+        button.dataset.loaded = "true";
+        button.innerHTML = 'Hide tasks <span aria-hidden="true">↑</span>';
+        if (tasks.length) {
+            renderCampaignTaskPage(results, tasks, 0);
+        } else {
+            results.innerHTML = '<p role="status">No tasks found for this campaign.</p>';
+        }
+    } catch (error) {
+        button.setAttribute("aria-expanded", "true");
+        button.textContent = "Try again";
+        results.innerHTML = '<p class="campaign-error" role="status">Could not load campaign tasks. Please try again.</p>';
+        console.error("Failed to load campaign tasks", error);
+    } finally {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        button.classList.remove("is-loading");
+        results.removeAttribute("aria-busy");
+        if (!button.dataset.loaded && button.textContent !== "Try again") {
+            button.textContent = originalText;
+        }
     }
 }
 
