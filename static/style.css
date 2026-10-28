@@ -134,6 +134,13 @@ p { margin: 0; }
 
 .page-intro { text-align: center; }
 
+.page-intro h1 {
+    color: var(--accent-dark);
+    font-size: 42px;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+}
+
 .section-desc {
     color: var(--muted);
     font-size: 14px;
