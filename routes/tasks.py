@@ -3,7 +3,7 @@ import logging
 from flask import Blueprint, jsonify, request
 
 from services.campaigns import get_campaigns
-from services.country_service import get_countries, resolve_country
+from services.country_service import get_countries, refresh_countries, resolve_country
 from services.sparql_builder import TASK_TYPE_FILTERS, TOPICS, build_query
 from services.task_types import build_tasks
 from services.cache_service import (
@@ -44,7 +44,14 @@ def _parse_paging():
 @task_routes.route('/countries', methods=['GET'])
 def list_countries():
     try:
-        return jsonify(get_countries())
+        countries = get_countries()
+        if len(countries) < 100:
+            try:
+                refresh_countries()
+                countries = get_countries()
+            except FetchError as e:
+                logger.warning("Could not refresh global country list: %s", e)
+        return jsonify(countries)
     except Exception as e:
         logger.exception("Failed to list countries")
         return jsonify({"error": "Failed to list countries"}), 500
@@ -55,9 +62,9 @@ def list_countries():
 @task_routes.route('', methods=['GET'])
 def get_tasks():
 
-    country = request.args.get('country', 'nigeria')
-    topic = request.args.get('topic', 'musicians')
-    task_type = request.args.get('type', 'missing_reference')
+    country = request.args.get('country', 'all')
+    topic = request.args.get('topic', 'all')
+    task_type = request.args.get('type', 'any')
     difficulty = request.args.get('difficulty')
     live = request.args.get('live', '0').lower() in ('1', 'true')
     want_meta = request.args.get('meta', '0').lower() in ('1', 'true')
@@ -72,29 +79,30 @@ def get_tasks():
                 f"Supported: {', '.join(sorted(VALID_DIFFICULTIES))}"
             )
 
-        if topic not in TOPICS:
+        if topic not in TOPICS and topic != "all":
             raise ValueError(
-                f"Unknown topic: '{topic}'. Supported: {', '.join(sorted(TOPICS))}"
+                f"Unknown topic: '{topic}'. Supported: all, {', '.join(sorted(TOPICS))}"
             )
 
-        if task_type not in TASK_TYPE_FILTERS:
+        if task_type not in TASK_TYPE_FILTERS and task_type != "any":
             raise ValueError(
                 f"Unknown task type: '{task_type}'. "
-                f"Supported: {', '.join(sorted(TASK_TYPE_FILTERS))}"
+                f"Supported: any, {', '.join(sorted(TASK_TYPE_FILTERS))}"
             )
 
         resolved = resolve_country(country)
 
         if not resolved:
             raise ValueError(
-                f"Unknown country: '{country}'. Use an African country name or QID "
+                f"Unknown country: '{country}'. Use 'all', a country name or QID "
                 f"(e.g. 'nigeria', 'Q1033'), or 'africa' for the whole continent"
             )
 
         country_name = resolved["name"]
+        broad_filter = resolved["qid"] == "ALL" or topic == "all" or task_type == "any"
 
-        # ================= LIVE WIKIDATA QUERY (opt-in) =================
-        if live:
+        # ================= LIVE WIKIDATA QUERY (opt-in or uncached broad filters) =================
+        if live or broad_filter:
             logger.info("Live task query: %s | %s | %s", country_name, topic, task_type)
 
             query = build_query(resolved["qid"], topic, task_type)
@@ -102,11 +110,13 @@ def get_tasks():
 
             tasks = build_tasks(data, resolved, topic, task_type)
 
-            if tasks:
+            if tasks and not broad_filter:
                 save_tasks(tasks)
 
             if want_meta:
-                total = count_cached_tasks(country_name, topic, task_type, difficulty)
+                total = len(tasks) if broad_filter else count_cached_tasks(
+                    country_name, topic, task_type, difficulty
+                )
                 return jsonify({"tasks": tasks, "total": total, "limit": limit,
                                 "offset": offset})
             return jsonify(tasks)

@@ -33,6 +33,48 @@ def test_query_africa_wide():
     assert "wdt:P30 wd:Q15" in query
 
 
+@pytest.mark.parametrize("country,topic,task_type", [
+    ("all", "writers", "missing_birthdate"),
+    ("all", "all", "missing_birthdate"),
+    ("nigeria", "all", "missing_description"),
+    ("ghana", "writers", "any"),
+    ("all", "all", "any"),
+])
+def test_query_supports_all_filter_options(country, topic, task_type):
+    query = build_query(country, topic, task_type)
+
+    assert "SELECT ?item ?itemLabel" in query
+    assert "LIMIT 20" in query
+    if country == "all":
+        assert "wdt:P27" not in query
+    if topic == "all":
+        assert "?topicName" in query
+    if task_type == "any":
+        assert "?taskType" in query
+
+
+def test_global_country_query_lists_worldwide_countries():
+    from services.country_service import COUNTRIES_QUERY
+
+    assert "wdt:P31 wd:Q3624078" in COUNTRIES_QUERY
+    assert "wdt:P30 wd:Q15" not in COUNTRIES_QUERY
+
+
+def test_all_supported_filter_combinations_build_queries():
+    countries = ["all", "africa", "nigeria"]
+    topics = ["all", "musicians", "writers", "politicians", "actors",
+              "scientists", "women_scientists"]
+    task_types = ["any", "missing_birthdate", "missing_genre",
+                  "missing_description", "missing_reference"]
+
+    for country in countries:
+        for topic in topics:
+            for task_type in task_types:
+                query = build_query(country, topic, task_type)
+                assert "SELECT ?item" in query
+                assert "LIMIT 20" in query
+
+
 def test_query_accepts_qid_directly():
     query = build_query("Q114", "musicians", "missing_birthdate")
     assert "wdt:P27 wd:Q114" in query

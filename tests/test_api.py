@@ -34,7 +34,12 @@ def client(temp_db):
 
 # ================= COUNTRIES ENDPOINT =================
 
-def test_countries_returns_seed_with_africa_first(client):
+def test_countries_returns_seed_with_africa_first(client, monkeypatch):
+
+    def unavailable():
+        raise FetchError("WDQS down")
+
+    monkeypatch.setattr(tasks_routes, "refresh_countries", unavailable)
 
     res = client.get("/api/tasks/countries")
     body = res.get_json()
@@ -43,6 +48,25 @@ def test_countries_returns_seed_with_africa_first(client):
     assert isinstance(body, list)
     assert body[0]["qid"] == "Q15"
     assert any(c["qid"] == "Q1033" and c["iso2"] == "NG" for c in body)
+
+
+def test_all_filter_defaults_build_live_tasks(client, monkeypatch):
+    bindings = [{
+        "item": {"value": "http://www.wikidata.org/entity/Q77"},
+        "itemLabel": {"value": "Global Writer"},
+        "topicName": {"value": "writers"},
+        "taskType": {"value": "missing_birthdate"},
+    }]
+    monkeypatch.setattr(tasks_routes, "run_query", lambda query: bindings)
+
+    response = client.get("/api/tasks/?meta=1")
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body["total"] == 1
+    assert body["tasks"][0]["country"] == "All countries"
+    assert body["tasks"][0]["topic"] == "writers"
+    assert body["tasks"][0]["taskType"] == "missing_birthdate"
 
 
 # ================= TASKS ENDPOINT — FORMAT =================
@@ -197,6 +221,31 @@ def test_campaigns_list(client):
     ids = {c["id"] for c in body}
     assert "nigerian_musicians" in ids
     assert "women_in_science" in ids
+    assert all(c["description"] and c["geographic_scope"] for c in body)
+
+
+def test_campaigns_page_serves_full_campaign_listing(client):
+    res = client.get("/campaigns")
+
+    assert res.status_code == 200
+    assert b"All campaigns" in res.data
+    assert b"Explore tasks" in res.data
+
+
+def test_home_page_links_to_campaigns_and_features_subset(client):
+    res = client.get("/")
+
+    assert res.status_code == 200
+    assert b'href="/campaigns"' in res.data
+    assert b"Featured campaigns" in res.data
+    assert b"Browse all campaigns" in res.data
+    assert b'get("campaign")' in res.data
+    assert b"fetchFormTasks(false, { auto: true })" not in res.data
+    assert b"const PAGE_SIZE = 10" in res.data
+    assert b'aria-label="Task result pages"' in res.data
+    assert b'<option value="all" selected>All countries</option>' in res.data
+    assert b'<option value="all" selected>All topics</option>' in res.data
+    assert b'<option value="any" selected>Any missing property</option>' in res.data
 
 
 def test_campaign_unknown_is_404(client):

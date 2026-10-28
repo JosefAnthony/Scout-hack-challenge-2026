@@ -3,7 +3,11 @@ import logging
 import time
 
 from database.db import ensure_schema
-from services.country_service import get_countries, refresh_countries, resolve_country
+from services.country_service import (
+    get_african_countries,
+    refresh_countries,
+    resolve_country,
+)
 from services.sparql_builder import TOPICS, build_query
 from services.task_types import build_tasks
 from services.cache_service import get_cached_combos, replace_combo_tasks
@@ -63,7 +67,7 @@ def collect_combos(args):
 
     if args.all:
 
-        for country in get_countries(include_africa=False):
+        for country in get_african_countries():
             for topic in args_topics(args):
                 for task_type in TASK_TYPES_BY_TOPIC.get(topic, []):
                     combos.add((country["name"], topic, task_type))

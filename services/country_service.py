@@ -15,7 +15,6 @@ AFRICA = {"qid": "Q15", "name": "Africa", "iso2": None}
 COUNTRIES_QUERY = """
 SELECT ?country ?countryLabel ?code WHERE {
   ?country wdt:P31 wd:Q3624078.
-  ?country wdt:P30 wd:Q15.
   OPTIONAL { ?country wdt:P297 ?code. }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
@@ -30,6 +29,11 @@ def _load_seed():
     except (OSError, ValueError) as e:
         logger.error("Could not load country seed file: %s", e)
         return []
+
+
+def get_african_countries():
+    """Return the bundled African country list for Africa-only cache sweeps."""
+    return _load_seed()
 
 
 def _row_to_country(row):
@@ -91,9 +95,9 @@ def refresh_countries():
 
     countries.sort(key=lambda c: c["name"].casefold())
 
-    if len(countries) < 30:
+    if len(countries) < 100:
         raise FetchError(
-            f"Suspiciously few African countries returned ({len(countries)}) — "
+            f"Suspiciously few countries returned ({len(countries)}) — "
             "keeping the previous cache"
         )
 
@@ -120,6 +124,9 @@ def resolve_country(value):
         return None
 
     value = str(value).strip()
+
+    if value.lower() in ("all", "all_countries", "all countries"):
+        return {"qid": "ALL", "name": "All countries", "iso2": None}
 
     if value.lower() in ("africa", "q15", "wd:q15"):
         return AFRICA

@@ -61,20 +61,22 @@ def test_refresh_countries_rejects_suspiciously_short_lists(temp_db, monkeypatch
 
 def test_refresh_countries_accepts_full_list(temp_db, monkeypatch):
 
-    rows = [wdqs_binding(f"Q{i}", f"Country {i}") for i in range(40)]
+    rows = [wdqs_binding(f"Q{1000 + i}", f"Country {i}") for i in range(150)]
+    rows.append(wdqs_binding("Q16", "Canada", "CA"))
     monkeypatch.setattr(country_service, "run_query", lambda q: rows)
 
     saved = country_service.refresh_countries()
 
-    assert len(saved) == 40
+    assert len(saved) == 151
 
     countries = country_service.get_countries(include_africa=False)
-    assert {c["qid"] for c in countries} == {f"Q{i}" for i in range(40)}
+    assert {c["qid"] for c in countries} == {f"Q{1000 + i}" for i in range(150)} | {"Q16"}
+    assert country_service.resolve_country("Canada")["qid"] == "Q16"
 
 
 def test_refresh_countries_failure_preserves_last_good_cache(temp_db, monkeypatch):
 
-    good = [wdqs_binding(f"Q{i}", f"Country {i}") for i in range(40)]
+    good = [wdqs_binding(f"Q{i}", f"Country {i}") for i in range(150)]
     monkeypatch.setattr(country_service, "run_query", lambda q: good)
     country_service.refresh_countries()
 
@@ -87,12 +89,12 @@ def test_refresh_countries_failure_preserves_last_good_cache(temp_db, monkeypatc
         country_service.refresh_countries()
 
     countries = country_service.get_countries(include_africa=False)
-    assert len(countries) == 40
+    assert len(countries) == 150
 
 
 def test_refresh_countries_empty_result_preserves_cache(temp_db, monkeypatch):
 
-    good = [wdqs_binding(f"Q{i}", f"Country {i}") for i in range(40)]
+    good = [wdqs_binding(f"Q{i}", f"Country {i}") for i in range(150)]
     monkeypatch.setattr(country_service, "run_query", lambda q: good)
     country_service.refresh_countries()
 
@@ -101,12 +103,12 @@ def test_refresh_countries_empty_result_preserves_cache(temp_db, monkeypatch):
     with pytest.raises(FetchError):
         country_service.refresh_countries()
 
-    assert len(country_service.get_countries(include_africa=False)) == 40
+    assert len(country_service.get_countries(include_africa=False)) == 150
 
 
 def test_refresh_countries_skips_malformed_rows(temp_db, monkeypatch):
 
-    rows = [wdqs_binding(f"Q{i}", f"Country {i}") for i in range(40)]
+    rows = [wdqs_binding(f"Q{i}", f"Country {i}") for i in range(150)]
     rows.append({"country": {"value": "http://www.wikidata.org/entity/not-a-qid"},
                 "countryLabel": {"value": "Broken"}})
     rows.append(wdqs_binding("Q777", ""))
@@ -116,7 +118,7 @@ def test_refresh_countries_skips_malformed_rows(temp_db, monkeypatch):
 
     saved = country_service.refresh_countries()
 
-    assert len(saved) == 40
+    assert len(saved) == 150
     assert all(c["qid"].startswith("Q") and c["qid"][1:].isdigit() for c in saved)
     assert all(c["name"] and c["name"] != c["qid"] for c in saved)
 

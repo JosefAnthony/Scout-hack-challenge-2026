@@ -30,13 +30,15 @@ Refresh it with:
 ```
 python refresh_tasks.py                    # refresh cached combos + country list
 python refresh_tasks.py --countries nigeria,ghana
-python refresh_tasks.py --all              # sweep all 54 countries (slow)
+python refresh_tasks.py --all              # sweep all 54 African countries (slow)
 python refresh_tasks.py --skip-countries   # tasks only
 ```
 
 Failed queries keep the previous cache — a refresh never destroys valid data.
-Countries are discovered live from Wikidata (sovereign states on the African
-continent) with a bundled 54-country seed as fallback.
+The country dropdown includes sovereign states worldwide, plus an Africa-wide
+option. Countries are refreshed from Wikidata; the bundled 54-country African
+seed remains the fallback. `--all` continues to refresh tasks for African
+countries only.
 
 ## API
 
@@ -46,9 +48,9 @@ Base path: `/api/tasks`
 
 | Param | Default | Notes |
 |---|---|---|
-| `country` | `nigeria` | Name, slug or QID (`nigeria`, `burkina_faso`, `Q1033`), or `africa` for continent-wide |
-| `topic` | `musicians` | `musicians`, `writers`, `politicians`, `actors`, `scientists`, `women_scientists` |
-| `type` | `missing_reference` | `missing_birthdate`, `missing_genre`, `missing_description`, `missing_reference` |
+| `country` | `all` | `all`, a name, slug or QID (`nigeria`, `burkina_faso`, `Q1033`), or `africa` for continent-wide |
+| `topic` | `all` | `all`, `musicians`, `writers`, `politicians`, `actors`, `scientists`, `women_scientists` |
+| `type` | `any` | `any`, `missing_birthdate`, `missing_genre`, `missing_description`, `missing_reference` |
 | `difficulty` | — | Optional: `beginner`, `intermediate` |
 | `limit` | `20` | 1–50 |
 | `offset` | `0` | Paging |
@@ -78,6 +80,8 @@ Default response (backward compatible): JSON array of task objects:
 
 Errors: `400` for unknown country/topic/type/difficulty or bad paging values,
 `502` when the Wikidata Query Service is unreachable.
+Broad `all`/`any` filter combinations query Wikidata directly; specific
+combinations continue to use the local cache unless `live=1` is requested.
 
 ### `GET /api/tasks/countries` — supported countries
 
@@ -122,6 +126,6 @@ Adapt the backend/version to the tool's existing setup. `gunicorn` is pinned in
 
 ## Limitations
 
-- Country scope = sovereign African states (54); territories are not included yet.
+- The country selector supports worldwide sovereign states; territories are not included yet. `refresh_tasks.py --all` still refreshes the African-country cache only.
 - Campaigns are curated by hand and hit Wikidata live by design.
 - `missing_reference` currently checks the citizenship statement for references.

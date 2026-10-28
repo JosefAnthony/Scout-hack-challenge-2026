@@ -63,10 +63,6 @@ def get_hint(task_type):
 
 def build_tasks(data, country, topic, task_type, fetched_at=None):
 
-    message, action, property_name = generate_task_details(task_type)
-    difficulty = get_difficulty(task_type)
-    hint = get_hint(task_type)
-
     country_name = country["name"] if isinstance(country, dict) else country
 
     tasks = []
@@ -75,13 +71,25 @@ def build_tasks(data, country, topic, task_type, fetched_at=None):
 
         qid = item['item']['value'].split('/')[-1]
         label = item.get('itemLabel', {}).get('value', 'No label')
+        item_task_type = (
+            item.get("taskType", {}).get("value") if task_type == "any" else task_type
+        )
+        item_topic = (
+            item.get("topicName", {}).get("value") if topic == "all" else topic
+        )
+        item_task_type = item_task_type or task_type
+        item_topic = item_topic or topic
+
+        message, action, property_name = generate_task_details(item_task_type)
+        difficulty = get_difficulty(item_task_type)
+        hint = get_hint(item_task_type)
 
         tasks.append({
             "qid": qid,
             "label": label,
             "country": country_name,
-            "topic": topic,
-            "taskType": task_type,
+            "topic": item_topic,
+            "taskType": item_task_type,
             "message": message,
             "action": action,
             "property": property_name,

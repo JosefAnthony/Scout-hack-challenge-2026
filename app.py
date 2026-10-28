@@ -24,5 +24,10 @@ def home():
     return render_template("index.html")
 
 
+@app.route("/campaigns")
+def campaigns():
+    return render_template("campaigns.html")
+
+
 if __name__ == "__main__":
     app.run(debug=True, port=5000)

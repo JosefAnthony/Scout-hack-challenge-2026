@@ -2,30 +2,38 @@ def get_campaigns():
     return [
         {
             "id": "nigerian_musicians",
-            "name": "🎵 Nigerian Musicians",
+            "name": "Nigerian Musicians",
+            "description": "Help document Nigerian musicians by adding missing birth dates and music genres.",
             "country": "nigeria",
+            "geographic_scope": "Nigeria",
             "topic": "musicians",
-            "task_types": ["missing_genre", "missing_birthdate"]
+            "task_types": ["missing_genre", "missing_birthdate"],
         },
         {
             "id": "african_writers",
-            "name": "📚 African Writers",
+            "name": "African Writers",
+            "description": "Improve records for writers, starting with missing birth dates and descriptions in Ghana.",
             "country": "ghana",
+            "geographic_scope": "Ghana",
             "topic": "writers",
-            "task_types": ["missing_birthdate", "missing_description"]
+            "task_types": ["missing_birthdate", "missing_description"],
         },
         {
             "id": "politicians_cleanup",
-            "name": "🏛 African Politicians Cleanup",
+            "name": "African Politicians Cleanup",
+            "description": "Strengthen Kenyan politicians' Wikidata records with descriptions and referenced statements.",
             "country": "kenya",
+            "geographic_scope": "Kenya",
             "topic": "politicians",
-            "task_types": ["missing_description", "missing_reference"]
+            "task_types": ["missing_description", "missing_reference"],
         },
         {
             "id": "women_in_science",
-            "name": "🔬 African Women in Science",
+            "name": "African Women in Science",
+            "description": "Close important data gaps for women in science across the African continent.",
             "country": "africa",
+            "geographic_scope": "Across Africa",
             "topic": "women_scientists",
-            "task_types": ["missing_birthdate", "missing_description", "missing_reference"]
-        }
+            "task_types": ["missing_birthdate", "missing_description", "missing_reference"],
+        },
     ]
