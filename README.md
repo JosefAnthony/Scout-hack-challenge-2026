@@ -22,6 +22,51 @@ python database/init_db.py   # or just start the app — schema is created autom
 python app.py                # http://localhost:5000
 ```
 
+## Sign in with Wikimedia (OAuth 2.0)
+
+Sign-in is optional: browsing and the API work without an account. When it is
+configured, the header shows a **Login** link that sends editors through
+Wikimedia's OAuth 2.0 flow and back with their username.
+
+The consumer is registered as **Scout [2.0]**
+(`7c2ca2c5f503c0ca3bdcf9e15af46a1c`) with the identity-verification grant only:
+Scout can read the username, but cannot read pages or edit on the editor's
+behalf. The access token is used once to fetch the profile and is not stored in
+the session; only `username`, `sub` and `editcount` are kept.
+
+| Variable | Purpose |
+|---|---|
+| `SECRET_KEY` | Signs the session cookie. Generate with `python -c "import secrets; print(secrets.token_hex(32))"`. |
+| `WIKIMEDIA_CLIENT_ID` | Consumer key. Defaults to the Scout consumer above. |
+| `WIKIMEDIA_CLIENT_SECRET` | Consumer secret. Required; never commit it. |
+| `WIKIMEDIA_REDIRECT_URI` | Must match the registration exactly: `https://scout.toolforge.org/auth/callback`. |
+| `SESSION_COOKIE_SECURE` | `true` in production (HTTPS only). |
+
+PowerShell:
+
+```powershell
+$env:SECRET_KEY="..."
+$env:WIKIMEDIA_CLIENT_SECRET="..."
+$env:WIKIMEDIA_REDIRECT_URI="https://scout.toolforge.org/auth/callback"
+python app.py
+```
+
+The consumer allows one fixed callback URL, so a local server on
+`127.0.0.1:5000` cannot complete the round trip. Test the flow on
+`scout.toolforge.org`, or register a second consumer for local development.
+
+On Toolforge, set the same variables and restart the webservice:
+
+```bash
+toolforge envvars create SECRET_KEY "..."
+toolforge envvars create WIKIMEDIA_CLIENT_SECRET "..."
+toolforge envvars create WIKIMEDIA_REDIRECT_URI "https://scout.toolforge.org/auth/callback"
+toolforge envvars create SESSION_COOKIE_SECURE "true"
+```
+
+Auth tests mock the Wikimedia endpoints and need no network:
+`python -m pytest tests/test_auth.py`.
+
 ## Refreshing the cache
 
 Ordinary page requests are served from the SQLite cache (`data/tasks.db`).

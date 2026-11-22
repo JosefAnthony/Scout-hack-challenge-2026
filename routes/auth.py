@@ -1,0 +1,173 @@
+"""Wikimedia OAuth 2.0 sign-in.
+
+Scout only verifies who an editor is; the consumer is registered with the
+"user identity verification" grant, so we never read or edit on their behalf.
+The access token is used once to fetch the profile and is not stored in the
+session - only the public fields needed by the header are kept.
+"""
+
+import os
+import secrets
+from urllib.parse import urlencode
+
+import requests
+from flask import (
+    Blueprint,
+    current_app,
+    redirect,
+    request,
+    session,
+    url_for,
+)
+
+auth_routes = Blueprint("auth", __name__)
+
+AUTHORIZE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/authorize"
+TOKEN_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/access_token"
+PROFILE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/resource/profile"
+USER_AGENT = "Scout/1.0 (https://scout.toolforge.org)"
+TIMEOUT = 15
+
+# The client id is public; the secret must come from the environment.
+DEFAULT_CLIENT_ID = "7c2ca2c5f503c0ca3bdcf9e15af46a1c"
+
+
+def client_id():
+    return os.environ.get("WIKIMEDIA_CLIENT_ID", DEFAULT_CLIENT_ID)
+
+
+def client_secret():
+    return os.environ.get("WIKIMEDIA_CLIENT_SECRET", "")
+
+
+def oauth_configured():
+    """True when both halves of the confidential-client credentials are set."""
+    return bool(client_id() and client_secret())
+
+
+def redirect_uri():
+    """The callback registered for this consumer.
+
+    Wikimedia only redirects to the exact URL on the consumer registration
+    (this consumer does not allow per-request callbacks), so production must
+    set WIKIMEDIA_REDIRECT_URI to https://scout.toolforge.org/auth/callback.
+    """
+    return os.environ.get("WIKIMEDIA_REDIRECT_URI") or url_for(
+        "auth.callback", _external=True
+    )
+
+
+def safe_next(value):
+    """Accept only local paths, so ?next= cannot send users off-site."""
+    if not value:
+        return None
+    if not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return None
+    return value
+
+
+def _fail(reason):
+    session.pop("oauth_next", None)
+    return redirect(url_for("home", login=reason))
+
+
+@auth_routes.route("/auth/login")
+def login():
+    if not oauth_configured():
+        current_app.logger.warning(
+            "OAuth login requested, but WIKIMEDIA_CLIENT_SECRET is not set."
+        )
+        return _fail("not-configured")
+
+    state = secrets.token_urlsafe(32)
+    session["oauth_state"] = state
+    session["oauth_next"] = safe_next(request.args.get("next"))
+
+    params = {
+        "response_type": "code",
+        "client_id": client_id(),
+        "redirect_uri": redirect_uri(),
+        "state": state,
+    }
+    return redirect(f"{AUTHORIZE_URL}?{urlencode(params)}")
+
+
+def _exchange_code(code):
+    response = requests.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri(),
+        },
+        auth=(client_id(), client_secret()),
+        headers={"User-Agent": USER_AGENT},
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    token = (response.json() or {}).get("access_token")
+    if not token:
+        raise ValueError("No access token in the token response")
+    return token
+
+
+def _fetch_profile(token):
+    response = requests.get(
+        PROFILE_URL,
+        headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+@auth_routes.route("/auth/callback")
+def callback():
+    error = request.args.get("error")
+    if error:
+        reason = "denied" if error == "access_denied" else "failed"
+        return _fail(reason)
+
+    code = request.args.get("code")
+    state = request.args.get("state")
+    expected = session.pop("oauth_state", None)
+
+    state_matches = False
+    if isinstance(state, str) and isinstance(expected, str):
+        try:
+            state_matches = secrets.compare_digest(state, expected)
+        except TypeError:  # non-ASCII input cannot match a generated token
+            state_matches = False
+
+    if not code or not state_matches:
+        current_app.logger.warning(
+            "OAuth callback rejected: code, state or session state missing."
+        )
+        return _fail("state")
+
+    try:
+        token = _exchange_code(code)
+        profile = _fetch_profile(token)
+    except Exception as exc:  # network, HTTP or malformed response
+        current_app.logger.warning("OAuth callback failed: %s", exc)
+        return _fail("failed")
+
+    username = (profile or {}).get("username")
+    if not username:
+        current_app.logger.warning("OAuth profile did not contain a username.")
+        return _fail("failed")
+
+    session["user"] = {
+        "username": username,
+        "sub": profile.get("sub"),
+        "editcount": profile.get("editcount"),
+    }
+    return redirect(session.pop("oauth_next", None) or url_for("home"))
+
+
+@auth_routes.route("/auth/logout", methods=["POST"])
+def logout():
+    session.pop("user", None)
+    session.pop("oauth_state", None)
+    session.pop("oauth_next", None)
+    return redirect(url_for("home"))

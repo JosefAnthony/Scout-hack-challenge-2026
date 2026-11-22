@@ -1,9 +1,13 @@
 import logging
+import os
+import secrets
 
-from flask import Flask, render_template
+from flask import Flask, render_template, session
 from flask_cors import CORS
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from database.db import ensure_schema
+from routes.auth import auth_routes
 from routes.tasks import task_routes
 
 logging.basicConfig(
@@ -14,9 +18,36 @@ logging.basicConfig(
 app = Flask(__name__)
 CORS(app)
 
+secret_key = os.environ.get("SECRET_KEY")
+if not secret_key:
+    # Fine for local development, but sign-ins will not survive a restart.
+    secret_key = secrets.token_hex(32)
+    logging.warning(
+        "SECRET_KEY is not set; generated a temporary one. "
+        "Set SECRET_KEY in the environment for stable sessions."
+    )
+app.secret_key = secret_key
+
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").lower()
+    in {"1", "true", "yes"},
+)
+
+# Toolforge terminates TLS in front of gunicorn, so trust its forwarded
+# headers when building the OAuth callback URL.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+
 ensure_schema()
 
 app.register_blueprint(task_routes, url_prefix="/api/tasks")
+app.register_blueprint(auth_routes)
+
+
+@app.context_processor
+def inject_current_user():
+    return {"current_user": session.get("user")}
 
 
 @app.route("/")

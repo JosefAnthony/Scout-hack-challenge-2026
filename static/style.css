@@ -97,6 +97,33 @@ a:hover { color: var(--accent-dark); }
 
 .site-nav .login-button:disabled { opacity: 0.75; }
 
+.site-nav form { margin: 0; }
+
+.site-nav .user-chip {
+    color: var(--text);
+    font-size: 14px;
+    padding: 4px 6px;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.notice {
+    margin: 0 0 24px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    font-size: 14px;
+}
+
+.notice--error {
+    border-color: #e0b4b4;
+    background: #fdf1f1;
+    color: #7a2020;
+}
+
 /* ================= LAYOUT ================= */
 
 main {
