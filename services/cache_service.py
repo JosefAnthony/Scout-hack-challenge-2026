@@ -12,6 +12,13 @@ logger = logging.getLogger(__name__)
 VALID_DIFFICULTIES = {"beginner", "intermediate", "general"}
 SEARCH_TTL_SECONDS = int(os.environ.get("SCOUT_SEARCH_TTL", str(6 * 60 * 60)))
 
+# A fresh filter selection must not wait behind leftovers from an earlier broad
+# "all" request. Direct requests are highest; their expansion/deferrals remain
+# above the legacy sweep backlog.
+USER_REQUEST_PRIORITY = 2
+FOLLOWUP_REQUEST_PRIORITY = 1
+BACKGROUND_REQUEST_PRIORITY = 0
+
 
 def _now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -444,25 +451,29 @@ def filter_unseen(combo_key, tasks):
 
 
 # ================= ASYNC REFRESH REQUESTS =================
-def queue_refresh(combo_key):
+def queue_refresh(combo_key, priority=USER_REQUEST_PRIORITY):
+    """Queue a user-driven refresh at the front of the worker's queue."""
     ensure_schema()
     conn = get_connection()
     conn.execute("""
-    INSERT INTO refresh_requests (combo_key, requested_at) VALUES (?, ?)
-    ON CONFLICT(combo_key) DO UPDATE SET requested_at = excluded.requested_at
-    """, (combo_key, _now_iso()))
+    INSERT INTO refresh_requests (combo_key, requested_at, priority)
+    VALUES (?, ?, ?)
+    ON CONFLICT(combo_key) DO UPDATE SET
+        requested_at = excluded.requested_at,
+        priority = MAX(COALESCE(refresh_requests.priority, 0), excluded.priority)
+    """, (combo_key, _now_iso(), priority))
     conn.commit()
     conn.close()
 
 
-def pop_refresh_requests(limit=10):
-    """Take due requests only; retries are timestamped in the future."""
+def pop_refresh_request_items(limit=10):
+    """Take due requests, highest priority first; retries are future-dated."""
     ensure_schema()
     conn = get_connection()
     rows = conn.execute("""
-    SELECT combo_key FROM refresh_requests
+    SELECT combo_key, priority FROM refresh_requests
     WHERE requested_at <= ?
-    ORDER BY requested_at ASC LIMIT ?
+    ORDER BY priority DESC, requested_at ASC LIMIT ?
     """, (_now_iso(), limit)).fetchall()
     keys = [row["combo_key"] for row in rows]
     if keys:
@@ -472,10 +483,22 @@ def pop_refresh_requests(limit=10):
         )
         conn.commit()
     conn.close()
-    return keys
+    return [
+        {
+            "combo_key": row["combo_key"],
+            "priority": int(row["priority"] or BACKGROUND_REQUEST_PRIORITY),
+        }
+        for row in rows
+    ]
 
 
-def retry_refresh(combo_key, delay_seconds=300):
+def pop_refresh_requests(limit=10):
+    """Compatibility wrapper returning only the combo keys."""
+    return [item["combo_key"] for item in pop_refresh_request_items(limit)]
+
+
+def retry_refresh(combo_key, delay_seconds=300,
+                  priority=FOLLOWUP_REQUEST_PRIORITY):
     """Requeue a failed/deferred combo without creating a tight retry loop."""
     when = (
         datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
@@ -483,9 +506,12 @@ def retry_refresh(combo_key, delay_seconds=300):
     ensure_schema()
     conn = get_connection()
     conn.execute("""
-    INSERT INTO refresh_requests (combo_key, requested_at) VALUES (?, ?)
-    ON CONFLICT(combo_key) DO UPDATE SET requested_at = excluded.requested_at
-    """, (combo_key, when))
+    INSERT INTO refresh_requests (combo_key, requested_at, priority)
+    VALUES (?, ?, ?)
+    ON CONFLICT(combo_key) DO UPDATE SET
+        requested_at = excluded.requested_at,
+        priority = MAX(COALESCE(refresh_requests.priority, 0), excluded.priority)
+    """, (combo_key, when, priority))
     conn.commit()
     conn.close()
 

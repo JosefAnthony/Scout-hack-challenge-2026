@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from database.db import ensure_schema
 from services.cache_service import (
+    FOLLOWUP_REQUEST_PRIORITY,
     ensure_combo_state,
     filter_unseen,
     get_combo_state,
@@ -23,7 +24,7 @@ from services.cache_service import (
     link_combo_tasks,
     make_search_key,
     mark_resolved,
-    pop_refresh_requests,
+    pop_refresh_request_items,
     record_seen,
     retry_refresh,
     save_tasks,
@@ -207,12 +208,23 @@ def _drain_queue(refreshed, max_requests, max_queries, sleep_seconds):
     ok = 0
     attempted = 0
 
-    for requested in pop_refresh_requests(limit=max_requests):
-        for key in expand_request_key(requested):
+    for request in pop_refresh_request_items(limit=max_requests):
+        requested = request["combo_key"]
+        keys = expand_request_key(requested)
+        # A concrete user selection keeps its priority when it has to wait for
+        # the next cycle. Leftovers from a broad expansion stay below new
+        # selections but above the routine backlog.
+        child_priority = (
+            request["priority"]
+            if keys == [requested]
+            else FOLLOWUP_REQUEST_PRIORITY
+        )
+
+        for key in keys:
             if max_queries is not None and attempted >= max_queries:
                 # A broad filter expands into many concrete combos. Leave the
                 # rest queued so the next cycle picks them up without a burst.
-                retry_refresh(key, DEFER_DELAY_SECONDS)
+                retry_refresh(key, DEFER_DELAY_SECONDS, child_priority)
                 continue
             if key in refreshed:
                 continue
@@ -222,7 +234,7 @@ def _drain_queue(refreshed, max_requests, max_queries, sleep_seconds):
                 ok += 1
             else:
                 # WDQS failures are retried later, not in a tight loop.
-                retry_refresh(key, RETRY_DELAY_SECONDS)
+                retry_refresh(key, RETRY_DELAY_SECONDS, child_priority)
             time.sleep(sleep_seconds)
 
     return ok, attempted
@@ -253,7 +265,9 @@ def run_worker(args):
         "Worker started: poll=%ss, queued queries per cycle=%s",
         args.poll, args.worker_max_queries,
     )
-    last_routine = 0
+    # The first sweep is an hour away; on startup all capacity goes to filter
+    # selections that users are actually waiting for.
+    last_routine = time.time()
 
     while True:
         refreshed = set()
@@ -263,7 +277,7 @@ def run_worker(args):
         )
 
         routine_ok = routine_attempted = 0
-        if time.time() - last_routine >= args.interval:
+        if not attempted and time.time() - last_routine >= args.interval:
             routine_ok, routine_attempted = _sweep_due(
                 refreshed, args.interval,
                 args.worker_sweep_queries, args.sleep,

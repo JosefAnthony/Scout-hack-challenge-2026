@@ -109,15 +109,18 @@ refreshes the country cache):
   appear without a manual reload.
 - **On-demand filters.** A continuous worker drains `refresh_requests` first,
   two concrete WDQS batches every 30 seconds when the queue is busy, and defers
-  the rest of a broad filter to the next cycle. Failed batches are retried
-  after five minutes; a routine sweep still refreshes stale combos hourly.
-  Every valid country/topic/type selection is expanded into real queries —
-  missing genre is only queried for musicians, where the property applies.
-- **Graceful failures.** WDQS timeouts and 429s are retried by
+  the rest of a broad filter to the next cycle. Fresh user selections have
+  higher priority than those leftovers and a failed selection keeps its
+  priority when retried. Failed batches are retried after five minutes; a
+  routine sweep still refreshes stale combos hourly, but only when no user
+  request is waiting. Every valid country/topic/type selection is expanded
+  into real queries — missing genre is only queried for musicians, where the
+  property applies.
+- **Graceful failures.** WDQS timeouts and 429s get two bounded retries in
   `utils/fetcher.py`; a failed batch leaves the cursor and cached pool intact.
-- **Country cache.** The scheduled job refreshes the sovereign-state list from
-  WDQS. `/api/tasks/countries` reads the cached list (or bundled seed if the
-  database is empty) and never queries Wikidata.
+- **Country cache.** The worker refreshes the sovereign-state list from WDQS.
+  `/api/tasks/countries` reads the cached list (or bundled seed if the database
+  is empty) and never queries Wikidata.
 
 On Toolforge, point the webservice and the discovery job at the same persistent
 database so the pool survives restarts:
@@ -134,7 +137,7 @@ toolforge jobs delete scout-discover-tasks
 toolforge jobs run scout-discover-worker \
   --image tool-scout/tool-scout:latest \
   --command "python /workspace/discover_tasks.py --worker" \
-  --continuous --mount all --retry 1
+  --continuous --mount all
 ```
 
 The older `refresh_tasks.py` and `refresh_searches.py` scripts remain available

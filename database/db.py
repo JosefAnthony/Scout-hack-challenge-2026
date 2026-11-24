@@ -147,13 +147,25 @@ def ensure_schema():
     )
     """)
 
-    # Combos explicitly requested by the "Refresh from Wikidata" button.
+    # Combos explicitly requested by the "Refresh from Wikidata" button or an
+    # empty filter page. New user requests outrank leftovers from broad
+    # expansions so a fresh selection is never stuck behind a long backlog.
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS refresh_requests (
         combo_key TEXT PRIMARY KEY,
-        requested_at TEXT NOT NULL
+        requested_at TEXT NOT NULL,
+        priority INTEGER NOT NULL DEFAULT 0
     )
     """)
+
+    refresh_columns = {
+        row[1] for row in cursor.execute("PRAGMA table_info(refresh_requests)")
+    }
+    if "priority" not in refresh_columns:
+        logger.info("Migrating refresh_requests table: adding priority column")
+        cursor.execute(
+            "ALTER TABLE refresh_requests ADD COLUMN priority INTEGER NOT NULL DEFAULT 0"
+        )
 
     # Links a pooled task to every filter combo that should surface it. This
     # keeps one canonical task row per (qid, task_type) while allowing a result
@@ -179,6 +191,10 @@ def ensure_schema():
     cursor.execute("""
     CREATE INDEX IF NOT EXISTS idx_combo_state_due
     ON combo_state (last_refresh)
+    """)
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_refresh_requests_priority
+    ON refresh_requests (priority, requested_at)
     """)
 
     conn.commit()

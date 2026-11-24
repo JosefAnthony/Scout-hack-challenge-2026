@@ -5,6 +5,12 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+# WDQS is rate-limited and occasionally times out. Two bounded attempts keep a
+# failed background batch from blocking the next filter selection for two
+# minutes, while still retrying transient 429/5xx responses.
+QUERY_TIMEOUT_SECONDS = 20
+QUERY_RETRIES = 2
+
 
 class FetchError(Exception):
     """Raised when the Wikidata Query Service could not be queried successfully."""
@@ -22,7 +28,7 @@ def run_query(query):
         "User-Agent": "WikidataTaskFinder/1.0 (https://www.wikidata.org)"
     }
 
-    retries = 3
+    retries = QUERY_RETRIES
 
     for attempt in range(retries):
 
@@ -32,7 +38,7 @@ def run_query(query):
                 url,
                 params={"query": query},
                 headers=headers,
-                timeout=30
+                timeout=QUERY_TIMEOUT_SECONDS
             )
 
             # ================= SUCCESS =================

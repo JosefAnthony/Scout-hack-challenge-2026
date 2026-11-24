@@ -1,4 +1,6 @@
 from services.cache_service import (
+    FOLLOWUP_REQUEST_PRIORITY,
+    USER_REQUEST_PRIORITY,
     count_pool_tasks,
     ensure_combo_state,
     filter_unseen,
@@ -8,6 +10,7 @@ from services.cache_service import (
     get_task_ids,
     link_combo_tasks,
     mark_resolved,
+    pop_refresh_request_items,
     pop_refresh_requests,
     queue_refresh,
     record_seen,
@@ -122,3 +125,22 @@ def test_deferred_refresh_is_not_popped_until_it_is_due(temp_db):
     from services.cache_service import count_refresh_requests
     assert count_refresh_requests() == 1
     assert pop_refresh_requests() == []
+
+
+def test_user_requests_are_drained_before_deferred_backlog(temp_db):
+    retry_refresh("Old backlog|all|any|", 0, FOLLOWUP_REQUEST_PRIORITY)
+    queue_refresh("Ghana|writers|missing_description|")
+
+    assert pop_refresh_requests(limit=1) == ["Ghana|writers|missing_description|"]
+    assert pop_refresh_requests() == ["Old backlog|all|any|"]
+
+
+def test_retry_keeps_a_direct_request_at_the_front(temp_db):
+    key = "Kenya|politicians|missing_reference|"
+    queue_refresh(key)
+
+    retry_refresh(key, 0, FOLLOWUP_REQUEST_PRIORITY)
+
+    assert pop_refresh_request_items() == [
+        {"combo_key": key, "priority": USER_REQUEST_PRIORITY}
+    ]

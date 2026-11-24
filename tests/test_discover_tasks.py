@@ -7,11 +7,13 @@ from discover_tasks import (
     refresh_combo,
 )
 from services.cache_service import (
+    USER_REQUEST_PRIORITY,
     count_pool_tasks,
     count_refresh_requests,
     ensure_combo_state,
     get_combo_state,
     get_pool_page,
+    pop_refresh_request_items,
     pop_refresh_requests,
     queue_refresh,
 )
@@ -148,7 +150,7 @@ def test_main_refreshes_country_cache_in_the_background(temp_db, monkeypatch):
         "discover_tasks.refresh_countries", lambda: calls.append(True)
     )
     monkeypatch.setattr("discover_tasks.seed_combos", lambda: set())
-    monkeypatch.setattr("discover_tasks.pop_refresh_requests", lambda limit: [])
+    monkeypatch.setattr("discover_tasks.pop_refresh_request_items", lambda limit: [])
     monkeypatch.setattr("discover_tasks.get_due_combo_keys", lambda interval: [])
     monkeypatch.setattr("discover_tasks.time.sleep", lambda seconds: None)
     monkeypatch.setattr(
@@ -193,3 +195,18 @@ def test_drain_queue_retries_failed_combos_later(temp_db, monkeypatch):
     assert (ok, attempted) == (0, 1)
     assert pop_refresh_requests() == []
     assert count_refresh_requests() == 1
+
+
+def test_drain_queue_keeps_direct_selection_at_the_front(temp_db, monkeypatch):
+    key = "Ghana|writers|missing_description|"
+    monkeypatch.setattr("discover_tasks.expand_request_key", lambda key: [key])
+    monkeypatch.setattr("discover_tasks.refresh_combo", lambda key: True)
+    monkeypatch.setattr("discover_tasks.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("discover_tasks.DEFER_DELAY_SECONDS", 0)
+    queue_refresh(key)
+
+    _drain_queue(set(), 10, 0, 0)
+
+    assert pop_refresh_request_items() == [
+        {"combo_key": key, "priority": USER_REQUEST_PRIORITY}
+    ]
