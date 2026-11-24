@@ -1,4 +1,6 @@
+import json
 import logging
+import os
 import sqlite3
 from datetime import datetime, timezone
 
@@ -8,6 +10,7 @@ from services.task_types import get_hint
 logger = logging.getLogger(__name__)
 
 VALID_DIFFICULTIES = {"beginner", "intermediate", "general"}
+SEARCH_TTL_SECONDS = int(os.environ.get("SCOUT_SEARCH_TTL", str(6 * 60 * 60)))
 
 
 def _now_iso():
@@ -192,6 +195,69 @@ def get_cached_combos():
     conn.close()
 
     return [(row["country"], row["topic"], row["task_type"]) for row in rows]
+
+
+# ================= FULL SEARCH RESULT CACHE =================
+def make_search_key(country, topic, task_type, difficulty=None):
+    """Build a stable key from the resolved filters used by the API."""
+    return "|".join(
+        str(value or "") for value in (country, topic, task_type, difficulty)
+    )
+
+
+def get_cached_search(search_key, max_age_seconds=None):
+    """Return a stored search payload, or None if it is missing or stale.
+
+    ``max_age_seconds=None`` keeps the entry regardless of age; callers pass
+    the TTL explicitly so it can be configured without editing this helper.
+    """
+    ttl = max_age_seconds
+
+    ensure_schema()
+
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT payload, fetched_at FROM task_searches WHERE search_key = ?",
+        (search_key,),
+    ).fetchone()
+    conn.close()
+
+    if not row:
+        return None
+
+    if ttl is not None:
+        try:
+            fetched_at = datetime.fromisoformat(
+                str(row["fetched_at"]).replace("Z", "+00:00")
+            )
+            age = (datetime.now(timezone.utc) - fetched_at).total_seconds()
+            if age > ttl:
+                return None
+        except (TypeError, ValueError):
+            return None
+
+    try:
+        return json.loads(row["payload"])
+    except (TypeError, ValueError):
+        return None
+
+
+def save_search(search_key, payload, fetched_at=None):
+    """Store a complete search result for fast subsequent requests."""
+    fetched_at = fetched_at or _now_iso()
+
+    ensure_schema()
+
+    conn = get_connection()
+    conn.execute("""
+    INSERT INTO task_searches (search_key, payload, fetched_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(search_key) DO UPDATE SET
+        payload = excluded.payload,
+        fetched_at = excluded.fetched_at
+    """, (search_key, json.dumps(payload), fetched_at))
+    conn.commit()
+    conn.close()
 
 
 def _row_to_task(row):

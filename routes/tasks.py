@@ -4,12 +4,16 @@ from flask import Blueprint, jsonify, request, session
 
 from services.campaigns import get_campaigns
 from services.country_service import get_countries, refresh_countries, resolve_country
-from services.sparql_builder import TASK_TYPE_FILTERS, TOPICS, build_query
+from services.sparql_builder import QUERY_LIMIT, TASK_TYPE_FILTERS, TOPICS, build_query
 from services.task_types import build_tasks
 from services.cache_service import (
+    SEARCH_TTL_SECONDS,
     VALID_DIFFICULTIES,
     count_cached_tasks,
+    get_cached_search,
     get_cached_tasks,
+    make_search_key,
+    save_search,
     save_tasks,
 )
 from services.visit_service import record_visit
@@ -39,6 +43,36 @@ def _parse_paging():
         raise ValueError("offset must be 0 or greater")
 
     return limit, offset
+
+
+def _search_payload(tasks, broad_filter):
+    """Shape a live result so it can be stored and reused by later requests."""
+    return {
+        "tasks": tasks,
+        "total": len(tasks),
+        "capped": bool(broad_filter and len(tasks) >= QUERY_LIMIT),
+        "sampled": bool(broad_filter),
+    }
+
+
+def _page_payload(payload, limit, offset):
+    """Apply API paging to a stored full-batch search result."""
+    tasks = payload.get("tasks") or []
+    return {
+        "tasks": tasks[offset:offset + limit],
+        "total": payload.get("total", len(tasks)),
+        "limit": limit,
+        "offset": offset,
+        "capped": bool(payload.get("capped")),
+        "sampled": bool(payload.get("sampled")),
+    }
+
+
+def _json_response(payload, cache_status=None):
+    response = jsonify(payload)
+    if cache_status:
+        response.headers["X-Scout-Cache"] = cache_status
+    return response
 
 
 # ================= LIST COUNTRIES =================
@@ -101,40 +135,52 @@ def get_tasks():
 
         country_name = resolved["name"]
         broad_filter = resolved["qid"] == "ALL" or topic == "all" or task_type == "any"
+        search_key = make_search_key(country_name, topic, task_type, difficulty)
 
-        # ================= LIVE WIKIDATA QUERY (opt-in or uncached broad filters) =================
+        # ================= STORED SEARCH CACHE (FAST PATH) =================
+        if not live:
+            cached_search = get_cached_search(
+                search_key, max_age_seconds=SEARCH_TTL_SECONDS
+            )
+            if cached_search is not None:
+                if want_meta:
+                    return _json_response(
+                        _page_payload(cached_search, limit, offset), "hit"
+                    )
+                return _json_response(
+                    (cached_search.get("tasks") or [])[offset:offset + limit], "hit"
+                )
+
+        # ================= LIVE WIKIDATA QUERY (refresh or cache miss) =================
         if live or broad_filter:
             logger.info("Live task query: %s | %s | %s", country_name, topic, task_type)
 
-            query = build_query(resolved["qid"], topic, task_type, limit=limit)
+            # Fetch the full batch once so later pages and API clients can reuse it.
+            query = build_query(resolved["qid"], topic, task_type, limit=QUERY_LIMIT)
             data = run_query(query)
 
-            tasks = build_tasks(data, resolved, topic, task_type)[:limit]
+            tasks = build_tasks(data, resolved, topic, task_type)
+            payload = _search_payload(tasks, broad_filter)
+            save_search(search_key, payload)
 
             if tasks and not broad_filter:
                 save_tasks(tasks)
 
             if want_meta:
-                total = len(tasks) if broad_filter else count_cached_tasks(
-                    country_name, topic, task_type, difficulty
-                )
-                return jsonify({"tasks": tasks, "total": total, "limit": limit,
-                                "offset": offset,
-                                "capped": bool(broad_filter and len(tasks) >= limit),
-                                "sampled": bool(broad_filter)})
-            return jsonify(tasks)
+                return _json_response(_page_payload(payload, limit, offset), "miss")
+            return _json_response(payload["tasks"][offset:offset + limit], "miss")
 
-        # ================= CACHE FIRST =================
+        # ================= COMBO CACHE FOR SPECIFIC FILTERS =================
         cached = get_cached_tasks(
             country_name, topic, task_type, difficulty, limit, offset
         )
 
         if want_meta:
             total = count_cached_tasks(country_name, topic, task_type, difficulty)
-            return jsonify({"tasks": cached, "total": total, "limit": limit,
-                            "offset": offset})
+            return _json_response({"tasks": cached, "total": total, "limit": limit,
+                                   "offset": offset}, "combo")
 
-        return jsonify(cached)
+        return _json_response(cached, "combo")
 
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

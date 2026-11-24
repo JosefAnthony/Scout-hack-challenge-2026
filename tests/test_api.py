@@ -197,25 +197,59 @@ def make_broad_bindings(count):
     ]
 
 
-def test_broad_live_query_uses_the_requested_batch(client, monkeypatch):
+def test_broad_live_query_caches_the_full_batch_and_pages_it(client, monkeypatch):
 
     captured = {}
+    calls = {"count": 0}
 
     def fake_build(country, topic, task_type, limit=100):
         captured["limit"] = limit
         return "SELECT"
 
+    def counted_query(q):
+        calls["count"] += 1
+        return make_broad_bindings(3)
+
     monkeypatch.setattr(tasks_routes, "build_query", fake_build)
-    monkeypatch.setattr(tasks_routes, "run_query", lambda q: make_broad_bindings(3))
+    monkeypatch.setattr(tasks_routes, "run_query", counted_query)
 
-    res = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2")
-    body = res.get_json()
+    first = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2")
+    second = client.get(
+        "/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2&offset=2"
+    )
+    body = first.get_json()
 
-    assert captured["limit"] == 2
+    assert captured["limit"] == 100
     assert body["limit"] == 2
     assert len(body["tasks"]) == 2
-    assert body["capped"] is True
+    assert body["total"] == 3
     assert body["sampled"] is True
+    assert first.headers["X-Scout-Cache"] == "miss"
+    assert calls["count"] == 1
+    assert second.headers["X-Scout-Cache"] == "hit"
+    assert len(second.get_json()["tasks"]) == 1
+    assert calls["count"] == 1
+
+
+def test_live_request_bypasses_and_refreshes_the_search_cache(client, monkeypatch):
+
+    calls = {"count": 0}
+
+    def counted_query(q):
+        calls["count"] += 1
+        return make_broad_bindings(2)
+
+    monkeypatch.setattr(tasks_routes, "run_query", counted_query)
+
+    assert client.get("/api/tasks/?country=all&topic=all&type=any&meta=1").headers[
+        "X-Scout-Cache"
+    ] == "miss"
+    refreshed = client.get(
+        "/api/tasks/?country=all&topic=all&type=any&meta=1&live=1"
+    )
+
+    assert refreshed.headers["X-Scout-Cache"] == "miss"
+    assert calls["count"] == 2
 
 
 def test_broad_live_query_is_not_capped_when_all_matches_return(client, monkeypatch):

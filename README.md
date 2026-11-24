@@ -74,10 +74,35 @@ which task items they open from Scout, then `/contributions` shows their recent
 public Wikidata edits to those items. The full Wikidata history is linked from
 that page.
 
-## Refreshing the cache
+## Fast searches
 
-Ordinary page requests are served from the SQLite cache (`data/tasks.db`).
-Refresh it with:
+Popular searches are stored as complete result batches in `task_searches` in
+the SQLite database, so the finder reads from disk in milliseconds instead of
+waiting on Wikidata. An interactive request only queries Wikidata when the
+stored batch is missing or stale (default: 6 hours). `?live=1` always forces a
+fresh query and updates the stored batch. Set `SCOUT_SEARCH_TTL` (seconds) to
+change the freshness window.
+
+On Toolforge, point both the webservice and the refresh job at a persistent
+database so the cache survives restarts:
+
+```bash
+toolforge envvars create SCOUT_DB_PATH /data/project/scout/scout/data/tasks.db
+```
+
+Warm the cache from a scheduled job (runs in a few minutes, every 6 hours):
+
+```bash
+toolforge jobs run scout-refresh-search \
+  --image tool-scout/tool-scout:latest \
+  --command "python /workspace/refresh_searches.py" \
+  --schedule "0 */6 * * *" --mount all --timeout 900 --retry 1
+```
+
+## Refreshing the combo cache
+
+Specific country/topic/type combinations are also served from the SQLite cache
+(`data/tasks.db`). Refresh them with:
 
 ```
 python refresh_tasks.py                    # refresh cached combos + country list

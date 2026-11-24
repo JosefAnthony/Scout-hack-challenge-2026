@@ -6,6 +6,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+_ensured_paths = set()
 
 
 def get_db_path():
@@ -20,6 +21,8 @@ def get_connection():
 
 def ensure_schema():
     db_path = get_db_path()
+    if db_path in _ensured_paths:
+        return
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
 
     conn = sqlite3.connect(db_path, timeout=30)
@@ -59,6 +62,15 @@ def ensure_schema():
     )
     """)
 
+    # ================= BROAD SEARCH RESULTS =================
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS task_searches (
+        search_key TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
+    )
+    """)
+
     # ================= SCOUT TASK VISITS =================
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS scout_visits (
@@ -77,4 +89,5 @@ def ensure_schema():
 
     conn.commit()
     conn.close()
+    _ensured_paths.add(db_path)
     logger.info("Database schema ensured at %s", db_path)
