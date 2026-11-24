@@ -8,7 +8,7 @@ session - only the public fields needed by the header are kept.
 
 import os
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import requests
 from flask import (
@@ -64,6 +64,19 @@ def safe_next(value):
     if not value.startswith("/") or value.startswith("//") or "\\" in value:
         return None
     return value
+
+
+def post_login_target(next_path):
+    """Send home-page logins to the welcome card instead of the page top.
+
+    Other destinations (e.g. /campaigns) are returned unchanged. The fragment
+    is handled by the browser, which scrolls to the card once the page loads.
+    """
+    target = next_path or url_for("home")
+    parsed = urlsplit(target)
+    if parsed.path in ("", "/") and not parsed.fragment:
+        return f"{target}#welcome"
+    return target
 
 
 def _fail(reason):
@@ -162,7 +175,7 @@ def callback():
         "sub": profile.get("sub"),
         "editcount": profile.get("editcount"),
     }
-    return redirect(session.pop("oauth_next", None) or url_for("home"))
+    return redirect(post_login_target(session.pop("oauth_next", None)))
 
 
 @auth_routes.route("/auth/logout", methods=["POST"])

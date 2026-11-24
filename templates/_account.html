@@ -1,0 +1,24 @@
+{% if current_user %}
+<div class="account">
+    <a class="user-chip"
+       href="https://www.wikidata.org/wiki/User:{{ current_user.username|replace(' ', '_')|urlencode }}"
+       target="_blank" rel="noopener" title="Your Wikidata user page">
+        <span class="avatar" aria-hidden="true">{{ current_user.username[:1]|upper }}</span>
+        <span class="user-identity">
+            <span class="user-name">{{ current_user.username }}</span>
+            <span class="user-edits">
+                {%- if current_user.editcount is not none -%}
+                {{ "{:,}".format(current_user.editcount) }} edit{{ "" if current_user.editcount == 1 else "s" }}
+                {%- else -%}
+                Wikimedia editor
+                {%- endif -%}
+            </span>
+        </span>
+    </a>
+    <form method="post" action="{{ url_for('auth.logout') }}">
+        <button class="link-button" type="submit">Log out</button>
+    </form>
+</div>
+{% else %}
+<a class="login-button" href="{{ url_for('auth.login', next=request.path) }}">Login</a>
+{% endif %}

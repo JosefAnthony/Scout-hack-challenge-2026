@@ -1,8 +1,8 @@
+import re
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
-
 from routes import auth as auth_routes
 
 CALLBACK = "https://scout.toolforge.org/auth/callback"
@@ -110,6 +110,39 @@ def test_callback_signs_the_user_in_and_returns_to_next(client, configured, monk
         assert "oauth_state" not in session
 
 
+@pytest.mark.parametrize(
+    "saved_next, expected",
+    [
+        (None, "/#welcome"),
+        ("/", "/#welcome"),
+        ("/?campaign=wiki_gap", "/?campaign=wiki_gap#welcome"),
+        ("/#finder", "/#finder"),
+    ],
+    ids=["no-next", "home-next", "home-next-with-query", "explicit-anchor"],
+)
+def test_callback_lands_home_logins_on_the_welcome_card(
+    client, configured, monkeypatch, saved_next, expected
+):
+    monkeypatch.setattr(
+        auth_routes.requests, "post", lambda url, **kwargs: FakeResponse({"access_token": "token-123"})
+    )
+    monkeypatch.setattr(
+        auth_routes.requests,
+        "get",
+        lambda url, **kwargs: FakeResponse({"username": "Example", "sub": 42, "editcount": 7}),
+    )
+
+    with client.session_transaction() as session:
+        session["oauth_state"] = "state-1"
+        if saved_next is not None:
+            session["oauth_next"] = saved_next
+
+    response = client.get("/auth/callback?code=abc&state=state-1")
+
+    assert response.status_code == 302
+    assert response.headers["Location"] == expected
+
+
 def test_callback_rejects_a_mismatched_state(client, configured):
     with client.session_transaction() as session:
         session["oauth_state"] = "expected"
@@ -177,3 +210,44 @@ def test_logout_clears_the_user(client):
 
 def test_logout_is_post_only(client):
     assert client.get("/auth/logout").status_code == 405
+
+
+def test_home_greets_the_signed_in_user(client):
+    with client.session_transaction() as session:
+        session["user"] = {"username": "Example", "sub": 42, "editcount": 12345}
+
+    html = client.get("/").get_data(as_text=True)
+
+    assert "Welcome back, Example" in html
+    assert 'id="welcome"' in html
+    assert "12,345" in html
+    assert "Log out" in html
+    assert "/auth/login" not in html
+
+
+def test_home_uses_the_singular_for_one_edit(client):
+    with client.session_transaction() as session:
+        session["user"] = {"username": "Example", "sub": 42, "editcount": 1}
+
+    html = client.get("/").get_data(as_text=True)
+
+    assert re.search(r"<strong>1</strong>\s+edit\s+on Wikidata", html)
+
+
+def test_home_does_not_greet_signed_out_visitors(client):
+    html = client.get("/").get_data(as_text=True)
+
+    assert "Welcome back" not in html
+    assert "user-chip" not in html
+    assert "/auth/login" in html
+
+
+def test_campaigns_page_uses_the_same_account_chip(client):
+    with client.session_transaction() as session:
+        session["user"] = {"username": "Example", "sub": 42, "editcount": 7}
+
+    html = client.get("/campaigns").get_data(as_text=True)
+
+    assert "user-chip" in html
+    assert "7 edits" in html
+    assert "Log out" in html
