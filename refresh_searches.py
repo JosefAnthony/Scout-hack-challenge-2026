@@ -23,7 +23,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("refresh-searches")
 
-SLEEP_SECONDS = 2
+SLEEP_SECONDS = 5
 
 DEFAULT_COMBOS = [
     ("all", "all", "any"),
