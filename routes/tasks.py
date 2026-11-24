@@ -164,7 +164,11 @@ def get_tasks():
             save_search(search_key, payload)
 
             if tasks and not broad_filter:
-                save_tasks(tasks)
+                # Cache writes are best-effort: never fail a query because of them.
+                try:
+                    save_tasks(tasks)
+                except Exception:
+                    logger.warning("Could not refresh combo cache", exc_info=True)
 
             if want_meta:
                 return _json_response(_page_payload(payload, limit, offset), "miss")

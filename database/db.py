@@ -53,6 +53,39 @@ def ensure_schema():
         logger.info("Migrating tasks table: adding fetched_at column")
         cursor.execute("ALTER TABLE tasks ADD COLUMN fetched_at TEXT")
 
+    # ================= MIGRATION: missing UNIQUE(qid, task_type) =================
+    # Older databases were created without the table-level UNIQUE constraint.
+    # save_tasks() uses ON CONFLICT(qid, task_type), which fails unless a unique
+    # index covering exactly those two columns exists.
+    has_unique_qid_type = False
+    for idx in cursor.execute("PRAGMA index_list(tasks)").fetchall():
+        if not idx[2]:  # idx[2] is the "unique" flag
+            continue
+        index_columns = tuple(
+            info[2]
+            for info in cursor.execute(f'PRAGMA index_info("{idx[1]}")')
+            if info[2] is not None
+        )
+        if len(index_columns) == 2 and set(index_columns) == {"qid", "task_type"}:
+            has_unique_qid_type = True
+            break
+
+    if not has_unique_qid_type:
+        logger.info("Migrating tasks table: deduplicating and adding UNIQUE(qid, task_type)")
+        cursor.execute("""
+        DELETE FROM tasks
+        WHERE qid IS NOT NULL
+          AND task_type IS NOT NULL
+          AND id NOT IN (
+              SELECT MAX(id) FROM tasks
+              WHERE qid IS NOT NULL AND task_type IS NOT NULL
+              GROUP BY qid, task_type
+          )
+        """)
+        cursor.execute("""
+        CREATE UNIQUE INDEX idx_tasks_qid_type ON tasks (qid, task_type)
+        """)
+
     # ================= COUNTRIES CACHE =================
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS countries (

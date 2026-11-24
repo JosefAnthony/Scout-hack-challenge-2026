@@ -55,6 +55,59 @@ def test_ensure_schema_migrates_legacy_table(temp_db):
     assert row == ("Q42", None)
 
 
+def test_ensure_schema_adds_unique_index_to_legacy_tasks_table(temp_db):
+
+    conn = sqlite3.connect(temp_db)
+    conn.execute("""
+    CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        qid TEXT,
+        label TEXT,
+        country TEXT,
+        topic TEXT,
+        task_type TEXT,
+        message TEXT,
+        action TEXT,
+        property TEXT,
+        difficulty TEXT,
+        wikidata_url TEXT
+    )
+    """)
+    conn.executemany(
+        "INSERT INTO tasks (qid, task_type, label) VALUES (?, ?, ?)",
+        [
+            ("Q42", "missing_birthdate", "old"),
+            ("Q42", "missing_birthdate", "new"),
+            ("Q43", "missing_description", "only"),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    ensure_schema()
+
+    conn = sqlite3.connect(temp_db)
+    unique_columns = [
+        tuple(info[2] for info in conn.execute(f'PRAGMA index_info("{row[1]}")'))
+        for row in conn.execute("PRAGMA index_list(tasks)")
+        if row[2]
+    ]
+    conn.execute(
+        "INSERT INTO tasks (qid, task_type, label) VALUES (?, ?, ?) "
+        "ON CONFLICT(qid, task_type) DO UPDATE SET label = excluded.label",
+        ("Q42", "missing_birthdate", "updated"),
+    )
+    conn.commit()
+    rows = conn.execute("SELECT qid, task_type, label FROM tasks ORDER BY qid").fetchall()
+    conn.close()
+
+    assert ("qid", "task_type") in unique_columns
+    assert rows == [
+        ("Q42", "missing_birthdate", "updated"),
+        ("Q43", "missing_description", "only"),
+    ]
+
+
 def test_ensure_schema_is_idempotent(temp_db):
 
     ensure_schema()
