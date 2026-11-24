@@ -1,6 +1,7 @@
 import pytest
 
 from routes import tasks as tasks_routes
+import utils.fetcher as fetcher
 from services.cache_service import (
     count_refresh_requests,
     get_task_ids,
@@ -12,13 +13,14 @@ from services.visit_service import get_visit_map
 from utils.fetcher import FetchError
 
 
-def make_task(qid="Q1", label="Test Person", difficulty="beginner", **overrides):
+def make_task(qid="Q1", label="Test Person", difficulty="beginner",
+              task_type="missing_birthdate", **overrides):
     task = {
         "qid": qid,
         "label": label,
         "country": "Nigeria",
         "topic": "musicians",
-        "taskType": "missing_birthdate",
+        "taskType": task_type,
         "message": "Missing date of birth",
         "action": "Find and add a valid birth date",
         "property": "Date of Birth (P569)",
@@ -55,11 +57,12 @@ def client(temp_db, monkeypatch):
 # ================= COUNTRIES ENDPOINT =================
 
 def test_countries_returns_seed_with_africa_first(client, monkeypatch):
+    from services import country_service
 
-    def unavailable():
-        raise FetchError("WDQS down")
+    def unavailable(query):
+        raise AssertionError("country requests must never query WDQS")
 
-    monkeypatch.setattr(tasks_routes, "refresh_countries", unavailable)
+    monkeypatch.setattr(country_service, "run_query", unavailable)
 
     res = client.get("/api/tasks/countries")
     body = res.get_json()
@@ -218,11 +221,12 @@ def test_live_request_queues_a_background_refresh(client, temp_db):
     assert count_refresh_requests() >= 1
 
 
-def test_first_narrow_visit_discovers_one_batch(client, monkeypatch):
+def test_first_narrow_visit_queues_refresh_without_wdqs(client, monkeypatch):
 
-    bindings = [{"item": {"value": "http://www.wikidata.org/entity/Q77"},
-                 "itemLabel": {"value": "Mock Person"}}]
-    monkeypatch.setattr(tasks_routes, "run_query", lambda q: bindings)
+    def failing(q):
+        raise AssertionError("page loads must never run SPARQL")
+
+    monkeypatch.setattr(fetcher, "run_query", failing)
 
     res = client.get(
         "/api/tasks/?country=tanzania&topic=writers&type=missing_description"
@@ -230,9 +234,9 @@ def test_first_narrow_visit_discovers_one_batch(client, monkeypatch):
     body = res.get_json()
 
     assert res.status_code == 200
-    assert len(body["tasks"]) == 1
-    assert body["tasks"][0]["label"] == "Mock Person"
-    assert body["tasks"][0]["country"] == "Tanzania"
+    assert body["tasks"] == []
+    assert body["discovering"] is True
+    assert count_refresh_requests() >= 1
 
 
 def test_broad_combo_with_empty_pool_queues_refresh(client, monkeypatch):
@@ -240,7 +244,7 @@ def test_broad_combo_with_empty_pool_queues_refresh(client, monkeypatch):
     def failing(q):
         raise AssertionError("broad combos must not run SPARQL on a page load")
 
-    monkeypatch.setattr(tasks_routes, "run_query", failing)
+    monkeypatch.setattr(fetcher, "run_query", failing)
 
     res = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1")
     body = res.get_json()
@@ -261,7 +265,7 @@ def test_broad_combo_pages_from_the_pool_without_wdqs(client, monkeypatch):
     def failing(q):
         raise AssertionError("broad page loads must never query WDQS")
 
-    monkeypatch.setattr(tasks_routes, "run_query", failing)
+    monkeypatch.setattr(fetcher, "run_query", failing)
 
     first = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2")
     second = client.get(
@@ -287,7 +291,7 @@ def test_live_request_does_not_run_wdqs_on_the_page_load(client, monkeypatch):
     def failing(q):
         raise AssertionError("live=1 must queue a refresh, not query WDQS inline")
 
-    monkeypatch.setattr(tasks_routes, "run_query", failing)
+    monkeypatch.setattr(fetcher, "run_query", failing)
 
     res = client.get(
         "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&live=1"
@@ -319,7 +323,7 @@ def test_live_failure_does_not_break_the_page(client, monkeypatch):
     def failing(q):
         raise FetchError("WDQS down")
 
-    monkeypatch.setattr(tasks_routes, "run_query", failing)
+    monkeypatch.setattr(fetcher, "run_query", failing)
 
     res = client.get(
         "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&live=1"
@@ -338,7 +342,7 @@ def test_default_mode_never_hits_wdqs_when_pool_is_warm(client, monkeypatch):
     def failing(q):
         raise AssertionError("live WDQS query must not happen in cache-only mode")
 
-    monkeypatch.setattr(tasks_routes, "run_query", failing)
+    monkeypatch.setattr(fetcher, "run_query", failing)
 
     res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate")
 
@@ -402,18 +406,21 @@ def test_campaign_unknown_is_404(client):
 
 def test_campaign_run_merges_task_types_and_dedupes(client, monkeypatch):
 
-    def fake_run_query(query):
-        if "P136" in query:
-            return [{"item": {"value": "http://www.wikidata.org/entity/Q1"},
-                     "itemLabel": {"value": "Same Person"}}]
-        return [
-            {"item": {"value": "http://www.wikidata.org/entity/Q1"},
-             "itemLabel": {"value": "Same Person"}},
-            {"item": {"value": "http://www.wikidata.org/entity/Q2"},
-             "itemLabel": {"value": "Other Person"}},
-        ]
+    def failing(q):
+        raise AssertionError("campaign page loads must never run SPARQL")
 
-    monkeypatch.setattr(tasks_routes, "run_query", fake_run_query)
+    monkeypatch.setattr(fetcher, "run_query", failing)
+
+    seed_pool(
+        [make_task(qid="Q1", task_type="missing_genre"),
+         make_task(qid="Q2", topic="musicians", task_type="missing_genre")],
+        topic="musicians", task_type="missing_genre",
+    )
+    seed_pool(
+        [make_task(qid="Q1", task_type="missing_birthdate"),
+         make_task(qid="Q2", topic="musicians", task_type="missing_birthdate")],
+        topic="musicians", task_type="missing_birthdate",
+    )
 
     res = client.get("/api/tasks/campaign/nigerian_musicians")
     body = res.get_json()
@@ -428,12 +435,12 @@ def test_campaign_run_merges_task_types_and_dedupes(client, monkeypatch):
     assert set(qids) == {"Q1", "Q2"}
 
 
-def test_campaign_wdqs_failure_serves_the_pool(client, monkeypatch):
+def test_campaign_never_calls_wdqs(client, monkeypatch):
 
     def failing(q):
-        raise FetchError("WDQS down")
+        raise AssertionError("campaign requests must never query WDQS")
 
-    monkeypatch.setattr(tasks_routes, "run_query", failing)
+    monkeypatch.setattr(fetcher, "run_query", failing)
 
     res = client.get("/api/tasks/campaign/nigerian_musicians")
 

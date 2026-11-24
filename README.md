@@ -83,7 +83,8 @@ that page.
 
 ## Discovery, validation and caching
 
-`discover_tasks.py` is the only WDQS client for task discovery:
+`discover_tasks.py` is the only WDQS client in the scheduled pipeline (it also
+refreshes the country cache):
 
 - **Batched queries.** `services/sparql_builder.py` sets `QUERY_LIMIT = 20`
   and `MAX_QUERY_LIMIT = 20`. Queries project only `?item ?topicName ?taskType`,
@@ -100,12 +101,16 @@ that page.
 - **Growing pool.** Tasks are stored once per `(qid, task_type)` in `tasks` and
   linked to every matching filter combination through `combo_tasks`.
   `seen_tasks` prevents the same item being rediscovered for a combo.
-- **Fast pages.** Finder requests read SQLite only. Pagination is keyset
-  (`task_id < cursor`), never SQL `OFFSET`. The button labelled "Refresh from
-  Wikidata" queues the combo in `refresh_requests` and serves the current pool
-  immediately with `discovering: true` and `X-Scout-Cache: queued`.
+- **Fast pages.** Finder, campaign and country requests read SQLite only.
+  Pagination is keyset (`task_id < cursor`), never SQL `OFFSET`. An empty pool
+  queues a refresh and returns immediately. The button labelled "Refresh from
+  Wikidata" does the same and serves the current pool with `discovering: true`
+  and `X-Scout-Cache: queued`.
 - **Graceful failures.** WDQS timeouts and 429s are retried by
   `utils/fetcher.py`; a failed batch leaves the cursor and cached pool intact.
+- **Country cache.** The scheduled job refreshes the sovereign-state list from
+  WDQS. `/api/tasks/countries` reads the cached list (or bundled seed if the
+  database is empty) and never queries Wikidata.
 
 On Toolforge, point the webservice and the discovery job at the same persistent
 database so the pool survives restarts:
@@ -179,21 +184,23 @@ Response:
 `X-Scout-Cache` is `queued` for `live=1`, `hit` for a warm combo, or `miss`
 before a combo has been discovered. Errors: `400` for unknown
 country/topic/type/difficulty or bad paging values, `500` for unexpected
-server errors. WDQS failures are handled by serving the cached pool.
+server errors. Requests never query WDQS; background discovery failures keep
+the existing pool intact.
 
 ### `GET /api/tasks/countries` — supported countries
 
 Array of `{qid, name, iso2}` (iso2 may be `null`), starting with the `africa`
-entry (`Q15`). Served from the database; falls back to the bundled seed when
-the database is empty. Never queries Wikidata.
+entry (`Q15`). Served from the database, refreshed by the scheduled discovery
+job; falls back to the bundled seed when the database is empty. Never queries
+Wikidata.
 
 ### `GET /api/tasks/campaigns` — curated campaigns
 
 ### `GET /api/tasks/campaign/<id>` — run a campaign
 
-Returns up to 20 merged tasks from the pool, discovering one batch when a
-campaign's pool is empty. `404` if unknown. WDQS failures return an empty list
-rather than breaking the campaigns page.
+Returns up to 20 merged tasks from the pool, queueing a background refresh
+when a campaign's pool is empty. `404` if unknown. An empty pool returns an
+empty list rather than breaking the campaigns page.
 
 ## Tests
 

@@ -136,3 +136,23 @@ def test_main_prioritises_queued_refresh_requests(temp_db, monkeypatch):
 
     assert "Nigeria|musicians|missing_birthdate|" in refreshed
     assert len(refreshed) == 1
+
+
+def test_main_refreshes_country_cache_in_the_background(temp_db, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "discover_tasks.refresh_countries", lambda: calls.append(True)
+    )
+    monkeypatch.setattr("discover_tasks.seed_combos", lambda: set())
+    monkeypatch.setattr("discover_tasks.pop_refresh_requests", lambda limit: [])
+    monkeypatch.setattr("discover_tasks.get_due_combo_keys", lambda interval: [])
+    monkeypatch.setattr("discover_tasks.time.sleep", lambda seconds: None)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["discover_tasks.py", "--sleep", "0", "--interval", "999999"],
+    )
+
+    import discover_tasks
+    discover_tasks.main()
+
+    assert calls == [True]

@@ -29,7 +29,7 @@ from services.cache_service import (
     set_combo_cursor,
 )
 from services.campaigns import get_campaigns
-from services.country_service import resolve_country
+from services.country_service import refresh_countries, resolve_country
 from services.sparql_builder import QUERY_LIMIT, TASK_TYPE_FILTERS, TOPICS, build_query
 from services.task_types import build_tasks
 from services.validation_service import filter_open_tasks
@@ -200,6 +200,14 @@ def main():
     args = parser.parse_args()
 
     ensure_schema()
+
+    # Country data is refreshed here, never on a user request. A failure keeps
+    # the previous cache (or the bundled seed) and discovery still proceeds.
+    try:
+        refresh_countries()
+    except Exception as e:
+        logger.warning("Country refresh failed — keeping cached list. %s", e)
+
     seed_combos()
 
     refreshed = set()

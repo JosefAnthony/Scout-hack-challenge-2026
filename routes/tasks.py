@@ -3,28 +3,19 @@ import logging
 from flask import Blueprint, jsonify, request, session
 
 from services.campaigns import get_campaigns
-from services.country_service import get_countries, refresh_countries, resolve_country
-from services.sparql_builder import QUERY_LIMIT, TASK_TYPE_FILTERS, TOPICS, build_query
-from services.task_types import build_tasks
+from services.country_service import get_countries, resolve_country
+from services.sparql_builder import QUERY_LIMIT, TASK_TYPE_FILTERS, TOPICS
 from services.cache_service import (
     VALID_DIFFICULTIES,
     count_pool_tasks,
-    ensure_combo_state,
-    filter_unseen,
     get_combo_state,
     get_pool_page,
-    get_task_ids,
-    link_combo_tasks,
     make_search_key,
     mark_resolved,
     queue_refresh,
-    record_seen,
-    save_tasks,
-    set_combo_cursor,
 )
 from services.validation_service import filter_open_tasks
 from services.visit_service import record_visit
-from utils.fetcher import FetchError, run_query
 
 logger = logging.getLogger(__name__)
 
@@ -64,51 +55,12 @@ def _json_response(payload, cache_status=None):
     return response
 
 
-def _discover_once(resolved, country_name, topic, task_type):
-    """Discover a single batch for a narrow combo with an empty pool."""
-    from discover_tasks import combo_aliases, concrete_pairs, next_cursor
-
-    for concrete_topic, concrete_type in concrete_pairs(topic, task_type):
-        key = make_search_key(country_name, concrete_topic, concrete_type)
-        ensure_combo_state(key, country_name, concrete_topic, concrete_type)
-        state = get_combo_state(key) or {"cursor": 0}
-
-        query = build_query(
-            resolved["qid"], concrete_topic, concrete_type,
-            limit=QUERY_LIMIT, offset=state.get("cursor") or 0,
-        )
-        data = run_query(query)
-        tasks = build_tasks(data, resolved, concrete_topic, concrete_type)
-
-        open_tasks, resolved_keys = filter_open_tasks(tasks)
-        if resolved_keys:
-            mark_resolved(list(resolved_keys))
-
-        new_tasks = filter_unseen(key, open_tasks)
-        if new_tasks:
-            save_tasks(new_tasks)
-            task_ids = get_task_ids(new_tasks)
-            for alias in combo_aliases(country_name, concrete_topic, concrete_type):
-                link_combo_tasks(alias, task_ids)
-
-        record_seen(key, [task["qid"] for task in tasks])
-        set_combo_cursor(
-            key, next_cursor(state.get("cursor") or 0, len(data or [])), success=True
-        )
-
-
 # ================= LIST COUNTRIES =================
 @task_routes.route('/countries', methods=['GET'])
 def list_countries():
+    """Serve the cached country list; the scheduled job refreshes it."""
     try:
-        countries = get_countries()
-        if len(countries) < 100:
-            try:
-                refresh_countries()
-                countries = get_countries()
-            except FetchError as e:
-                logger.warning("Could not refresh global country list: %s", e)
-        return jsonify(countries)
+        return jsonify(get_countries())
     except Exception as e:
         logger.exception("Failed to list countries")
         return jsonify({"error": "Failed to list countries"}), 500
@@ -166,16 +118,9 @@ def get_tasks():
 
         page = get_pool_page(combo_key, cursor, limit)
 
-        # A narrow combo with an empty pool gets one discovery batch so the
-        # finder is useful before the scheduled job first reaches it.
-        if not page and cursor is None and not broad_filter:
-            try:
-                _discover_once(resolved, country_name, topic, task_type)
-            except FetchError:
-                logger.warning("One-off discovery failed for %s", combo_key)
-            page = get_pool_page(combo_key, cursor, limit)
-
-        if not page and cursor is None and broad_filter:
+        # Never run WDQS on a page load. An empty combo is queued for the
+        # scheduled discovery job and served as an empty pool immediately.
+        if not page and cursor is None:
             queue_refresh(combo_key)
 
         def apply_difficulty(raw_page):
@@ -184,7 +129,10 @@ def get_tasks():
             return [t for t in raw_page if t["difficulty"] == difficulty]
 
         def page_cursor(raw_page):
-            return raw_page[-1]["id"] if len(raw_page) == limit else None
+            if len(raw_page) < limit:
+                return None
+            following = get_pool_page(combo_key, raw_page[-1]["id"], 1)
+            return raw_page[-1]["id"] if following else None
 
         # Recheck the page against Wikidata before showing it (memoized).
         tasks = apply_difficulty(page)
@@ -209,20 +157,13 @@ def get_tasks():
             "nextCursor": next_cursor,
             "capped": False,
             "sampled": bool(broad_filter and resolved["qid"] == "ALL"),
-            "discovering": bool(live or (not tasks and broad_filter)),
+            "discovering": bool(live or (not page and cursor is None)),
         }
         status = "queued" if live else "hit" if get_combo_state(combo_key) else "miss"
         return _json_response(payload, status)
 
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-
-    except FetchError as e:
-        logger.warning("WDQS failure: %s", e)
-        return jsonify({
-            "error": "Wikidata Query Service is unavailable right now. "
-                     "Please try again shortly."
-        }), 502
 
     except Exception as e:
         logger.exception("Task generation failed")
@@ -289,13 +230,7 @@ def run_campaign(campaign_id):
             tasks = get_pool_page(combo_key, None, QUERY_LIMIT)
 
             if not tasks:
-                try:
-                    _discover_once(
-                        resolved, resolved["name"], campaign["topic"], task_type
-                    )
-                except FetchError:
-                    logger.warning("Campaign discovery failed for %s", combo_key)
-                tasks = get_pool_page(combo_key, None, QUERY_LIMIT)
+                queue_refresh(combo_key)
 
             for task in tasks:
                 key = (task["qid"], task_type)
@@ -307,13 +242,6 @@ def run_campaign(campaign_id):
 
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-
-    except FetchError as e:
-        logger.warning("WDQS failure during campaign: %s", e)
-        return jsonify({
-            "error": "Wikidata Query Service is unavailable right now. "
-                     "Please try again shortly."
-        }), 502
 
     except Exception as e:
         logger.exception("Campaign failed")
