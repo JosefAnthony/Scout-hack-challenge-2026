@@ -25,6 +25,7 @@ auth_routes = Blueprint("auth", __name__)
 AUTHORIZE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/authorize"
 TOKEN_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/access_token"
 PROFILE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/resource/profile"
+WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php"
 USER_AGENT = "Scout/1.0 (https://scout.toolforge.org)"
 TIMEOUT = 15
 
@@ -134,6 +135,35 @@ def _fetch_profile(token):
     return response.json()
 
 
+def fetch_wikidata_editcount(username):
+    """Return the user's edit count on Wikidata, not the global SUL count.
+
+    The OAuth profile reports the count across all Wikimedia wikis, which is
+    misleading in a Wikidata-focused app. The public API is used here instead.
+    """
+    response = requests.get(
+        WIKIDATA_API_URL,
+        params={
+            "action": "query",
+            "list": "users",
+            "ususers": username,
+            "usprop": "editcount",
+            "format": "json",
+            "formatversion": "2",
+        },
+        headers={"User-Agent": USER_AGENT},
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    users = ((response.json() or {}).get("query") or {}).get("users") or []
+    if not users or "editcount" not in users[0]:
+        return None
+    try:
+        return int(users[0]["editcount"])
+    except (TypeError, ValueError):
+        return None
+
+
 @auth_routes.route("/auth/callback")
 def callback():
     error = request.args.get("error")
@@ -170,10 +200,19 @@ def callback():
         current_app.logger.warning("OAuth profile did not contain a username.")
         return _fail("failed")
 
+    try:
+        editcount = fetch_wikidata_editcount(username)
+    except Exception as exc:  # the API is public, but may be unavailable
+        current_app.logger.warning(
+            "Could not fetch the Wikidata edit count for %s: %s", username, exc
+        )
+        editcount = None
+
     session["user"] = {
         "username": username,
         "sub": profile.get("sub"),
-        "editcount": profile.get("editcount"),
+        "editcount": editcount,
+        "editcount_site": "wikidata",
     }
     return redirect(post_login_target(session.pop("oauth_next", None)))
 

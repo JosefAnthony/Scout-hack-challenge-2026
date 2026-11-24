@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Review your recent Wikidata contributions and continue improving knowledge gaps with Scout.">
+    <title>Contributions — Scout</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=5">
+</head>
+<body>
+<header class="site-header">
+    <div class="inner">
+        <a class="brand" href="/">Scout</a>
+        <nav class="site-nav" aria-label="Main navigation">
+            <a href="/">Task finder</a>
+            <a href="/campaigns">Campaigns</a>
+            {% include "_account.html" %}
+        </nav>
+    </div>
+</header>
+
+<main>
+    <div class="page-intro page-intro--left">
+        <p class="eyebrow">Your activity</p>
+        <h1>Contributions</h1>
+        <p>Recent edits by <strong>{{ username }}</strong> on Wikidata.
+           Scout does not edit on your behalf, so this is your public
+           Wikidata contribution history.</p>
+    </div>
+
+    {% if error %}
+    <div class="state" role="alert">
+        <p>{{ error }}</p>
+        <p><a class="browse-link" href="{{ full_url }}" target="_blank" rel="noopener">Open Wikidata history ↗</a></p>
+    </div>
+    {% elif contributions %}
+    <section aria-labelledby="recent-contributions-heading">
+        <div class="results-bar">
+            <h2 id="recent-contributions-heading">Recent edits</h2>
+            <span class="task-count">{{ contributions|length }} shown</span>
+            <div class="toolbar-actions">
+                <a class="browse-link" href="{{ full_url }}" target="_blank" rel="noopener">Full history on Wikidata ↗</a>
+            </div>
+        </div>
+
+        <ul class="contribution-list">
+            {% for item in contributions %}
+            <li>
+                <div class="contribution-head">
+                    <a class="contribution-title" href="{{ item.page_url }}" target="_blank" rel="noopener">{{ item.title }}</a>
+                    {% if item.sizediff is not none %}
+                    <span class="size-delta{% if item.sizediff > 0 %} size-delta--up{% elif item.sizediff < 0 %} size-delta--down{% endif %}">
+                        {% if item.sizediff > 0 %}+{% endif %}{{ "{:,}".format(item.sizediff) }} bytes
+                    </span>
+                    {% endif %}
+                </div>
+                <p class="contribution-meta">
+                    {{ item.timestamp }}{% if item.comment %} · {{ item.comment }}{% endif %}
+                </p>
+                <p class="contribution-links">
+                    <a href="{{ item.diff_url }}" target="_blank" rel="noopener">View diff ↗</a>
+                </p>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% else %}
+    <div class="state" role="status">
+        <p>No recent contributions found on Wikidata.</p>
+        <p><a class="browse-link" href="{{ full_url }}" target="_blank" rel="noopener">Open your Wikidata history ↗</a></p>
+    </div>
+    {% endif %}
+
+    <p class="contribution-back"><a href="/">← Back to task finder</a></p>
+</main>
+
+<footer class="site-footer">
+    <div class="inner">
+        <span>Data from the <a href="https://query.wikidata.org">Wikidata Query Service</a></span>
+        <span><a href="https://gitlab.wikimedia.org/toolforge-repos/scout/-/issues">Report an issue</a></span>
+    </div>
+</footer>
+</body>
+</html>

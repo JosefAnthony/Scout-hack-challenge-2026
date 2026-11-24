@@ -32,7 +32,9 @@ The consumer is registered as **Scout [2.0]**
 (`7c2ca2c5f503c0ca3bdcf9e15af46a1c`) with the identity-verification grant only:
 Scout can read the username, but cannot read pages or edit on the editor's
 behalf. The access token is used once to fetch the profile and is not stored in
-the session; only `username`, `sub` and `editcount` are kept.
+the session; only `username`, `sub` and the Wikidata edit count are kept. The
+edit count comes from the public Wikidata API, not the global SUL count in the
+OAuth profile.
 
 | Variable | Purpose |
 |---|---|
@@ -66,6 +68,9 @@ toolforge envvars create SESSION_COOKIE_SECURE "true"
 
 Auth tests mock the Wikimedia endpoints and need no network:
 `python -m pytest tests/test_auth.py`.
+
+The signed-in welcome card links to `/contributions`, which shows the editor's
+50 most recent public edits on Wikidata and links to the full history.
 
 ## Refreshing the cache
 

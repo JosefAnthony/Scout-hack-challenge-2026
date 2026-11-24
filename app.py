@@ -7,7 +7,8 @@ from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from database.db import ensure_schema
-from routes.auth import auth_routes
+from routes.auth import auth_routes, fetch_wikidata_editcount
+from routes.contributions import contributions_routes
 from routes.tasks import task_routes
 
 logging.basicConfig(
@@ -43,11 +44,25 @@ ensure_schema()
 
 app.register_blueprint(task_routes, url_prefix="/api/tasks")
 app.register_blueprint(auth_routes)
+app.register_blueprint(contributions_routes)
 
 
 @app.context_processor
 def inject_current_user():
-    return {"current_user": session.get("user")}
+    user = session.get("user")
+    if user and user.get("editcount_site") != "wikidata":
+        # Sessions created before the switch still hold the global SUL count;
+        # replace it with the Wikidata count once, on the next page render.
+        try:
+            editcount = fetch_wikidata_editcount(user.get("username", ""))
+        except Exception as exc:
+            logging.warning("Could not refresh the Wikidata edit count: %s", exc)
+            editcount = None
+        user = dict(user)
+        user["editcount"] = editcount
+        user["editcount_site"] = "wikidata"
+        session["user"] = user
+    return {"current_user": user}
 
 
 @app.route("/")

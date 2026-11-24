@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=4">
+    <link rel="stylesheet" href="/static/style.css?v=5">
 </head>
 <body>
 
@@ -48,21 +48,20 @@
         <div class="welcome-main">
             <span class="avatar avatar--lg" aria-hidden="true">{{ current_user.username[:1]|upper }}</span>
             <div>
-                <p class="eyebrow">Signed in with Wikimedia</p>
                 <h2 id="welcome-heading">Welcome back, {{ current_user.username }}</h2>
                 <p class="welcome-sub">
-                    {% if current_user.editcount is not none %}You've made
+                    {% if current_user.editcount is not none %}
                     <strong>{{ "{:,}".format(current_user.editcount) }}</strong>
-                    edit{{ "" if current_user.editcount == 1 else "s" }} on Wikidata.
+                    edit{{ "" if current_user.editcount == 1 else "s" }} on Wikidata
+                    {% else %}
+                    Signed in with Wikimedia
                     {% endif %}
-                    Pick a gap below and make the next one count.
                 </p>
             </div>
         </div>
-        <div class="welcome-actions">
-            <a class="btn-primary" href="#finder">Find a task <span aria-hidden="true">→</span></a>
-            <a class="text-link" href="/campaigns">Browse campaigns</a>
-        </div>
+        <a class="btn-primary welcome-action" href="{{ url_for('contributions.contributions') }}">
+            Contributions <span aria-hidden="true">→</span>
+        </a>
     </section>
     {% endif %}
 

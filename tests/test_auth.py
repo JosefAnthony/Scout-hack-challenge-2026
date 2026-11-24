@@ -86,8 +86,13 @@ def test_callback_signs_the_user_in_and_returns_to_next(client, configured, monk
         return FakeResponse({"access_token": "token-123"})
 
     def fake_get(url, **kwargs):
+        if url == auth_routes.WIKIDATA_API_URL:
+            assert kwargs["params"]["ususers"] == "Example"
+            return FakeResponse(
+                {"query": {"users": [{"name": "Example", "editcount": 5088}]}}
+            )
         assert kwargs["headers"]["Authorization"] == "Bearer token-123"
-        return FakeResponse({"username": "Example", "sub": 42, "editcount": 7})
+        return FakeResponse({"username": "Example", "sub": 42, "editcount": 559})
 
     monkeypatch.setattr(auth_routes.requests, "post", fake_post)
     monkeypatch.setattr(auth_routes.requests, "get", fake_get)
@@ -106,8 +111,53 @@ def test_callback_signs_the_user_in_and_returns_to_next(client, configured, monk
     assert posted["kwargs"]["data"]["redirect_uri"] == CALLBACK
 
     with client.session_transaction() as session:
-        assert session["user"] == {"username": "Example", "sub": 42, "editcount": 7}
+        assert session["user"] == {
+            "username": "Example",
+            "sub": 42,
+            "editcount": 5088,
+            "editcount_site": "wikidata",
+        }
         assert "oauth_state" not in session
+
+
+def test_fetch_wikidata_editcount_reads_the_public_api(monkeypatch):
+    def fake_get(url, **kwargs):
+        assert url == auth_routes.WIKIDATA_API_URL
+        assert kwargs["params"]["ususers"] == "Example"
+        assert kwargs["params"]["usprop"] == "editcount"
+        return FakeResponse({"query": {"users": [{"name": "Example", "editcount": 5088}]}})
+
+    monkeypatch.setattr(auth_routes.requests, "get", fake_get)
+
+    assert auth_routes.fetch_wikidata_editcount("Example") == 5088
+
+
+def test_callback_signs_in_when_wikidata_count_is_unavailable(
+    client, configured, monkeypatch
+):
+    monkeypatch.setattr(
+        auth_routes.requests,
+        "post",
+        lambda url, **kwargs: FakeResponse({"access_token": "token-123"}),
+    )
+
+    def fake_get(url, **kwargs):
+        if url == auth_routes.WIKIDATA_API_URL:
+            raise requests.ConnectionError("Wikidata is unavailable")
+        return FakeResponse({"username": "Example", "sub": 42, "editcount": 559})
+
+    monkeypatch.setattr(auth_routes.requests, "get", fake_get)
+
+    with client.session_transaction() as session:
+        session["oauth_state"] = "state-1"
+
+    response = client.get("/auth/callback?code=abc&state=state-1")
+
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert session["user"]["username"] == "Example"
+        assert session["user"]["editcount"] is None
+        assert session["user"]["editcount_site"] == "wikidata"
 
 
 @pytest.mark.parametrize(
@@ -126,11 +176,12 @@ def test_callback_lands_home_logins_on_the_welcome_card(
     monkeypatch.setattr(
         auth_routes.requests, "post", lambda url, **kwargs: FakeResponse({"access_token": "token-123"})
     )
-    monkeypatch.setattr(
-        auth_routes.requests,
-        "get",
-        lambda url, **kwargs: FakeResponse({"username": "Example", "sub": 42, "editcount": 7}),
-    )
+    def fake_get(url, **kwargs):
+        if url == auth_routes.WIKIDATA_API_URL:
+            return FakeResponse({"query": {"users": [{"editcount": 5088}]}})
+        return FakeResponse({"username": "Example", "sub": 42, "editcount": 559})
+
+    monkeypatch.setattr(auth_routes.requests, "get", fake_get)
 
     with client.session_transaction() as session:
         session["oauth_state"] = "state-1"
@@ -214,20 +265,31 @@ def test_logout_is_post_only(client):
 
 def test_home_greets_the_signed_in_user(client):
     with client.session_transaction() as session:
-        session["user"] = {"username": "Example", "sub": 42, "editcount": 12345}
+        session["user"] = {
+            "username": "Example",
+            "sub": 42,
+            "editcount": 12345,
+            "editcount_site": "wikidata",
+        }
 
     html = client.get("/").get_data(as_text=True)
 
     assert "Welcome back, Example" in html
     assert 'id="welcome"' in html
     assert "12,345" in html
+    assert "Contributions" in html
     assert "Log out" in html
     assert "/auth/login" not in html
 
 
 def test_home_uses_the_singular_for_one_edit(client):
     with client.session_transaction() as session:
-        session["user"] = {"username": "Example", "sub": 42, "editcount": 1}
+        session["user"] = {
+            "username": "Example",
+            "sub": 42,
+            "editcount": 1,
+            "editcount_site": "wikidata",
+        }
 
     html = client.get("/").get_data(as_text=True)
 
@@ -244,10 +306,31 @@ def test_home_does_not_greet_signed_out_visitors(client):
 
 def test_campaigns_page_uses_the_same_account_chip(client):
     with client.session_transaction() as session:
-        session["user"] = {"username": "Example", "sub": 42, "editcount": 7}
+        session["user"] = {
+            "username": "Example",
+            "sub": 42,
+            "editcount": 7,
+            "editcount_site": "wikidata",
+        }
 
     html = client.get("/campaigns").get_data(as_text=True)
 
     assert "user-chip" in html
     assert "7 edits" in html
     assert "Log out" in html
+
+
+def test_home_upgrades_a_legacy_global_edit_count(client, monkeypatch):
+    monkeypatch.setattr("app.fetch_wikidata_editcount", lambda username: 5088)
+
+    with client.session_transaction() as session:
+        # Sessions created before the switch stored the global SUL count.
+        session["user"] = {"username": "Example", "sub": 42, "editcount": 559}
+
+    html = client.get("/").get_data(as_text=True)
+
+    assert "5,088" in html
+    assert "559" not in html
+    with client.session_transaction() as session:
+        assert session["user"]["editcount"] == 5088
+        assert session["user"]["editcount_site"] == "wikidata"

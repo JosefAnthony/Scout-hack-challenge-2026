@@ -280,23 +280,23 @@ p { margin: 0; }
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 20px;
+    gap: 16px;
     flex-wrap: wrap;
-    margin-top: 30px;
-    padding: 22px 24px;
+    margin-top: 22px;
+    padding: 14px 18px;
     border: 1px solid var(--border);
-    border-radius: 12px;
-    background: linear-gradient(115deg, #fffdf8 0%, #fbf1e8 58%, #f6e3da 100%);
-    box-shadow: 0 4px 18px rgb(33 27 20 / 6%);
+    border-radius: 10px;
+    background: linear-gradient(115deg, #fffdf8 0%, #fbf1e8 62%, #f6e3da 100%);
+    box-shadow: 0 2px 10px rgb(33 27 20 / 5%);
     overflow: hidden;
 }
 
 .welcome::after {
     position: absolute;
-    top: -70px;
-    right: -50px;
-    width: 200px;
-    height: 200px;
+    top: -80px;
+    right: -40px;
+    width: 160px;
+    height: 160px;
     border-radius: 50%;
     background: radial-gradient(circle, rgb(166 60 28 / 12%), transparent 68%);
     content: "";
@@ -311,51 +311,40 @@ p { margin: 0; }
 .welcome-main {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 12px;
     min-width: 0;
 }
 
-.welcome .eyebrow {
-    margin: 0 0 2px;
-    font-size: 11px;
+.welcome .avatar--lg {
+    width: 38px;
+    height: 38px;
+    font-size: 15px;
 }
 
-.welcome h2 { font-size: 21px; }
+.welcome h2 {
+    font-size: 17px;
+    line-height: 1.25;
+}
 
 .welcome-sub {
-    max-width: 56ch;
-    margin-top: 2px;
+    margin-top: 1px;
     color: var(--muted);
-    font-size: 14.5px;
+    font-size: 13.5px;
 }
 
 .welcome-sub strong { color: var(--text); }
 
-.welcome-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 14px;
-}
-
-.welcome-actions .btn-primary {
+.welcome-action {
     display: inline-flex;
     align-items: center;
+    flex: none;
     gap: 7px;
-    font-size: 14px;
+    padding: 7px 14px;
+    font-size: 13.5px;
     text-decoration: none;
 }
 
-.welcome-actions .btn-primary:hover { color: #fff; }
-
-.welcome-actions .text-link {
-    color: var(--accent-dark);
-    font-size: 14px;
-    font-weight: 600;
-    text-decoration: none;
-}
-
-.welcome-actions .text-link:hover { text-decoration: underline; }
+.welcome-action:hover { color: #fff; }
 
 .section-desc {
     color: var(--muted);
@@ -901,6 +890,85 @@ button.campaign-action:disabled { cursor: wait; }
 
 .pagination span { color: var(--muted); font-size: 14px; }
 
+/* ================= CONTRIBUTIONS ================= */
+
+.page-intro--left { text-align: left; }
+
+.page-intro--left p {
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.contribution-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.contribution-list > li {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+}
+
+.contribution-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.contribution-title {
+    font-family: var(--font-serif);
+    font-weight: 600;
+    font-size: 16px;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.contribution-title:hover { text-decoration: underline; }
+
+.size-delta {
+    flex: none;
+    padding: 1px 8px;
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.size-delta--up {
+    background: var(--good-bg);
+    color: var(--good-text);
+}
+
+.size-delta--down {
+    background: #f8e3e3;
+    color: #8a2c2c;
+}
+
+.contribution-meta {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.contribution-links {
+    margin: 8px 0 0;
+    font-size: 13.5px;
+}
+
+.contribution-back {
+    margin-top: 24px;
+    font-size: 14px;
+}
+
 /* ================= FOOTER ================= */
 
 .site-footer {
@@ -950,9 +1018,12 @@ button.campaign-action:disabled { cursor: wait; }
         border-left: 0;
     }
 
-    .welcome { padding: 18px; }
+    .welcome { padding: 14px 16px; }
 
-    .welcome-actions { width: 100%; }
+    .welcome-action {
+        width: 100%;
+        justify-content: center;
+    }
 
 }
 
