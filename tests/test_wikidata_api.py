@@ -16,8 +16,11 @@ class FakeResponse:
 def test_get_entities_batches_fifty_ids_and_dedupes(monkeypatch):
     calls = []
 
+    props = []
+
     def fake_get(url, params, headers, timeout):
         calls.append(params["ids"].split("|"))
+        props.append(params["props"])
         return FakeResponse(200, {
             qid: {"id": qid, "claims": {}} for qid in params["ids"].split("|")
         })
@@ -28,6 +31,7 @@ def test_get_entities_batches_fifty_ids_and_dedupes(monkeypatch):
     entities = wikidata_api.get_entities(qids)
 
     assert [len(batch) for batch in calls] == [50, 10]
+    assert all("labels" in value for value in props)
     assert len(entities) == 60
     assert entities["Q59"]["id"] == "Q59"
 

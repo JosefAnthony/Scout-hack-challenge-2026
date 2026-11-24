@@ -38,6 +38,32 @@ def test_missing_reference_stays_closed_when_all_statements_are_sourced():
     assert validation.gap_is_open(task(task_type="missing_reference"), entity) is False
 
 
+def test_filter_open_tasks_hydrates_english_labels(monkeypatch):
+    monkeypatch.setattr(validation, "get_entities", lambda qids: {
+        "Q1": {
+            "claims": {},
+            "labels": {"en": {"value": "Ada Lovelace"}},
+        },
+    })
+
+    open_tasks, resolved = validation.filter_open_tasks([task("Q1")])
+
+    assert open_tasks[0]["label"] == "Ada Lovelace"
+    assert resolved == []
+
+
+def test_missing_label_falls_back_to_the_qid(monkeypatch):
+    monkeypatch.setattr(validation, "get_entities", lambda qids: {
+        "Q1": {"claims": {}},
+    })
+
+    open_tasks, _ = validation.filter_open_tasks([
+        {"qid": "Q1", "taskType": "missing_birthdate", "label": "No label"}
+    ])
+
+    assert open_tasks[0]["label"] == "Q1"
+
+
 def test_filter_open_tasks_keeps_open_and_drops_resolved(monkeypatch):
     monkeypatch.setattr(validation, "get_entities", lambda qids: {
         "Q1": {"claims": {}},

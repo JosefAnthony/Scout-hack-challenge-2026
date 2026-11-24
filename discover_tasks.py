@@ -25,6 +25,7 @@ from services.cache_service import (
     mark_resolved,
     pop_refresh_requests,
     record_seen,
+    retry_refresh,
     save_tasks,
     set_combo_cursor,
 )
@@ -44,6 +45,11 @@ logger = logging.getLogger("discover")
 SLEEP_SECONDS = 5
 REFRESH_INTERVAL_SECONDS = 60 * 60
 MAX_REQUESTS_PER_RUN = 10
+WORKER_POLL_SECONDS = 30
+WORKER_MAX_QUERIES_PER_CYCLE = 2
+WORKER_SWEEP_QUERIES = 10
+RETRY_DELAY_SECONDS = 300
+DEFER_DELAY_SECONDS = 5
 
 
 def _now_iso():
@@ -188,6 +194,90 @@ def refresh_combo(combo_key):
     return True
 
 
+def _refresh_country_cache():
+    """Country data is refreshed here, never on a user request."""
+    try:
+        refresh_countries()
+    except Exception as e:
+        logger.warning("Country refresh failed — keeping cached list. %s", e)
+
+
+def _drain_queue(refreshed, max_requests, max_queries, sleep_seconds):
+    """Serve queued filter requests first, a few WDQS queries at a time."""
+    ok = 0
+    attempted = 0
+
+    for requested in pop_refresh_requests(limit=max_requests):
+        for key in expand_request_key(requested):
+            if max_queries is not None and attempted >= max_queries:
+                # A broad filter expands into many concrete combos. Leave the
+                # rest queued so the next cycle picks them up without a burst.
+                retry_refresh(key, DEFER_DELAY_SECONDS)
+                continue
+            if key in refreshed:
+                continue
+            refreshed.add(key)
+            attempted += 1
+            if refresh_combo(key):
+                ok += 1
+            else:
+                # WDQS failures are retried later, not in a tight loop.
+                retry_refresh(key, RETRY_DELAY_SECONDS)
+            time.sleep(sleep_seconds)
+
+    return ok, attempted
+
+
+def _sweep_due(refreshed, interval, max_queries, sleep_seconds):
+    """Refresh combos that have not been checked recently."""
+    ok = 0
+    attempted = 0
+
+    for key in get_due_combo_keys(interval):
+        if key in refreshed:
+            continue
+        if max_queries is not None and attempted >= max_queries:
+            break
+        refreshed.add(key)
+        attempted += 1
+        if refresh_combo(key):
+            ok += 1
+        time.sleep(sleep_seconds)
+
+    return ok, attempted
+
+
+def run_worker(args):
+    """Keep draining filter requests with a small, rate-friendly WDQS load."""
+    logger.info(
+        "Worker started: poll=%ss, queued queries per cycle=%s",
+        args.poll, args.worker_max_queries,
+    )
+    last_routine = 0
+
+    while True:
+        refreshed = set()
+        ok, attempted = _drain_queue(
+            refreshed, args.max_requests,
+            args.worker_max_queries, args.sleep,
+        )
+
+        routine_ok = routine_attempted = 0
+        if time.time() - last_routine >= args.interval:
+            routine_ok, routine_attempted = _sweep_due(
+                refreshed, args.interval,
+                args.worker_sweep_queries, args.sleep,
+            )
+            last_routine = time.time()
+            logger.info(
+                "Routine sweep: %s/%s batches refreshed",
+                routine_ok, routine_attempted,
+            )
+
+        if not attempted and not routine_attempted:
+            time.sleep(args.poll)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Discover new Scout tasks")
     parser.add_argument("--sleep", type=int, default=SLEEP_SECONDS,
@@ -197,44 +287,38 @@ def main():
                         help="How often a combo should be refreshed (seconds)")
     parser.add_argument("--max-requests", type=int, default=MAX_REQUESTS_PER_RUN,
                         help="Queued refresh requests handled per run")
+    parser.add_argument("--worker", action="store_true",
+                        help="Run continuously and drain refresh requests")
+    parser.add_argument("--poll", type=int, default=WORKER_POLL_SECONDS,
+                        help="Seconds between empty worker polls")
+    parser.add_argument("--worker-max-queries", type=int,
+                        default=WORKER_MAX_QUERIES_PER_CYCLE,
+                        help="WDQS queries per worker cycle")
+    parser.add_argument("--worker-sweep-queries", type=int,
+                        default=WORKER_SWEEP_QUERIES,
+                        help="Routine sweeps per worker hour")
     args = parser.parse_args()
 
     ensure_schema()
-
-    # Country data is refreshed here, never on a user request. A failure keeps
-    # the previous cache (or the bundled seed) and discovery still proceeds.
-    try:
-        refresh_countries()
-    except Exception as e:
-        logger.warning("Country refresh failed — keeping cached list. %s", e)
-
+    _refresh_country_cache()
     seed_combos()
 
+    if args.worker:
+        run_worker(args)
+        return
+
     refreshed = set()
-    ok = 0
-    attempted = 0
+    ok, attempted = _drain_queue(
+        refreshed, args.max_requests, None, args.sleep
+    )
+    sweep_ok, sweep_attempted = _sweep_due(
+        refreshed, args.interval, None, args.sleep
+    )
 
-    # Button clicks take priority over the routine sweep.
-    for requested in pop_refresh_requests(limit=args.max_requests):
-        for key in expand_request_key(requested):
-            if key in refreshed:
-                continue
-            refreshed.add(key)
-            attempted += 1
-            if refresh_combo(key):
-                ok += 1
-            time.sleep(args.sleep)
-
-    for key in get_due_combo_keys(args.interval):
-        if key in refreshed:
-            continue
-        refreshed.add(key)
-        attempted += 1
-        if refresh_combo(key):
-            ok += 1
-        time.sleep(args.sleep)
-
-    print(f"Done. {ok}/{attempted} discovery batches refreshed.")
+    print(
+        f"Done. {ok + sweep_ok}/{attempted + sweep_attempted} "
+        f"discovery batches refreshed."
+    )
 
 
 if __name__ == "__main__":

@@ -70,7 +70,9 @@ def build_tasks(data, country, topic, task_type, fetched_at=None):
     for item in data:
 
         qid = item['item']['value'].split('/')[-1]
-        label = item.get('itemLabel', {}).get('value', 'No label')
+        # SPARQL no longer carries labels; validation fills them from the
+        # Wikidata API. Until then the QID is a better fallback than "No label".
+        label = item.get('itemLabel', {}).get('value') or qid
         item_task_type = (
             item.get("taskType", {}).get("value") if task_type == "any" else task_type
         )

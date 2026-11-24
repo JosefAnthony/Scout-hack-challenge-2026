@@ -1,8 +1,8 @@
 """Small helper for batched reads from the Wikidata MediaWiki API.
 
 A single wbgetentities call can check up to 50 items at once, which makes it
-far cheaper than a SPARQL query when we only need to know whether a gap is
-still open.
+far cheaper than a SPARQL query. It supplies both the fresh gap state and the
+English label, so cached tasks never need the expensive label service.
 """
 
 import logging
@@ -23,7 +23,7 @@ class WikidataApiError(Exception):
     """Raised when the Wikidata API could not be queried successfully."""
 
 
-def get_entities(qids, props="claims|descriptions", languages="en"):
+def get_entities(qids, props="claims|descriptions|labels", languages="en"):
     """Return a dict of qid -> entity for the requested items.
 
     Missing or deleted items are omitted. Callers should treat a missing entry

@@ -83,7 +83,7 @@ that page.
 
 ## Discovery, validation and caching
 
-`discover_tasks.py` is the only WDQS client in the scheduled pipeline (it also
+`discover_tasks.py` is the only WDQS client in the background pipeline (it also
 refreshes the country cache):
 
 - **Batched queries.** `services/sparql_builder.py` sets `QUERY_LIMIT = 20`
@@ -105,7 +105,14 @@ refreshes the country cache):
   Pagination is keyset (`task_id < cursor`), never SQL `OFFSET`. An empty pool
   queues a refresh and returns immediately. The button labelled "Refresh from
   Wikidata" does the same and serves the current pool with `discovering: true`
-  and `X-Scout-Cache: queued`.
+  and `X-Scout-Cache: queued`; the page polls for up to a minute so new results
+  appear without a manual reload.
+- **On-demand filters.** A continuous worker drains `refresh_requests` first,
+  two concrete WDQS batches every 30 seconds when the queue is busy, and defers
+  the rest of a broad filter to the next cycle. Failed batches are retried
+  after five minutes; a routine sweep still refreshes stale combos hourly.
+  Every valid country/topic/type selection is expanded into real queries —
+  missing genre is only queried for musicians, where the property applies.
 - **Graceful failures.** WDQS timeouts and 429s are retried by
   `utils/fetcher.py`; a failed batch leaves the cursor and cached pool intact.
 - **Country cache.** The scheduled job refreshes the sovereign-state list from
@@ -119,17 +126,19 @@ database so the pool survives restarts:
 toolforge envvars create SCOUT_DB_PATH /data/project/scout/scout/data/tasks.db
 ```
 
-Discover new tasks hourly (queued button refreshes are handled first):
+Run the continuous worker (queued filter refreshes are handled first, with a
+routine sweep once an hour):
 
 ```bash
-toolforge jobs run scout-discover-tasks \
+toolforge jobs delete scout-discover-tasks
+toolforge jobs run scout-discover-worker \
   --image tool-scout/tool-scout:latest \
-  --command "python /workspace/discover_tasks.py" \
-  --schedule "0 * * * *" --mount all --timeout 900 --retry 1
+  --command "python /workspace/discover_tasks.py --worker" \
+  --continuous --mount all --retry 1
 ```
 
 The older `refresh_tasks.py` and `refresh_searches.py` scripts remain available
-for manual one-offs but are not needed by the scheduled pipeline. Failed
+for manual one-offs but are not needed by the background pipeline. Failed
 queries never destroy existing cached tasks.
 
 ## API

@@ -1,7 +1,9 @@
 """Check whether cached tasks still represent real Wikidata gaps.
 
 wbgetentities can validate 50 items in one request, so this is cheap enough to
-run both in the scheduled job and for the page being shown to a user.
+run both in the scheduled job and for the page being shown to a user. The same
+response also supplies the English label, replacing the expensive label service
+that was removed from the SPARQL queries.
 """
 
 import logging
@@ -13,6 +15,29 @@ logger = logging.getLogger(__name__)
 
 MEMO_TTL_SECONDS = 600
 _memo = {}
+_label_memo = {}
+
+
+def _label_from_entity(qid, entity):
+    """Prefer the English label; a QID is better than 'No label'."""
+    labels = (entity or {}).get("labels", {}) or {}
+    english = labels.get("en") or {}
+    value = str(english.get("value") or "").strip()
+    return value or qid
+
+
+def _needs_label(task, now):
+    """Return True unless the task already has a usable (or memoized) label."""
+    label = task.get("label")
+    if label and label != "No label":
+        return False
+
+    qid = task["qid"]
+    hit = _label_memo.get(qid)
+    if hit and now - hit[0] < MEMO_TTL_SECONDS:
+        task["label"] = hit[1] or qid
+        return False
+    return True
 
 
 def gap_is_open(task, entity):
@@ -35,10 +60,11 @@ def gap_is_open(task, entity):
 
 
 def filter_open_tasks(tasks, memoized=False):
-    """Return ``(open_tasks, resolved_keys)``.
+    """Return ``(open_tasks, resolved_keys)`` and hydrate missing labels.
 
     Validation failures fail open: cached tasks are shown rather than hiding
-    everything because the Wikidata API is temporarily unavailable.
+    everything because the Wikidata API is temporarily unavailable. In that
+    case labels fall back to the QID instead of the old "No label" placeholder.
     """
     if not tasks:
         return [], []
@@ -54,24 +80,39 @@ def filter_open_tasks(tasks, memoized=False):
         else:
             pending.append(task)
 
-    fresh = {}
-    if pending:
+    needs_labels = [task for task in tasks if _needs_label(task, now)]
+    qids = list(dict.fromkeys(
+        [task["qid"] for task in pending]
+        + [task["qid"] for task in needs_labels]
+    ))
+
+    entities = {}
+    api_failed = False
+    if qids:
         try:
-            qids = list(dict.fromkeys(task["qid"] for task in pending))
             entities = get_entities(qids)
         except WikidataApiError as e:
             logger.warning("Validation failed — keeping cached tasks. %s", e)
-            for task in pending:
-                fresh[(task["qid"], task.get("taskType"))] = True
-        else:
-            for task in pending:
-                entity = entities.get(task["qid"])
-                is_open = True if entity is None else gap_is_open(task, entity)
-                fresh[(task["qid"], task.get("taskType"))] = is_open
+            api_failed = True
 
-        if memoized:
-            for key, is_open in fresh.items():
-                _memo[key] = (now, is_open)
+    fresh = {}
+    for task in pending:
+        if api_failed:
+            is_open = True
+        else:
+            entity = entities.get(task["qid"])
+            is_open = True if entity is None else gap_is_open(task, entity)
+        fresh[(task["qid"], task.get("taskType"))] = is_open
+
+    for task in needs_labels:
+        label = _label_from_entity(task["qid"], entities.get(task["qid"]))
+        task["label"] = label
+        if memoized and not api_failed:
+            _label_memo[task["qid"]] = (now, label)
+
+    if memoized:
+        for key, is_open in fresh.items():
+            _memo[key] = (now, is_open)
 
     results = {**cached, **fresh}
     open_tasks = [
@@ -87,3 +128,4 @@ def filter_open_tasks(tasks, memoized=False):
 
 def clear_memo():
     _memo.clear()
+    _label_memo.clear()

@@ -389,8 +389,10 @@ def test_home_page_links_to_campaigns_and_features_subset(client):
     assert b'button.className = "featured-campaign"' in res.data
     assert b"runCampaign(c.id, button)" in res.data
     assert b'get("campaign")' in res.data
-    assert b"fetchFormTasks(false, { auto: true })" not in res.data
+    assert b"fetchFormTasks(false, { auto: true })" in res.data
     assert b"const PAGE_SIZE = 20" in res.data
+    assert b"function scheduleDiscoveryPoll()" in res.data
+    assert b"checking again shortly" in res.data
     assert b'aria-label="Task result pages"' in res.data
     assert b'<option value="all" selected>All countries</option>' in res.data
     assert b'<option value="all" selected>All topics</option>' in res.data

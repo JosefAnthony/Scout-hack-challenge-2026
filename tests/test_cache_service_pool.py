@@ -11,6 +11,7 @@ from services.cache_service import (
     pop_refresh_requests,
     queue_refresh,
     record_seen,
+    retry_refresh,
     save_tasks,
     set_combo_cursor,
 )
@@ -112,4 +113,12 @@ def test_refresh_requests_are_drained_once(temp_db):
     assert count_refresh_requests() == 1
 
     assert pop_refresh_requests() == ["Nigeria|musicians|missing_birthdate|"]
+    assert pop_refresh_requests() == []
+
+
+def test_deferred_refresh_is_not_popped_until_it_is_due(temp_db):
+    retry_refresh("Nigeria|musicians|missing_birthdate|", 300)
+
+    from services.cache_service import count_refresh_requests
+    assert count_refresh_requests() == 1
     assert pop_refresh_requests() == []

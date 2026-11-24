@@ -128,10 +128,10 @@
         </div>
 
         <div class="state" id="emptyState" hidden>
-            <p>No tasks found for these filters.</p>
-            <p>Either this combination is already well covered, or the local
-               cache does not include it yet.</p>
-            <button type="button" id="liveBtn">Query Wikidata directly</button>
+            <p id="emptyMessage">No tasks found for these filters.</p>
+            <p>Scout checks Wikidata in the background, so a new combination
+               may take a few moments to appear.</p>
+            <button type="button" id="liveBtn">Refresh from Wikidata</button>
         </div>
 
         <div class="state" id="errorState" hidden>
@@ -156,6 +156,8 @@ let currentPage = 0;
 const PAGE_SIZE = 20;
 const BATCH_SIZE = 20;
 let lastRequest = null;
+let discoveryPollTimer = null;
+let discoveryPollCount = 0;
 let cursorHistory = [null];
 let paging = {
     cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
@@ -204,6 +206,22 @@ function setState(state) {
     loadingState.setAttribute("aria-busy", String(state === "loading"));
     document.getElementById("emptyState").hidden = state !== "empty";
     document.getElementById("errorState").hidden = state !== "error";
+}
+
+function cancelDiscoveryPoll() {
+    if (discoveryPollTimer !== null) {
+        clearTimeout(discoveryPollTimer);
+        discoveryPollTimer = null;
+    }
+}
+
+function scheduleDiscoveryPoll() {
+    if (discoveryPollCount >= 10) return;
+    cancelDiscoveryPoll();
+    discoveryPollTimer = setTimeout(() => {
+        discoveryPollTimer = null;
+        fetchFormTasks(false, { auto: true });
+    }, 5000);
 }
 
 function showResultsBar() {
@@ -325,7 +343,7 @@ document.getElementById("taskForm").addEventListener("submit", function (e) {
 });
 
 document.getElementById("liveBtn").addEventListener("click", function () {
-    runWithButtonLoader(this, () => fetchFormTasks(true), "Querying Wikidata");
+    runWithButtonLoader(this, () => fetchFormTasks(true), "Queuing Wikidata refresh");
 });
 
 document.getElementById("refreshBtn").addEventListener("click", function () {
@@ -343,6 +361,7 @@ document.getElementById("retryBtn").addEventListener("click", function () {
 });
 
 function fetchFormTasks(live, opts = {}) {
+    if (!opts.auto) discoveryPollCount = 0;
     const country = document.getElementById("country").value;
     const topic = document.getElementById("topic").value;
     const type = document.getElementById("type").value;
@@ -362,6 +381,8 @@ function fetchFormTasks(live, opts = {}) {
 
 // ================= FETCH + RENDER =================
 async function fetchUrl(url, options = {}) {
+
+    cancelDiscoveryPoll();
 
     lastRequest = {
         url,
@@ -418,10 +439,22 @@ async function fetchUrl(url, options = {}) {
         setPressed("all");
 
         if (currentTasks.length === 0) {
+            const emptyMessage = document.getElementById("emptyMessage");
+            if (paging.discovering && lastRequest.mode === "form") {
+                discoveryPollCount += 1;
+                emptyMessage.textContent =
+                    `Scout is discovering tasks for these filters — `
+                    + `checking again shortly (${Math.min(discoveryPollCount, 10)}/10).`;
+                scheduleDiscoveryPoll();
+            } else {
+                discoveryPollCount = 0;
+                emptyMessage.textContent = "No tasks found for these filters.";
+            }
             setState("empty");
             return;
         }
 
+        discoveryPollCount = 0;
         setState("none");
         showResultsBar();
 
@@ -491,7 +524,7 @@ function renderTasks() {
 
     const note = document.getElementById("resultsNote");
     if (paging.discovering) {
-        note.textContent = "Scout is discovering more tasks for these filters in the background. Check back shortly.";
+        note.textContent = "Scout is discovering more tasks for these filters in the background. This page will update automatically.";
         note.hidden = false;
     } else if (paging.sampled && document.getElementById("country").value === "all" && currentFilter === "all") {
         note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";

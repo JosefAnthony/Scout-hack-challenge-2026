@@ -456,11 +456,14 @@ def queue_refresh(combo_key):
 
 
 def pop_refresh_requests(limit=10):
+    """Take due requests only; retries are timestamped in the future."""
     ensure_schema()
     conn = get_connection()
     rows = conn.execute("""
-    SELECT combo_key FROM refresh_requests ORDER BY requested_at ASC LIMIT ?
-    """, (limit,)).fetchall()
+    SELECT combo_key FROM refresh_requests
+    WHERE requested_at <= ?
+    ORDER BY requested_at ASC LIMIT ?
+    """, (_now_iso(), limit)).fetchall()
     keys = [row["combo_key"] for row in rows]
     if keys:
         conn.executemany(
@@ -470,6 +473,21 @@ def pop_refresh_requests(limit=10):
         conn.commit()
     conn.close()
     return keys
+
+
+def retry_refresh(combo_key, delay_seconds=300):
+    """Requeue a failed/deferred combo without creating a tight retry loop."""
+    when = (
+        datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
+    ).isoformat(timespec="seconds")
+    ensure_schema()
+    conn = get_connection()
+    conn.execute("""
+    INSERT INTO refresh_requests (combo_key, requested_at) VALUES (?, ?)
+    ON CONFLICT(combo_key) DO UPDATE SET requested_at = excluded.requested_at
+    """, (combo_key, when))
+    conn.commit()
+    conn.close()
 
 
 def count_refresh_requests():

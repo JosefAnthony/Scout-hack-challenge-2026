@@ -1,4 +1,5 @@
 from discover_tasks import (
+    _drain_queue,
     combo_aliases,
     concrete_pairs,
     expand_request_key,
@@ -7,9 +8,11 @@ from discover_tasks import (
 )
 from services.cache_service import (
     count_pool_tasks,
+    count_refresh_requests,
     ensure_combo_state,
     get_combo_state,
     get_pool_page,
+    pop_refresh_requests,
     queue_refresh,
 )
 from services.sparql_builder import QUERY_LIMIT
@@ -117,6 +120,7 @@ def test_refresh_combo_failure_keeps_the_pool_and_records_failure(
 
 
 def test_main_prioritises_queued_refresh_requests(temp_db, monkeypatch):
+    monkeypatch.setattr("discover_tasks.refresh_countries", lambda: None)
     refreshed = []
     monkeypatch.setattr(
         "discover_tasks.refresh_combo",
@@ -156,3 +160,36 @@ def test_main_refreshes_country_cache_in_the_background(temp_db, monkeypatch):
     discover_tasks.main()
 
     assert calls == [True]
+
+
+def test_drain_queue_defers_extra_combos_for_the_next_cycle(temp_db, monkeypatch):
+    monkeypatch.setattr(
+        "discover_tasks.expand_request_key",
+        lambda key: ["Nigeria|writers|missing_birthdate|",
+                     "Nigeria|writers|missing_description|",
+                     "Nigeria|writers|missing_reference|"],
+    )
+    monkeypatch.setattr("discover_tasks.refresh_combo", lambda key: True)
+    monkeypatch.setattr("discover_tasks.time.sleep", lambda seconds: None)
+    queue_refresh("Nigeria|writers|any|")
+
+    ok, attempted = _drain_queue(set(), 10, 2, 0)
+
+    assert (ok, attempted) == (2, 2)
+    assert count_refresh_requests() == 1  # the third combo is deferred
+
+
+def test_drain_queue_retries_failed_combos_later(temp_db, monkeypatch):
+    monkeypatch.setattr(
+        "discover_tasks.expand_request_key",
+        lambda key: ["Nigeria|musicians|missing_birthdate|"],
+    )
+    monkeypatch.setattr("discover_tasks.refresh_combo", lambda key: False)
+    monkeypatch.setattr("discover_tasks.time.sleep", lambda seconds: None)
+    queue_refresh("Nigeria|musicians|missing_birthdate|")
+
+    ok, attempted = _drain_queue(set(), 10, None, 0)
+
+    assert (ok, attempted) == (0, 1)
+    assert pop_refresh_requests() == []
+    assert count_refresh_requests() == 1
