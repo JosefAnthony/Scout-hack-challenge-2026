@@ -27,12 +27,14 @@ def _label_from_entity(qid, entity):
 
 
 def _needs_label(task, now):
-    """Return True unless the task already has a usable (or memoized) label."""
+    """Return True unless the task already has a real (or memoized) label."""
     label = task.get("label")
-    if label and label != "No label":
+    qid = task["qid"]
+    # A QID placeholder is not a label. It is saved when the Wikidata API is
+    # unavailable during discovery, so the page must keep trying to hydrate it.
+    if label and label not in ("No label", qid):
         return False
 
-    qid = task["qid"]
     hit = _label_memo.get(qid)
     if hit and now - hit[0] < MEMO_TTL_SECONDS:
         task["label"] = hit[1] or qid

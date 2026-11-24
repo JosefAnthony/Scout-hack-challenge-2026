@@ -64,6 +64,21 @@ def test_missing_label_falls_back_to_the_qid(monkeypatch):
     assert open_tasks[0]["label"] == "Q1"
 
 
+def test_qid_placeholder_is_hydrated_on_the_next_check(monkeypatch):
+    monkeypatch.setattr(validation, "get_entities", lambda qids: {
+        "Q1": {
+            "claims": {},
+            "labels": {"en": {"value": "Ada Lovelace"}},
+        },
+    })
+
+    open_tasks, _ = validation.filter_open_tasks([
+        {"qid": "Q1", "taskType": "missing_birthdate", "label": "Q1"}
+    ])
+
+    assert open_tasks[0]["label"] == "Ada Lovelace"
+
+
 def test_filter_open_tasks_keeps_open_and_drops_resolved(monkeypatch):
     monkeypatch.setattr(validation, "get_entities", lambda qids: {
         "Q1": {"claims": {}},
