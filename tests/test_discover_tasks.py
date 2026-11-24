@@ -1,0 +1,138 @@
+from discover_tasks import (
+    combo_aliases,
+    concrete_pairs,
+    expand_request_key,
+    next_cursor,
+    refresh_combo,
+)
+from services.cache_service import (
+    count_pool_tasks,
+    ensure_combo_state,
+    get_combo_state,
+    get_pool_page,
+    queue_refresh,
+)
+from services.sparql_builder import QUERY_LIMIT
+from utils.fetcher import FetchError
+
+
+def bindings(count):
+    return [
+        {
+            "item": {"value": f"http://www.wikidata.org/entity/Q{i}"},
+            "itemLabel": {"value": f"Person {i}"},
+            "topicName": {"value": "musicians"},
+            "taskType": {"value": "missing_birthdate"},
+        }
+        for i in range(1, count + 1)
+    ]
+
+
+def seed_combo(key, country="nigeria", topic="musicians", task_type="missing_birthdate"):
+    ensure_combo_state(key, country, topic, task_type)
+
+
+def test_concrete_pairs_expand_broad_filters():
+    pairs = concrete_pairs("all", "any")
+
+    assert ("musicians", "missing_genre") in pairs
+    assert ("writers", "missing_birthdate") in pairs
+    assert ("writers", "missing_genre") not in pairs
+    assert len(pairs) == 19
+
+
+def test_combo_aliases_cover_broad_and_narrow_keys():
+    aliases = combo_aliases("Nigeria", "musicians", "missing_birthdate")
+
+    assert "Nigeria|musicians|missing_birthdate|" in aliases
+    assert "Nigeria|all|any|" in aliases
+    assert len(aliases) == 4
+
+
+def test_next_cursor_advances_only_on_a_full_batch():
+    assert next_cursor(0, QUERY_LIMIT) == QUERY_LIMIT
+    assert next_cursor(40, QUERY_LIMIT) == 60
+    assert next_cursor(40, QUERY_LIMIT - 1) == 0
+
+
+def test_expand_request_key_seeds_concrete_combos(temp_db):
+    keys = expand_request_key("all|all|any")
+
+    assert len(keys) == 19
+    assert all(get_combo_state(key) is not None for key in keys)
+
+
+def test_refresh_combo_adds_tasks_and_links_broad_aliases(temp_db, monkeypatch):
+    key = "Nigeria|musicians|missing_birthdate|"
+    seed_combo(key)
+    monkeypatch.setattr("discover_tasks.run_query", lambda query: bindings(3))
+    monkeypatch.setattr(
+        "discover_tasks.filter_open_tasks", lambda tasks: (list(tasks), [])
+    )
+
+    assert refresh_combo(key) is True
+    assert len(get_pool_page(key)) == 3
+    assert count_pool_tasks("Nigeria|all|any|") == 3
+
+    state = get_combo_state(key)
+    assert state["cursor"] == 0  # short batch: start over next cycle
+    assert state["last_refresh"] is not None
+    assert state["fail_count"] == 0
+
+
+def test_refresh_combo_advances_past_a_full_batch_and_deduplicates(
+        temp_db, monkeypatch):
+    key = "Nigeria|musicians|missing_birthdate|"
+    seed_combo(key)
+    monkeypatch.setattr("discover_tasks.run_query", lambda query: bindings(QUERY_LIMIT))
+    monkeypatch.setattr(
+        "discover_tasks.filter_open_tasks", lambda tasks: (list(tasks), [])
+    )
+
+    assert refresh_combo(key) is True
+    assert get_combo_state(key)["cursor"] == QUERY_LIMIT
+    assert count_pool_tasks(key) == QUERY_LIMIT
+
+    # The same head of the result set must not be added twice.
+    assert refresh_combo(key) is True
+    assert count_pool_tasks(key) == QUERY_LIMIT
+
+
+def test_refresh_combo_failure_keeps_the_pool_and_records_failure(
+        temp_db, monkeypatch):
+    key = "Nigeria|musicians|missing_birthdate|"
+    seed_combo(key)
+
+    def failing(query):
+        raise FetchError("WDQS down")
+
+    monkeypatch.setattr("discover_tasks.run_query", failing)
+
+    assert refresh_combo(key) is False
+    state = get_combo_state(key)
+    assert state["cursor"] == 0
+    assert state["fail_count"] == 1
+    assert state["last_refresh"] is None
+    assert count_pool_tasks(key) == 0
+
+
+def test_main_prioritises_queued_refresh_requests(temp_db, monkeypatch):
+    refreshed = []
+    monkeypatch.setattr(
+        "discover_tasks.refresh_combo",
+        lambda key: refreshed.append(key) or True,
+    )
+    monkeypatch.setattr("discover_tasks.get_due_combo_keys", lambda interval: [])
+    monkeypatch.setattr("discover_tasks.time.sleep", lambda seconds: None)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["discover_tasks.py", "--sleep", "0", "--interval", "999999"],
+    )
+
+    queue_refresh("Nigeria|musicians|missing_birthdate|")
+
+    import discover_tasks
+    discover_tasks.main()
+
+    assert "Nigeria|musicians|missing_birthdate|" in refreshed
+    assert len(refreshed) == 1

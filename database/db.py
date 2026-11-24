@@ -42,6 +42,8 @@ def ensure_schema():
         difficulty TEXT,
         wikidata_url TEXT,
         fetched_at TEXT,
+        discovered_at TEXT,
+        resolved_at TEXT,
         UNIQUE (qid, task_type)
     )
     """)
@@ -52,6 +54,11 @@ def ensure_schema():
     if "fetched_at" not in columns:
         logger.info("Migrating tasks table: adding fetched_at column")
         cursor.execute("ALTER TABLE tasks ADD COLUMN fetched_at TEXT")
+
+    for column in ("discovered_at", "resolved_at"):
+        if column not in columns:
+            logger.info("Migrating tasks table: adding %s column", column)
+            cursor.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
 
     # ================= MIGRATION: missing UNIQUE(qid, task_type) =================
     # Older databases were created without the table-level UNIQUE constraint.
@@ -114,10 +121,64 @@ def ensure_schema():
     )
     """)
 
+    # ================= DISCOVERY STATE =================
+    # One row per concrete (country, topic, task type) query. The cursor is the
+    # WDQS OFFSET used by the background job only; interactive pages never see it.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS combo_state (
+        combo_key TEXT PRIMARY KEY,
+        country TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        task_type TEXT NOT NULL,
+        cursor INTEGER NOT NULL DEFAULT 0,
+        last_refresh TEXT,
+        fail_count INTEGER NOT NULL DEFAULT 0
+    )
+    """)
+
+    # Items already surfaced for a combo. Used to avoid rediscovering the same
+    # Wikidata items on every refresh cycle.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS seen_tasks (
+        combo_key TEXT NOT NULL,
+        qid TEXT NOT NULL,
+        first_seen TEXT NOT NULL,
+        PRIMARY KEY (combo_key, qid)
+    )
+    """)
+
+    # Combos explicitly requested by the "Refresh from Wikidata" button.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS refresh_requests (
+        combo_key TEXT PRIMARY KEY,
+        requested_at TEXT NOT NULL
+    )
+    """)
+
+    # Links a pooled task to every filter combo that should surface it. This
+    # keeps one canonical task row per (qid, task_type) while allowing a result
+    # to appear under narrow and broad filters at the same time.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS combo_tasks (
+        combo_key TEXT NOT NULL,
+        task_id INTEGER NOT NULL,
+        discovered_at TEXT NOT NULL,
+        PRIMARY KEY (combo_key, task_id)
+    )
+    """)
+
     # ================= INDEXES =================
     cursor.execute("""
     CREATE INDEX IF NOT EXISTS idx_tasks_combo
     ON tasks (country, topic, task_type)
+    """)
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_combo_tasks_page
+    ON combo_tasks (combo_key, task_id)
+    """)
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_combo_state_due
+    ON combo_state (last_refresh)
     """)
 
     conn.commit()

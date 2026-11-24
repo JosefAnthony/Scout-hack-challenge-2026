@@ -1,25 +1,29 @@
 import pytest
 
-from services.sparql_builder import build_query
+from services.sparql_builder import MAX_QUERY_LIMIT, QUERY_LIMIT, build_query
 
 
 def test_query_contains_country_and_topic():
     query = build_query("nigeria", "musicians", "missing_birthdate")
     assert "wdt:P27 wd:Q1033" in query
     assert "wdt:P106 wd:Q639669" in query
-    assert "MINUS { ?item wdt:P569 ?birthDate. }" in query
-    assert "LIMIT 100" in query
+    assert "FILTER NOT EXISTS { ?item wdt:P569 ?birthDate. }" in query
+    assert "LIMIT 20" in query
+    assert "MINUS" not in query
+    assert "SERVICE wikibase:label" not in query
+    assert "?itemLabel" not in query
 
 
 def test_query_genre_filter():
     query = build_query("ghana", "musicians", "missing_genre")
-    assert "MINUS { ?item wdt:P136 ?genre. }" in query
+    assert "FILTER NOT EXISTS { ?item wdt:P136 ?genre. }" in query
 
 
 def test_query_description_filter():
     query = build_query("kenya", "politicians", "missing_description")
     assert "schema:description" in query
-    assert "FILTER(!BOUND(?itemDescription))" in query
+    assert 'FILTER(LANG(?itemDescription) = "en")' in query
+    assert "FILTER(!BOUND(?itemDescription))" not in query
 
 
 def test_query_reference_filter():
@@ -43,8 +47,9 @@ def test_query_africa_wide():
 def test_query_supports_all_filter_options(country, topic, task_type):
     query = build_query(country, topic, task_type)
 
-    assert "SELECT ?item ?itemLabel" in query
-    assert "LIMIT 100" in query
+    assert "SELECT ?item ?topicName ?taskType" in query
+    assert f"LIMIT {QUERY_LIMIT}" in query
+    assert "SERVICE wikibase:label" not in query
     if country == "all":
         assert "wdt:P27" not in query
     if topic == "all":
@@ -72,21 +77,45 @@ def test_all_supported_filter_combinations_build_queries():
             for task_type in task_types:
                 query = build_query(country, topic, task_type)
                 assert "SELECT ?item" in query
-                assert "LIMIT 100" in query
+                assert f"LIMIT {QUERY_LIMIT}" in query
                 assert query.count("UNION") <= 6
+                assert "SERVICE wikibase:label" not in query
 
 
-def test_query_accepts_a_custom_limit():
-    query = build_query("nigeria", "musicians", "missing_birthdate", limit=37)
+def test_query_accepts_a_custom_limit_within_the_batch_cap():
+    query = build_query("nigeria", "musicians", "missing_birthdate", limit=7)
 
-    assert "LIMIT 37" in query
-    assert "LIMIT 100" not in query
+    assert "LIMIT 7" in query
+    assert "LIMIT 20" not in query
 
 
-@pytest.mark.parametrize("limit", [0, -1, 101, "many"])
+@pytest.mark.parametrize("limit", [0, -1, QUERY_LIMIT + 1, "many"])
 def test_query_rejects_an_invalid_limit(limit):
     with pytest.raises(ValueError, match="limit must be"):
         build_query("nigeria", "musicians", "missing_birthdate", limit=limit)
+
+
+def test_query_supports_a_background_offset_cursor():
+    query = build_query(
+        "nigeria", "musicians", "missing_birthdate",
+        limit=QUERY_LIMIT, offset=40,
+    )
+
+    assert "OFFSET 40" in query
+    assert "ORDER BY ?item" in query
+    assert "OFFSET" not in build_query(
+        "nigeria", "musicians", "missing_birthdate"
+    )
+
+
+def test_query_rejects_a_negative_offset():
+    with pytest.raises(ValueError, match="offset must be"):
+        build_query("nigeria", "musicians", "missing_birthdate", offset=-1)
+
+
+def test_batch_cap_is_twenty():
+    assert QUERY_LIMIT == 20
+    assert MAX_QUERY_LIMIT == QUERY_LIMIT
 
 
 def test_query_accepts_qid_directly():

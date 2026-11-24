@@ -9,12 +9,20 @@ def test_ensure_schema_creates_tables(temp_db):
 
     conn = sqlite3.connect(temp_db)
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
     conn.close()
 
     assert "tasks" in tables
     assert "countries" in tables
     assert "task_searches" in tables
     assert "scout_visits" in tables
+    assert "combo_state" in tables
+    assert "seen_tasks" in tables
+    assert "refresh_requests" in tables
+    assert "combo_tasks" in tables
+
+    assert "discovered_at" in columns
+    assert "resolved_at" in columns
 
 
 def test_ensure_schema_migrates_legacy_table(temp_db):
@@ -48,11 +56,16 @@ def test_ensure_schema_migrates_legacy_table(temp_db):
 
     conn = sqlite3.connect(temp_db)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
-    row = conn.execute("SELECT qid, fetched_at FROM tasks WHERE qid = 'Q42'").fetchone()
+    row = conn.execute(
+        "SELECT qid, fetched_at, discovered_at, resolved_at "
+        "FROM tasks WHERE qid = 'Q42'"
+    ).fetchone()
     conn.close()
 
     assert "fetched_at" in columns
-    assert row == ("Q42", None)
+    assert "discovered_at" in columns
+    assert "resolved_at" in columns
+    assert row == ("Q42", None, None, None)
 
 
 def test_ensure_schema_adds_unique_index_to_legacy_tasks_table(temp_db):

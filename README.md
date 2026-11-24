@@ -6,11 +6,18 @@ time.
 
 ## What it does
 
-Scout queries the [Wikidata Query Service](https://query.wikidata.org) for
-people (musicians, writers, politicians, actors, scientists) whose records are
-incomplete — missing birth dates, descriptions, genres or references — and
-presents each gap as a task with a clear explanation, a suggested action, a
-difficulty rating and source-search guidance.
+Scout discovers people (musicians, writers, politicians, actors, scientists)
+whose Wikidata records are incomplete — missing birth dates, descriptions,
+genres or references — and presents each gap as a task with a clear
+explanation, a suggested action, a difficulty rating and source-search
+guidance.
+
+Discovery runs in the background, not on page loads. Each Wikidata Query
+Service (WDQS) query returns at most **20** tasks; a scheduled job validates
+them with the Wikidata API, stores them in a growing local pool, and advances a
+per-filter cursor so later batches surface different items. As editors fix
+gaps, those items drop out of WDQS results and the pool keeps growing instead
+of being pinned to the first 20 hits.
 
 ## Quick start
 
@@ -74,48 +81,51 @@ which task items they open from Scout, then `/contributions` shows their recent
 public Wikidata edits to those items. The full Wikidata history is linked from
 that page.
 
-## Fast searches
+## Discovery, validation and caching
 
-Popular searches are stored as complete result batches in `task_searches` in
-the SQLite database, so the finder reads from disk in milliseconds instead of
-waiting on Wikidata. An interactive request only queries Wikidata when the
-stored batch is missing or stale (default: 6 hours). `?live=1` always forces a
-fresh query and updates the stored batch. Set `SCOUT_SEARCH_TTL` (seconds) to
-change the freshness window.
+`discover_tasks.py` is the only WDQS client for task discovery:
 
-On Toolforge, point both the webservice and the refresh job at a persistent
-database so the cache survives restarts:
+- **Batched queries.** `services/sparql_builder.py` sets `QUERY_LIMIT = 20`
+  and `MAX_QUERY_LIMIT = 20`. Queries project only `?item ?topicName ?taskType`,
+  use `FILTER NOT EXISTS` instead of `MINUS`, and drop `SERVICE wikibase:label`.
+  Labels come from one batched `wbgetentities` call instead.
+- **Per-combo cursor.** `combo_state` stores a WDQS `OFFSET` for every concrete
+  country/topic/type combination. A full batch advances it by 20; a short or
+  empty batch resets it to 0 so newly opened gaps are found on the next cycle.
+  OFFSET is used only by this background job — never by an interactive request.
+- **Freshness check.** `services/validation_service.py` checks up to 50 QIDs
+  per Wikidata API request and marks fixed gaps `resolved_at` so they leave
+  every pool. The page being shown is also revalidated (memoized for 10
+  minutes). API failures fail open; cached tasks are shown rather than hidden.
+- **Growing pool.** Tasks are stored once per `(qid, task_type)` in `tasks` and
+  linked to every matching filter combination through `combo_tasks`.
+  `seen_tasks` prevents the same item being rediscovered for a combo.
+- **Fast pages.** Finder requests read SQLite only. Pagination is keyset
+  (`task_id < cursor`), never SQL `OFFSET`. The button labelled "Refresh from
+  Wikidata" queues the combo in `refresh_requests` and serves the current pool
+  immediately with `discovering: true` and `X-Scout-Cache: queued`.
+- **Graceful failures.** WDQS timeouts and 429s are retried by
+  `utils/fetcher.py`; a failed batch leaves the cursor and cached pool intact.
+
+On Toolforge, point the webservice and the discovery job at the same persistent
+database so the pool survives restarts:
 
 ```bash
 toolforge envvars create SCOUT_DB_PATH /data/project/scout/scout/data/tasks.db
 ```
 
-Warm the cache from a scheduled job (runs in a few minutes, every 6 hours):
+Discover new tasks hourly (queued button refreshes are handled first):
 
 ```bash
-toolforge jobs run scout-refresh-search \
+toolforge jobs run scout-discover-tasks \
   --image tool-scout/tool-scout:latest \
-  --command "python /workspace/refresh_searches.py" \
-  --schedule "0 */6 * * *" --mount all --timeout 900 --retry 1
+  --command "python /workspace/discover_tasks.py" \
+  --schedule "0 * * * *" --mount all --timeout 900 --retry 1
 ```
 
-## Refreshing the combo cache
-
-Specific country/topic/type combinations are also served from the SQLite cache
-(`data/tasks.db`). Refresh them with:
-
-```
-python refresh_tasks.py                    # refresh cached combos + country list
-python refresh_tasks.py --countries nigeria,ghana
-python refresh_tasks.py --all              # sweep all 54 African countries (slow)
-python refresh_tasks.py --skip-countries   # tasks only
-```
-
-Failed queries keep the previous cache — a refresh never destroys valid data.
-The country dropdown includes sovereign states worldwide, plus an Africa-wide
-option. Countries are refreshed from Wikidata; the bundled 54-country African
-seed remains the fallback. `--all` continues to refresh tasks for African
-countries only.
+The older `refresh_tasks.py` and `refresh_searches.py` scripts remain available
+for manual one-offs but are not needed by the scheduled pipeline. Failed
+queries never destroy existing cached tasks.
 
 ## API
 
@@ -128,39 +138,48 @@ Base path: `/api/tasks`
 | `country` | `all` | `all`, a name, slug or QID (`nigeria`, `burkina_faso`, `Q1033`), or `africa` for continent-wide |
 | `topic` | `all` | `all`, `musicians`, `writers`, `politicians`, `actors`, `scientists`, `women_scientists` |
 | `type` | `any` | `any`, `missing_birthdate`, `missing_genre`, `missing_description`, `missing_reference` |
-| `difficulty` | — | Optional: `beginner`, `intermediate` |
-| `limit` | `20` | 1–100 |
-| `offset` | `0` | Paging |
-| `live` | `0` | `1` queries Wikidata live (default serves cache only) |
-| `meta` | `0` | `1` returns `{tasks, total, limit, offset}` instead of a bare array |
+| `difficulty` | — | Optional: `beginner`, `intermediate`, `general` |
+| `limit` | `20` | 1–20 (one batch) |
+| `cursor` | — | Keyset cursor from the previous response's `nextCursor` |
+| `live` | `0` | `1` queues a background refresh and returns the current pool immediately |
+| `meta` | `0` | Accepted for compatibility; responses are always the object below |
 
-Default response (backward compatible): JSON array of task objects:
+Response:
 
 ```json
-[
-  {
-    "qid": "Q4938872",
-    "label": "Bola Abimbola",
-    "country": "Nigeria",
-    "topic": "musicians",
-    "taskType": "missing_birthdate",
-    "message": "Missing date of birth",
-    "action": "Find and add a valid birth date from a reliable source",
-    "property": "Date of Birth (P569)",
-    "wikidataUrl": "http://www.wikidata.org/entity/Q4938872",
-    "difficulty": "beginner",
-    "hint": "Try the person's Wikipedia article, obituaries…",
-    "fetchedAt": "2026-10-27T12:00:00+00:00"
-  }
-]
+{
+  "tasks": [
+    {
+      "qid": "Q4938872",
+      "label": "Bola Abimbola",
+      "country": "Nigeria",
+      "topic": "musicians",
+      "taskType": "missing_birthdate",
+      "message": "Missing date of birth",
+      "action": "Find and add a valid birth date from a reliable source",
+      "property": "Date of Birth (P569)",
+      "wikidataUrl": "http://www.wikidata.org/entity/Q4938872",
+      "difficulty": "beginner",
+      "hint": "Try the person's Wikipedia article, obituaries…",
+      "fetchedAt": "2026-10-27T12:00:00+00:00",
+      "id": 123,
+      "discoveredAt": "2026-11-24T09:00:00+00:00"
+    }
+  ],
+  "total": 42,
+  "limit": 20,
+  "cursor": null,
+  "nextCursor": 104,
+  "capped": false,
+  "sampled": false,
+  "discovering": false
+}
 ```
 
-Errors: `400` for unknown country/topic/type/difficulty or bad paging values,
-`502` when the Wikidata Query Service is unreachable.
-Broad `all`/`any` filter combinations query Wikidata directly and return up to
-100 tasks per request; the response includes `"capped": true` when that batch
-is full. Specific combinations continue to use the local cache unless `live=1`
-is requested.
+`X-Scout-Cache` is `queued` for `live=1`, `hit` for a warm combo, or `miss`
+before a combo has been discovered. Errors: `400` for unknown
+country/topic/type/difficulty or bad paging values, `500` for unexpected
+server errors. WDQS failures are handled by serving the cached pool.
 
 ### `GET /api/tasks/countries` — supported countries
 
@@ -172,7 +191,9 @@ the database is empty. Never queries Wikidata.
 
 ### `GET /api/tasks/campaign/<id>` — run a campaign
 
-Queries Wikidata live and returns up to 30 merged tasks. `404` if unknown.
+Returns up to 20 merged tasks from the pool, discovering one batch when a
+campaign's pool is empty. `404` if unknown. WDQS failures return an empty list
+rather than breaking the campaigns page.
 
 ## Tests
 
@@ -180,7 +201,7 @@ Queries Wikidata live and returns up to 30 merged tasks. `404` if unknown.
 python -m pytest tests/
 ```
 
-All tests mock the Wikidata Query Service — no network needed.
+All tests mock the Wikidata endpoints — no network needed.
 
 ## Deployment (Toolforge)
 
@@ -197,14 +218,17 @@ Then on Toolforge, from the tool account:
 ```
 become <tool-name>
 toolforge build start https://gitlab.wikimedia.org/toolforge-repos/scout.git
-toolforge webservice start --backend=kubernetes python3.11
+toolforge webservice restart
 ```
 
-Adapt the backend/version to the tool's existing setup. `gunicorn` is pinned in
-`requirements.txt` if a custom webserver command is used.
+Adapt the backend/version to the tool's existing setup if starting from
+scratch. `gunicorn` is pinned in `requirements.txt` if a custom webserver
+command is used.
 
 ## Limitations
 
-- The country selector supports worldwide sovereign states; territories are not included yet. `refresh_tasks.py --all` still refreshes the African-country cache only.
-- Campaigns are curated by hand and hit Wikidata live by design.
+- The country selector supports worldwide sovereign states; territories are not included yet.
+- Campaigns are curated by hand.
 - `missing_reference` currently checks the citizenship statement for references.
+- Discovery lags edits by up to one hourly job run; on-page validation narrows
+  that window to the current batch.

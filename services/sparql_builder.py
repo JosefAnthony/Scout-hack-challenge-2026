@@ -23,39 +23,59 @@ TOPICS = {
     },
     "women_scientists": {
         "occupation": "wd:Q901",
-        "extra": "  ?item wdt:P21 wd:Q6581097."
+        "extra": "  ?item wdt:P21 wd:Q6581097.",
     },
 }
 
+# FILTER NOT EXISTS is substantially cheaper than MINUS on WDQS/Blazegraph and
+# lets us keep the projection to item/topic/task type. Labels are fetched in a
+# single batched wbgetentities call instead of SERVICE wikibase:label.
 TASK_TYPE_FILTERS = {
-    "missing_birthdate": """
-  MINUS { ?item wdt:P569 ?birthDate. }""",
-    "missing_genre": """
-  MINUS { ?item wdt:P136 ?genre. }""",
-    "missing_description": """
-  OPTIONAL {
-    ?item schema:description ?itemDescription.
-    FILTER(LANG(?itemDescription) = "en")
-  }
-  FILTER(!BOUND(?itemDescription))""",
-    "missing_reference": """
-  ?item p:P27 ?citizenshipStatement.
-  FILTER NOT EXISTS { ?citizenshipStatement prov:wasDerivedFrom ?ref. }""",
+    "missing_birthdate": (
+        'FILTER NOT EXISTS { ?item wdt:P569 ?birthDate. }'
+    ),
+    "missing_genre": (
+        'FILTER NOT EXISTS { ?item wdt:P136 ?genre. }'
+    ),
+    "missing_description": (
+        'FILTER NOT EXISTS {\n'
+        '    ?item schema:description ?itemDescription.\n'
+        '    FILTER(LANG(?itemDescription) = "en")\n'
+        '  }'
+    ),
+    "missing_reference": (
+        '?item p:P27 ?citizenshipStatement.\n'
+        '  FILTER NOT EXISTS { ?citizenshipStatement prov:wasDerivedFrom ?ref. }'
+    ),
 }
 
-QUERY_LIMIT = 100
-MAX_QUERY_LIMIT = 100
+# Each SPARQL query returns at most one batch. OFFSET is used only by the
+# scheduled discovery job; interactive requests read the local task pool.
+QUERY_LIMIT = 20
+MAX_QUERY_LIMIT = 20
 
 
-def build_query(country, topic, task_type, limit=QUERY_LIMIT):
+def _offset_clause(offset):
+    return f"\nOFFSET {offset}" if offset else ""
+
+
+def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
 
     try:
         limit = int(limit)
     except (TypeError, ValueError):
         raise ValueError("limit must be an integer")
 
+    try:
+        offset = int(offset)
+    except (TypeError, ValueError):
+        raise ValueError("offset must be an integer")
+
     if limit < 1 or limit > MAX_QUERY_LIMIT:
         raise ValueError(f"limit must be between 1 and {MAX_QUERY_LIMIT}")
+
+    if offset < 0:
+        raise ValueError("offset must be 0 or greater")
 
     topic = topic.lower() if topic else ""
     all_topics = topic == "all"
@@ -120,6 +140,9 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT):
     }}
   }}"""
 
+    paging = f"ORDER BY ?item\nLIMIT {limit}{_offset_clause(offset)}"
+    country_clause = country_clause_for(resolved)
+
     if any_task_type:
         if all_topics:
             candidate_branches = []
@@ -129,11 +152,12 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT):
                     extra_clause = "  ?item wdt:P21 wd:Q6581097."
                 country_clause = country_clause_for(resolved)
                 candidate_branches.append(f"""{{
-  SELECT ?item ("{candidate_topic}" AS ?topicName) WHERE {{
+  SELECT ?item WHERE {{
 {country_clause}
     ?item wdt:P106 {definition['occupation']}.{extra_clause}
   }}
-  LIMIT 100
+  ORDER BY ?item
+  LIMIT {limit}{_offset_clause(offset)}
 }}""")
             candidates = "\nUNION\n".join(candidate_branches)
         else:
@@ -141,13 +165,14 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT):
             extra_clause = topic_definition["extra"] or ""
             country_clause = country_clause_for(resolved)
             candidates = f"""{{
-  SELECT ?item ("{topic}" AS ?topicName) WHERE {{
+  SELECT ?item WHERE {{
 {country_clause}
     ?item wdt:P106 {topic_definition['occupation']}.{extra_clause}
   }}
-  LIMIT 200
+  ORDER BY ?item
+  LIMIT {limit}{_offset_clause(offset)}
 }}"""
-        return f"""SELECT ?item ?itemLabel ?topicName ?taskType WHERE {{
+        return f"""SELECT ?item ?topicName ?taskType WHERE {{
   {{
     SELECT ?item ?topicName WHERE {{
 {candidates}
@@ -169,57 +194,34 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT):
     ) AS ?taskType
   )
   FILTER(?taskType != "")
-  SERVICE wikibase:label {{
-    bd:serviceParam wikibase:language "en".
-  }}
 }}
-LIMIT {limit}"""
+{paging}"""
 
     if all_topics:
         topic_pattern = topic_pattern_for()
-        query_types = [task_type]
-        branches = []
-        for query_type in query_types:
-            if query_type == "missing_genre":
-                topic_guard = 'FILTER(?topicName = "musicians")\n  '
-            else:
-                topic_guard = ""
-            branches.append(f"""{{
-{TASK_TYPE_FILTERS[query_type]}
-  {topic_guard}BIND(\"{query_type}\" AS ?taskType)
-}}""")
-
-        unions = "\n  UNION\n".join(branches)
-        country_clause = country_clause_for(resolved)
-        return f"""SELECT ?item ?itemLabel ?topicName ?taskType WHERE {{
-  {{
-    SELECT ?item ?topicName ?taskType WHERE {{
-{country_clause}
+        topic_guard = (
+            'FILTER(?topicName = "musicians")\n  '
+            if task_type == "missing_genre"
+            else ""
+        )
+        return f"""SELECT ?item ?topicName ?taskType WHERE {{
+  {country_clause}
   {topic_pattern}
   {{
-    {unions}
+    {missing_filter}
+    {topic_guard}BIND("{task_type}" AS ?taskType)
   }}
-    }}
-    LIMIT {limit}
-  }}
-  SERVICE wikibase:label {{
-    bd:serviceParam wikibase:language "en".
-  }}
-}}"""
+}}
+{paging}"""
 
     country_clause = country_clause_for(resolved)
     extra_clause = topic_wd["extra"] or ""
 
-    return f"""SELECT ?item ?itemLabel WHERE {{
-  {{
-    SELECT ?item WHERE {{
-{country_clause}
+    return f"""SELECT ?item ?topicName ?taskType WHERE {{
+  {country_clause}
   ?item wdt:P106 {topic_wd['occupation']}.{extra_clause}
-{missing_filter}
-    }}
-    LIMIT {limit}
-  }}
-  SERVICE wikibase:label {{
-    bd:serviceParam wikibase:language "en".
-  }}
-}}"""
+  {missing_filter}
+  BIND("{topic}" AS ?topicName)
+  BIND("{task_type}" AS ?taskType)
+}}
+{paging}"""

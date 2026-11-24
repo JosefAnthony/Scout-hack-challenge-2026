@@ -7,15 +7,22 @@ from services.country_service import get_countries, refresh_countries, resolve_c
 from services.sparql_builder import QUERY_LIMIT, TASK_TYPE_FILTERS, TOPICS, build_query
 from services.task_types import build_tasks
 from services.cache_service import (
-    SEARCH_TTL_SECONDS,
     VALID_DIFFICULTIES,
-    count_cached_tasks,
-    get_cached_search,
-    get_cached_tasks,
+    count_pool_tasks,
+    ensure_combo_state,
+    filter_unseen,
+    get_combo_state,
+    get_pool_page,
+    get_task_ids,
+    link_combo_tasks,
     make_search_key,
-    save_search,
+    mark_resolved,
+    queue_refresh,
+    record_seen,
     save_tasks,
+    set_combo_cursor,
 )
+from services.validation_service import filter_open_tasks
 from services.visit_service import record_visit
 from utils.fetcher import FetchError, run_query
 
@@ -24,7 +31,7 @@ logger = logging.getLogger(__name__)
 task_routes = Blueprint('tasks', __name__)
 
 DEFAULT_LIMIT = 20
-MAX_LIMIT = 100
+MAX_LIMIT = 20
 
 
 # ================= HELPERS =================
@@ -32,40 +39,22 @@ def _parse_paging():
 
     try:
         limit = int(request.args.get('limit', DEFAULT_LIMIT))
-        offset = int(request.args.get('offset', 0))
+        raw_cursor = request.args.get('cursor')
     except ValueError:
-        raise ValueError("limit and offset must be integers")
+        raise ValueError("limit and cursor must be integers")
 
     if limit < 1 or limit > MAX_LIMIT:
         raise ValueError(f"limit must be between 1 and {MAX_LIMIT}")
 
-    if offset < 0:
-        raise ValueError("offset must be 0 or greater")
+    try:
+        cursor = int(raw_cursor) if raw_cursor not in (None, "", "null") else None
+    except ValueError:
+        raise ValueError("cursor must be an integer")
 
-    return limit, offset
+    if cursor is not None and cursor < 0:
+        raise ValueError("cursor must be 0 or greater")
 
-
-def _search_payload(tasks, broad_filter):
-    """Shape a live result so it can be stored and reused by later requests."""
-    return {
-        "tasks": tasks,
-        "total": len(tasks),
-        "capped": bool(broad_filter and len(tasks) >= QUERY_LIMIT),
-        "sampled": bool(broad_filter),
-    }
-
-
-def _page_payload(payload, limit, offset):
-    """Apply API paging to a stored full-batch search result."""
-    tasks = payload.get("tasks") or []
-    return {
-        "tasks": tasks[offset:offset + limit],
-        "total": payload.get("total", len(tasks)),
-        "limit": limit,
-        "offset": offset,
-        "capped": bool(payload.get("capped")),
-        "sampled": bool(payload.get("sampled")),
-    }
+    return limit, cursor
 
 
 def _json_response(payload, cache_status=None):
@@ -73,6 +62,39 @@ def _json_response(payload, cache_status=None):
     if cache_status:
         response.headers["X-Scout-Cache"] = cache_status
     return response
+
+
+def _discover_once(resolved, country_name, topic, task_type):
+    """Discover a single batch for a narrow combo with an empty pool."""
+    from discover_tasks import combo_aliases, concrete_pairs, next_cursor
+
+    for concrete_topic, concrete_type in concrete_pairs(topic, task_type):
+        key = make_search_key(country_name, concrete_topic, concrete_type)
+        ensure_combo_state(key, country_name, concrete_topic, concrete_type)
+        state = get_combo_state(key) or {"cursor": 0}
+
+        query = build_query(
+            resolved["qid"], concrete_topic, concrete_type,
+            limit=QUERY_LIMIT, offset=state.get("cursor") or 0,
+        )
+        data = run_query(query)
+        tasks = build_tasks(data, resolved, concrete_topic, concrete_type)
+
+        open_tasks, resolved_keys = filter_open_tasks(tasks)
+        if resolved_keys:
+            mark_resolved(list(resolved_keys))
+
+        new_tasks = filter_unseen(key, open_tasks)
+        if new_tasks:
+            save_tasks(new_tasks)
+            task_ids = get_task_ids(new_tasks)
+            for alias in combo_aliases(country_name, concrete_topic, concrete_type):
+                link_combo_tasks(alias, task_ids)
+
+        record_seen(key, [task["qid"] for task in tasks])
+        set_combo_cursor(
+            key, next_cursor(state.get("cursor") or 0, len(data or [])), success=True
+        )
 
 
 # ================= LIST COUNTRIES =================
@@ -106,7 +128,7 @@ def get_tasks():
 
     try:
 
-        limit, offset = _parse_paging()
+        limit, cursor = _parse_paging()
 
         if difficulty and difficulty not in VALID_DIFFICULTIES:
             raise ValueError(
@@ -135,56 +157,62 @@ def get_tasks():
 
         country_name = resolved["name"]
         broad_filter = resolved["qid"] == "ALL" or topic == "all" or task_type == "any"
-        search_key = make_search_key(country_name, topic, task_type, difficulty)
+        combo_key = make_search_key(country_name, topic, task_type)
 
-        # ================= STORED SEARCH CACHE (FAST PATH) =================
-        if not live:
-            cached_search = get_cached_search(
-                search_key, max_age_seconds=SEARCH_TTL_SECONDS
-            )
-            if cached_search is not None:
-                if want_meta:
-                    return _json_response(
-                        _page_payload(cached_search, limit, offset), "hit"
-                    )
-                return _json_response(
-                    (cached_search.get("tasks") or [])[offset:offset + limit], "hit"
-                )
+        if live:
+            # Refresh is asynchronous: queue it and serve the current pool now.
+            queue_refresh(combo_key)
+            logger.info("Queued refresh: %s | %s | %s", country_name, topic, task_type)
 
-        # ================= LIVE WIKIDATA QUERY (refresh or cache miss) =================
-        if live or broad_filter:
-            logger.info("Live task query: %s | %s | %s", country_name, topic, task_type)
+        page = get_pool_page(combo_key, cursor, limit)
 
-            # Fetch the full batch once so later pages and API clients can reuse it.
-            query = build_query(resolved["qid"], topic, task_type, limit=QUERY_LIMIT)
-            data = run_query(query)
+        # A narrow combo with an empty pool gets one discovery batch so the
+        # finder is useful before the scheduled job first reaches it.
+        if not page and cursor is None and not broad_filter:
+            try:
+                _discover_once(resolved, country_name, topic, task_type)
+            except FetchError:
+                logger.warning("One-off discovery failed for %s", combo_key)
+            page = get_pool_page(combo_key, cursor, limit)
 
-            tasks = build_tasks(data, resolved, topic, task_type)
-            payload = _search_payload(tasks, broad_filter)
-            save_search(search_key, payload)
+        if not page and cursor is None and broad_filter:
+            queue_refresh(combo_key)
 
-            if tasks and not broad_filter:
-                # Cache writes are best-effort: never fail a query because of them.
-                try:
-                    save_tasks(tasks)
-                except Exception:
-                    logger.warning("Could not refresh combo cache", exc_info=True)
+        def apply_difficulty(raw_page):
+            if not difficulty:
+                return raw_page
+            return [t for t in raw_page if t["difficulty"] == difficulty]
 
-            if want_meta:
-                return _json_response(_page_payload(payload, limit, offset), "miss")
-            return _json_response(payload["tasks"][offset:offset + limit], "miss")
+        def page_cursor(raw_page):
+            return raw_page[-1]["id"] if len(raw_page) == limit else None
 
-        # ================= COMBO CACHE FOR SPECIFIC FILTERS =================
-        cached = get_cached_tasks(
-            country_name, topic, task_type, difficulty, limit, offset
-        )
+        # Recheck the page against Wikidata before showing it (memoized).
+        tasks = apply_difficulty(page)
+        if tasks:
+            open_tasks, resolved_keys = filter_open_tasks(tasks, memoized=True)
+            if resolved_keys:
+                mark_resolved(list(resolved_keys))
+                page = get_pool_page(combo_key, cursor, limit)
+                tasks = apply_difficulty(page)
+                tasks, more_resolved = filter_open_tasks(tasks, memoized=True)
+                if more_resolved:
+                    mark_resolved(list(more_resolved))
+            else:
+                tasks = open_tasks
 
-        if want_meta:
-            total = count_cached_tasks(country_name, topic, task_type, difficulty)
-            return _json_response({"tasks": cached, "total": total, "limit": limit,
-                                   "offset": offset}, "combo")
-
-        return _json_response(cached, "combo")
+        next_cursor = page_cursor(page)
+        payload = {
+            "tasks": tasks,
+            "total": count_pool_tasks(combo_key),
+            "limit": limit,
+            "cursor": cursor,
+            "nextCursor": next_cursor,
+            "capped": False,
+            "sampled": bool(broad_filter and resolved["qid"] == "ALL"),
+            "discovering": bool(live or (not tasks and broad_filter)),
+        }
+        status = "queued" if live else "hit" if get_combo_state(combo_key) else "miss"
+        return _json_response(payload, status)
 
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
@@ -255,9 +283,19 @@ def run_campaign(campaign_id):
 
         for task_type in campaign["task_types"]:
 
-            query = build_query(resolved["qid"], campaign["topic"], task_type, limit=20)
-            data = run_query(query)
-            tasks = build_tasks(data, resolved, campaign["topic"], task_type)
+            combo_key = make_search_key(
+                resolved["name"], campaign["topic"], task_type
+            )
+            tasks = get_pool_page(combo_key, None, QUERY_LIMIT)
+
+            if not tasks:
+                try:
+                    _discover_once(
+                        resolved, resolved["name"], campaign["topic"], task_type
+                    )
+                except FetchError:
+                    logger.warning("Campaign discovery failed for %s", combo_key)
+                tasks = get_pool_page(combo_key, None, QUERY_LIMIT)
 
             for task in tasks:
                 key = (task["qid"], task_type)
@@ -265,7 +303,7 @@ def run_campaign(campaign_id):
                     seen.add(key)
                     all_tasks.append(task)
 
-        return jsonify(all_tasks[:30])
+        return jsonify(all_tasks[:QUERY_LIMIT])
 
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

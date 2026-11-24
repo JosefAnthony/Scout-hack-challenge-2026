@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from database.db import ensure_schema, get_connection
 from services.task_types import get_hint
@@ -43,9 +43,11 @@ def save_tasks(tasks, fetched_at=None):
             property,
             difficulty,
             wikidata_url,
-            fetched_at
+            fetched_at,
+            discovered_at,
+            resolved_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(qid, task_type) DO UPDATE SET
             label = excluded.label,
             country = excluded.country,
@@ -55,7 +57,8 @@ def save_tasks(tasks, fetched_at=None):
             property = excluded.property,
             difficulty = excluded.difficulty,
             wikidata_url = excluded.wikidata_url,
-            fetched_at = excluded.fetched_at
+            fetched_at = excluded.fetched_at,
+            resolved_at = NULL
         """, (
             task["qid"],
             task["label"],
@@ -67,6 +70,7 @@ def save_tasks(tasks, fetched_at=None):
             task["property"],
             task["difficulty"],
             task["wikidataUrl"],
+            fetched_at,
             fetched_at
         ))
 
@@ -258,6 +262,222 @@ def save_search(search_key, payload, fetched_at=None):
     """, (search_key, json.dumps(payload), fetched_at))
     conn.commit()
     conn.close()
+
+
+# ================= GROWING TASK POOL =================
+def get_task_ids(tasks):
+    """Resolve task dicts to their canonical pool row ids."""
+    ensure_schema()
+    conn = get_connection()
+    ids = []
+    for task in tasks:
+        row = conn.execute(
+            "SELECT id FROM tasks WHERE qid = ? AND task_type = ?",
+            (task["qid"], task.get("taskType")),
+        ).fetchone()
+        if row:
+            ids.append(row["id"])
+    conn.close()
+    return ids
+
+
+def link_combo_tasks(combo_key, task_ids, discovered_at=None):
+    """Make canonical tasks reachable from a filter combo."""
+    if not task_ids:
+        return
+    discovered_at = discovered_at or _now_iso()
+
+    ensure_schema()
+    conn = get_connection()
+    conn.executemany("""
+    INSERT OR IGNORE INTO combo_tasks (combo_key, task_id, discovered_at)
+    VALUES (?, ?, ?)
+    """, [(combo_key, task_id, discovered_at) for task_id in task_ids])
+    conn.commit()
+    conn.close()
+
+
+def get_pool_page(combo_key, cursor=None, limit=20):
+    """Keyset page from the pool, newest discoveries first (no SQL OFFSET)."""
+    ensure_schema()
+
+    params = [combo_key]
+    cursor_clause = ""
+    if cursor is not None:
+        cursor_clause = "AND ct.task_id < ?"
+        params.append(int(cursor))
+    params.append(limit)
+
+    conn = get_connection()
+    rows = conn.execute(f"""
+    SELECT t.qid, t.label, t.country, t.topic, t.task_type, t.message,
+           t.action, t.property, t.difficulty, t.wikidata_url, t.fetched_at,
+           ct.task_id, ct.discovered_at
+    FROM combo_tasks ct
+    JOIN tasks t ON t.id = ct.task_id
+    WHERE ct.combo_key = ?
+      AND t.resolved_at IS NULL
+      {cursor_clause}
+    ORDER BY ct.task_id DESC
+    LIMIT ?
+    """, params).fetchall()
+    conn.close()
+
+    tasks = []
+    for row in rows:
+        task = _row_to_task(row)
+        task["id"] = row["task_id"]
+        task["discoveredAt"] = row["discovered_at"]
+        tasks.append(task)
+    return tasks
+
+
+def count_pool_tasks(combo_key):
+    ensure_schema()
+    conn = get_connection()
+    count = conn.execute("""
+    SELECT COUNT(*) FROM combo_tasks ct
+    JOIN tasks t ON t.id = ct.task_id
+    WHERE ct.combo_key = ? AND t.resolved_at IS NULL
+    """, (combo_key,)).fetchone()[0]
+    conn.close()
+    return count
+
+
+def mark_resolved(keys):
+    """Mark (qid, task_type) pairs as fixed so they leave every combo pool."""
+    if not keys:
+        return 0
+
+    ensure_schema()
+    conn = get_connection()
+    resolved_at = _now_iso()
+    conn.executemany(
+        "UPDATE tasks SET resolved_at = ? WHERE qid = ? AND task_type = ?",
+        [(resolved_at, qid, task_type) for qid, task_type in keys],
+    )
+    changed = conn.total_changes
+    conn.commit()
+    conn.close()
+    return changed
+
+
+# ================= DISCOVERY STATE =================
+def ensure_combo_state(combo_key, country, topic, task_type):
+    ensure_schema()
+    conn = get_connection()
+    conn.execute("""
+    INSERT OR IGNORE INTO combo_state (combo_key, country, topic, task_type)
+    VALUES (?, ?, ?, ?)
+    """, (combo_key, country, topic, task_type))
+    conn.commit()
+    conn.close()
+
+
+def get_combo_state(combo_key):
+    ensure_schema()
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM combo_state WHERE combo_key = ?", (combo_key,)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def set_combo_cursor(combo_key, cursor, success=True, fetched_at=None):
+    ensure_schema()
+    conn = get_connection()
+    if success:
+        conn.execute("""
+        UPDATE combo_state
+        SET cursor = ?, last_refresh = ?, fail_count = 0
+        WHERE combo_key = ?
+        """, (cursor, fetched_at or _now_iso(), combo_key))
+    else:
+        conn.execute("""
+        UPDATE combo_state SET fail_count = fail_count + 1 WHERE combo_key = ?
+        """, (combo_key,))
+    conn.commit()
+    conn.close()
+
+
+def get_due_combo_keys(max_age_seconds):
+    ensure_schema()
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+    ).isoformat(timespec="seconds")
+    conn = get_connection()
+    rows = conn.execute("""
+    SELECT combo_key FROM combo_state
+    WHERE last_refresh IS NULL OR last_refresh < ?
+    ORDER BY last_refresh ASC
+    """, (cutoff,)).fetchall()
+    conn.close()
+    return [row["combo_key"] for row in rows]
+
+
+# ================= SEEN ITEMS =================
+def record_seen(combo_key, qids):
+    if not qids:
+        return
+    ensure_schema()
+    conn = get_connection()
+    seen_at = _now_iso()
+    conn.executemany("""
+    INSERT OR IGNORE INTO seen_tasks (combo_key, qid, first_seen)
+    VALUES (?, ?, ?)
+    """, [(combo_key, qid, seen_at) for qid in qids])
+    conn.commit()
+    conn.close()
+
+
+def filter_unseen(combo_key, tasks):
+    ensure_schema()
+    conn = get_connection()
+    seen = {
+        row["qid"] for row in conn.execute(
+            "SELECT qid FROM seen_tasks WHERE combo_key = ?", (combo_key,)
+        ).fetchall()
+    }
+    conn.close()
+    return [task for task in tasks if task["qid"] not in seen]
+
+
+# ================= ASYNC REFRESH REQUESTS =================
+def queue_refresh(combo_key):
+    ensure_schema()
+    conn = get_connection()
+    conn.execute("""
+    INSERT INTO refresh_requests (combo_key, requested_at) VALUES (?, ?)
+    ON CONFLICT(combo_key) DO UPDATE SET requested_at = excluded.requested_at
+    """, (combo_key, _now_iso()))
+    conn.commit()
+    conn.close()
+
+
+def pop_refresh_requests(limit=10):
+    ensure_schema()
+    conn = get_connection()
+    rows = conn.execute("""
+    SELECT combo_key FROM refresh_requests ORDER BY requested_at ASC LIMIT ?
+    """, (limit,)).fetchall()
+    keys = [row["combo_key"] for row in rows]
+    if keys:
+        conn.executemany(
+            "DELETE FROM refresh_requests WHERE combo_key = ?",
+            [(key,) for key in keys],
+        )
+        conn.commit()
+    conn.close()
+    return keys
+
+
+def count_refresh_requests():
+    ensure_schema()
+    conn = get_connection()
+    count = conn.execute("SELECT COUNT(*) FROM refresh_requests").fetchone()[0]
+    conn.close()
+    return count
 
 
 def _row_to_task(row):

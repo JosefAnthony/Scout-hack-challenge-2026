@@ -1,7 +1,13 @@
 import pytest
 
 from routes import tasks as tasks_routes
-from services.cache_service import save_tasks
+from services.cache_service import (
+    count_refresh_requests,
+    get_task_ids,
+    link_combo_tasks,
+    make_search_key,
+    save_tasks,
+)
 from services.visit_service import get_visit_map
 from utils.fetcher import FetchError
 
@@ -25,10 +31,23 @@ def make_task(qid="Q1", label="Test Person", difficulty="beginner", **overrides)
     return task
 
 
+def seed_pool(tasks, country="Nigeria", topic="musicians", task_type="missing_birthdate"):
+    save_tasks(tasks)
+    key = make_search_key(country, topic, task_type)
+    link_combo_tasks(key, get_task_ids(tasks))
+    return key
+
+
 @pytest.fixture
-def client(temp_db):
+def client(temp_db, monkeypatch):
     import app as flask_app
     flask_app.app.config["TESTING"] = True
+    # Validation must not reach the live Wikidata API in unit tests.
+    monkeypatch.setattr(
+        tasks_routes,
+        "filter_open_tasks",
+        lambda tasks, memoized=False: (list(tasks), []),
+    )
     with flask_app.app.test_client() as c:
         yield c
 
@@ -51,14 +70,20 @@ def test_countries_returns_seed_with_africa_first(client, monkeypatch):
     assert any(c["qid"] == "Q1033" and c["iso2"] == "NG" for c in body)
 
 
-def test_all_filter_defaults_build_live_tasks(client, monkeypatch):
-    bindings = [{
-        "item": {"value": "http://www.wikidata.org/entity/Q77"},
-        "itemLabel": {"value": "Global Writer"},
-        "topicName": {"value": "writers"},
-        "taskType": {"value": "missing_birthdate"},
+def test_all_filter_defaults_serve_the_pool(client, monkeypatch):
+    tasks = [{
+        "qid": "Q77",
+        "label": "Global Writer",
+        "country": "All countries",
+        "topic": "writers",
+        "taskType": "missing_birthdate",
+        "message": "Missing date of birth",
+        "action": "Add a date",
+        "property": "Date of Birth (P569)",
+        "difficulty": "beginner",
+        "wikidataUrl": "http://www.wikidata.org/entity/Q77",
     }]
-    monkeypatch.setattr(tasks_routes, "run_query", lambda query: bindings)
+    seed_pool(tasks, country="All countries", topic="all", task_type="any")
 
     response = client.get("/api/tasks/?meta=1")
     body = response.get_json()
@@ -72,24 +97,24 @@ def test_all_filter_defaults_build_live_tasks(client, monkeypatch):
 
 # ================= TASKS ENDPOINT — FORMAT =================
 
-def test_tasks_returns_array_for_backward_compatibility(client, temp_db):
+def test_tasks_response_is_paged(client, temp_db):
 
-    save_tasks([make_task()])
+    seed_pool([make_task()])
 
     res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate")
     body = res.get_json()
 
     assert res.status_code == 200
-    assert isinstance(body, list)
-    assert len(body) == 1
-    assert body[0]["qid"] == "Q1"
-    assert body[0]["hint"] is not None
-    assert "fetchedAt" in body[0]
+    assert isinstance(body, dict)
+    assert len(body["tasks"]) == 1
+    assert body["tasks"][0]["qid"] == "Q1"
+    assert body["tasks"][0]["hint"] is not None
+    assert "fetchedAt" in body["tasks"][0]
 
 
 def test_tasks_meta_response(client, temp_db):
 
-    save_tasks([make_task(qid=f"Q{i}") for i in range(25)])
+    seed_pool([make_task(qid=f"Q{i}") for i in range(25)])
 
     res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&meta=1")
     body = res.get_json()
@@ -98,33 +123,46 @@ def test_tasks_meta_response(client, temp_db):
     assert isinstance(body, dict)
     assert body["total"] == 25
     assert body["limit"] == 20
-    assert body["offset"] == 0
+    assert body["cursor"] is None
     assert len(body["tasks"]) == 20
+    assert body["nextCursor"] is not None
 
 
-def test_tasks_pagination(client, temp_db):
+def test_tasks_keyset_pagination(client, temp_db):
 
-    save_tasks([make_task(qid=f"Q{i}") for i in range(25)])
+    seed_pool([make_task(qid=f"Q{i}") for i in range(25)])
 
-    res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&meta=1&limit=10&offset=20")
-    body = res.get_json()
+    first = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&meta=1&limit=10"
+    ).get_json()
+    second = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        f"&meta=1&limit=10&cursor={first['nextCursor']}"
+    ).get_json()
 
-    assert len(body["tasks"]) == 5
-    assert body["offset"] == 20
+    assert len(first["tasks"]) == 10
+    assert len(second["tasks"]) == 10
+    assert second["cursor"] == first["nextCursor"]
+    assert not ({t["qid"] for t in first["tasks"]} &
+                {t["qid"] for t in second["tasks"]})
 
 
 def test_tasks_difficulty_filter(client, temp_db):
 
-    save_tasks([
+    seed_pool([
         make_task(qid="Q1", difficulty="beginner"),
         make_task(qid="Q2", difficulty="intermediate"),
     ])
 
-    res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&difficulty=beginner")
+    res = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&difficulty=beginner"
+    )
     body = res.get_json()
 
-    assert len(body) == 1
-    assert body[0]["difficulty"] == "beginner"
+    assert len(body["tasks"]) == 1
+    assert body["tasks"][0]["difficulty"] == "beginner"
 
 
 # ================= TASKS ENDPOINT — ERRORS =================
@@ -167,127 +205,135 @@ def test_tasks_unknown_topic_is_400(client):
 
 # ================= LIVE QUERIES (mocked WDQS) =================
 
-def test_live_query_fetches_and_caches(client, temp_db, monkeypatch):
+def test_live_request_queues_a_background_refresh(client, temp_db):
+
+    res = client.get(
+        "/api/tasks/?country=tanzania&topic=writers&type=missing_description&live=1"
+    )
+    body = res.get_json()
+
+    assert res.status_code == 200
+    assert res.headers["X-Scout-Cache"] == "queued"
+    assert body["discovering"] is True
+    assert count_refresh_requests() >= 1
+
+
+def test_first_narrow_visit_discovers_one_batch(client, monkeypatch):
 
     bindings = [{"item": {"value": "http://www.wikidata.org/entity/Q77"},
                  "itemLabel": {"value": "Mock Person"}}]
     monkeypatch.setattr(tasks_routes, "run_query", lambda q: bindings)
 
-    res = client.get("/api/tasks/?country=tanzania&topic=writers&type=missing_description&live=1")
+    res = client.get(
+        "/api/tasks/?country=tanzania&topic=writers&type=missing_description"
+    )
     body = res.get_json()
 
     assert res.status_code == 200
-    assert len(body) == 1
-    assert body[0]["label"] == "Mock Person"
-    assert body[0]["country"] == "Tanzania"
-
-    cached = client.get("/api/tasks/?country=tanzania&topic=writers&type=missing_description").get_json()
-    assert len(cached) == 1
+    assert len(body["tasks"]) == 1
+    assert body["tasks"][0]["label"] == "Mock Person"
+    assert body["tasks"][0]["country"] == "Tanzania"
 
 
-def make_broad_bindings(count):
-    return [
-        {
-            "item": {"value": f"http://www.wikidata.org/entity/Q{i}"},
-            "itemLabel": {"value": f"Mock Person {i}"},
-            "topicName": {"value": "musicians"},
-            "taskType": {"value": "missing_birthdate"},
-        }
-        for i in range(1, count + 1)
-    ]
+def test_broad_combo_with_empty_pool_queues_refresh(client, monkeypatch):
+
+    def failing(q):
+        raise AssertionError("broad combos must not run SPARQL on a page load")
+
+    monkeypatch.setattr(tasks_routes, "run_query", failing)
+
+    res = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1")
+    body = res.get_json()
+
+    assert res.status_code == 200
+    assert body["tasks"] == []
+    assert body["discovering"] is True
+    assert count_refresh_requests() >= 1
 
 
-def test_broad_live_query_caches_the_full_batch_and_pages_it(client, monkeypatch):
+def test_broad_combo_pages_from_the_pool_without_wdqs(client, monkeypatch):
 
-    captured = {}
-    calls = {"count": 0}
+    seed_pool(
+        [make_task(qid=f"Q{i}") for i in range(1, 4)],
+        country="All countries", topic="all", task_type="any",
+    )
 
-    def fake_build(country, topic, task_type, limit=100):
-        captured["limit"] = limit
-        return "SELECT"
+    def failing(q):
+        raise AssertionError("broad page loads must never query WDQS")
 
-    def counted_query(q):
-        calls["count"] += 1
-        return make_broad_bindings(3)
-
-    monkeypatch.setattr(tasks_routes, "build_query", fake_build)
-    monkeypatch.setattr(tasks_routes, "run_query", counted_query)
+    monkeypatch.setattr(tasks_routes, "run_query", failing)
 
     first = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2")
     second = client.get(
-        "/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2&offset=2"
+        "/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2"
+        f"&cursor={first.get_json()['nextCursor']}"
     )
     body = first.get_json()
 
-    assert captured["limit"] == 100
+    assert first.status_code == 200
     assert body["limit"] == 2
     assert len(body["tasks"]) == 2
     assert body["total"] == 3
     assert body["sampled"] is True
-    assert first.headers["X-Scout-Cache"] == "miss"
-    assert calls["count"] == 1
-    assert second.headers["X-Scout-Cache"] == "hit"
     assert len(second.get_json()["tasks"]) == 1
-    assert calls["count"] == 1
+    assert not ({t["qid"] for t in body["tasks"]} &
+                {t["qid"] for t in second.get_json()["tasks"]})
 
 
-def test_live_request_bypasses_and_refreshes_the_search_cache(client, monkeypatch):
+def test_live_request_does_not_run_wdqs_on_the_page_load(client, monkeypatch):
 
-    calls = {"count": 0}
+    seed_pool([make_task(qid="Q9")])
 
-    def counted_query(q):
-        calls["count"] += 1
-        return make_broad_bindings(2)
+    def failing(q):
+        raise AssertionError("live=1 must queue a refresh, not query WDQS inline")
 
-    monkeypatch.setattr(tasks_routes, "run_query", counted_query)
+    monkeypatch.setattr(tasks_routes, "run_query", failing)
 
-    assert client.get("/api/tasks/?country=all&topic=all&type=any&meta=1").headers[
-        "X-Scout-Cache"
-    ] == "miss"
-    refreshed = client.get(
-        "/api/tasks/?country=all&topic=all&type=any&meta=1&live=1"
+    res = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&live=1"
     )
-
-    assert refreshed.headers["X-Scout-Cache"] == "miss"
-    assert calls["count"] == 2
-
-
-def test_broad_live_query_is_not_capped_when_all_matches_return(client, monkeypatch):
-
-    monkeypatch.setattr(tasks_routes, "run_query", lambda q: make_broad_bindings(1))
-
-    res = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1&limit=100")
     body = res.get_json()
 
-    assert body["capped"] is False
-    assert len(body["tasks"]) == 1
+    assert res.status_code == 200
+    assert res.headers["X-Scout-Cache"] == "queued"
+    assert body["discovering"] is True
+    assert [task["qid"] for task in body["tasks"]] == ["Q9"]
 
 
-def test_tasks_accepts_a_limit_of_100(client, temp_db):
+def test_tasks_rejects_a_limit_over_20(client, temp_db):
 
-    save_tasks([make_task(qid=f"Q{i}") for i in range(3)])
+    seed_pool([make_task(qid=f"Q{i}") for i in range(3)])
 
     res = client.get(
         "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&limit=100"
     )
 
-    assert res.status_code == 200
+    assert res.status_code == 400
+    assert "limit must be between 1 and 20" in res.get_json()["error"]
 
 
-def test_live_failure_is_502(client, monkeypatch):
+def test_live_failure_does_not_break_the_page(client, monkeypatch):
+
+    seed_pool([make_task(qid="Q8")])
 
     def failing(q):
         raise FetchError("WDQS down")
 
     monkeypatch.setattr(tasks_routes, "run_query", failing)
 
-    res = client.get("/api/tasks/?country=nigeria&live=1")
+    res = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&live=1"
+    )
+    body = res.get_json()
 
-    assert res.status_code == 502
-    assert "unavailable" in res.get_json()["error"]
+    assert res.status_code == 200
+    assert body["discovering"] is True
+    assert [task["qid"] for task in body["tasks"]] == ["Q8"]
 
 
-def test_default_mode_never_hits_wdqs(client, monkeypatch):
+def test_default_mode_never_hits_wdqs_when_pool_is_warm(client, monkeypatch):
+
+    seed_pool([make_task(qid="Q7")])
 
     def failing(q):
         raise AssertionError("live WDQS query must not happen in cache-only mode")
@@ -297,7 +343,7 @@ def test_default_mode_never_hits_wdqs(client, monkeypatch):
     res = client.get("/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate")
 
     assert res.status_code == 200
-    assert res.get_json() == []
+    assert [task["qid"] for task in res.get_json()["tasks"]] == ["Q7"]
 
 
 # ================= CAMPAIGNS =================
@@ -340,7 +386,7 @@ def test_home_page_links_to_campaigns_and_features_subset(client):
     assert b"runCampaign(c.id, button)" in res.data
     assert b'get("campaign")' in res.data
     assert b"fetchFormTasks(false, { auto: true })" not in res.data
-    assert b"const PAGE_SIZE = 10" in res.data
+    assert b"const PAGE_SIZE = 20" in res.data
     assert b'aria-label="Task result pages"' in res.data
     assert b'<option value="all" selected>All countries</option>' in res.data
     assert b'<option value="all" selected>All topics</option>' in res.data
@@ -382,7 +428,7 @@ def test_campaign_run_merges_task_types_and_dedupes(client, monkeypatch):
     assert set(qids) == {"Q1", "Q2"}
 
 
-def test_campaign_wdqs_failure_is_502(client, monkeypatch):
+def test_campaign_wdqs_failure_serves_the_pool(client, monkeypatch):
 
     def failing(q):
         raise FetchError("WDQS down")
@@ -391,7 +437,8 @@ def test_campaign_wdqs_failure_is_502(client, monkeypatch):
 
     res = client.get("/api/tasks/campaign/nigerian_musicians")
 
-    assert res.status_code == 502
+    assert res.status_code == 200
+    assert res.get_json() == []
 
 
 # ================= HOME PAGE =================

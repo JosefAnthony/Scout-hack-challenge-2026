@@ -1,0 +1,94 @@
+"""Small helper for batched reads from the Wikidata MediaWiki API.
+
+A single wbgetentities call can check up to 50 items at once, which makes it
+far cheaper than a SPARQL query when we only need to know whether a gap is
+still open.
+"""
+
+import logging
+import time
+
+import requests
+
+logger = logging.getLogger(__name__)
+
+API_URL = "https://www.wikidata.org/w/api.php"
+MAX_IDS_PER_BATCH = 50
+HEADERS = {
+    "User-Agent": "WikidataTaskFinder/1.0 (https://www.wikidata.org)"
+}
+
+
+class WikidataApiError(Exception):
+    """Raised when the Wikidata API could not be queried successfully."""
+
+
+def get_entities(qids, props="claims|descriptions", languages="en"):
+    """Return a dict of qid -> entity for the requested items.
+
+    Missing or deleted items are omitted. Callers should treat a missing entry
+    as 'unknown' rather than 'resolved'.
+    """
+    unique_qids = list(dict.fromkeys(str(qid) for qid in (qids or []) if qid))
+    entities = {}
+
+    for start in range(0, len(unique_qids), MAX_IDS_PER_BATCH):
+        batch = unique_qids[start:start + MAX_IDS_PER_BATCH]
+        entities.update(_fetch_batch(batch, props, languages))
+
+    return entities
+
+
+def _fetch_batch(qids, props, languages):
+
+    params = {
+        "action": "wbgetentities",
+        "ids": "|".join(qids),
+        "props": props,
+        "languages": languages,
+        "format": "json",
+    }
+
+    for attempt in range(3):
+
+        try:
+            response = requests.get(
+                API_URL, params=params, headers=HEADERS, timeout=20
+            )
+
+            if response.status_code == 200:
+                try:
+                    data = response.json()
+                    raw = data.get("entities", {})
+                except (ValueError, AttributeError, TypeError) as e:
+                    raise WikidataApiError(f"Malformed Wikidata API response: {e}")
+
+                return {
+                    qid: entity
+                    for qid, entity in raw.items()
+                    if isinstance(entity, dict) and "missing" not in entity
+                }
+
+            if response.status_code in (429, 500, 502, 503):
+                wait = 2 * (attempt + 1)
+                logger.warning(
+                    "Wikidata API %s — retrying in %ss (attempt %s/3)",
+                    response.status_code, wait, attempt + 1
+                )
+                time.sleep(wait)
+                continue
+
+            raise WikidataApiError(
+                f"Wikidata API error {response.status_code}: "
+                f"{response.text[:200]}"
+            )
+
+        except requests.RequestException as e:
+            wait = 2 * (attempt + 1)
+            logger.warning(
+                "Wikidata API request failed: %s — retrying in %ss (attempt %s/3)",
+                e, wait, attempt + 1
+            )
+            time.sleep(wait)
+
+    raise WikidataApiError("Wikidata API unavailable after 3 attempts")

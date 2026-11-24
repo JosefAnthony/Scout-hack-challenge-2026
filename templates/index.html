@@ -153,10 +153,14 @@
 let currentTasks = [];
 let currentFilter = "all";
 let currentPage = 0;
-const PAGE_SIZE = 10;
-const BATCH_SIZE = 100;
+const PAGE_SIZE = 20;
+const BATCH_SIZE = 20;
 let lastRequest = null;
-let paging = { offset: 0, limit: BATCH_SIZE, total: 0, capped: false, sampled: false };
+let cursorHistory = [null];
+let paging = {
+    cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
+    capped: false, sampled: false, discovering: false
+};
 
 const FALLBACK_COUNTRIES = [
     { qid: "Q1033", name: "Nigeria", iso2: null },
@@ -344,7 +348,7 @@ function fetchFormTasks(live, opts = {}) {
     const type = document.getElementById("type").value;
 
     const params = new URLSearchParams({
-        country, topic, type, meta: "1", limit: String(paging.limit), offset: "0"
+        country, topic, type, meta: "1", limit: String(BATCH_SIZE)
     });
     if (live) params.set("live", "1");
 
@@ -392,18 +396,24 @@ async function fetchUrl(url, options = {}) {
         if (Array.isArray(data)) {
             tasks = data;
             paging.total = data.length;
+            paging.cursor = null;
+            paging.nextCursor = null;
             paging.capped = false;
             paging.sampled = false;
+            paging.discovering = false;
         } else {
             tasks = data.tasks || [];
             paging.total = data.total || tasks.length;
-            paging.offset = data.offset || 0;
+            paging.cursor = data.cursor ?? null;
+            paging.nextCursor = data.nextCursor ?? null;
             paging.capped = Boolean(data.capped);
             paging.sampled = Boolean(data.sampled);
+            paging.discovering = Boolean(data.discovering);
         }
 
         currentTasks = tasks;
         currentPage = 0;
+        cursorHistory = [null];
         currentFilter = "all";
         setPressed("all");
 
@@ -473,25 +483,18 @@ function renderTasks() {
         list.appendChild(li);
     });
 
-    const hasUnloadedTasks = currentFilter === "all" && currentTasks.length < paging.total;
     const pagination = document.getElementById("pagination");
-    pagination.hidden = pageCount <= 1 && !hasUnloadedTasks;
-    document.getElementById("previousPageBtn").disabled = currentPage === 0;
-    document.getElementById("nextPageBtn").disabled = currentPage >= pageCount - 1 && !hasUnloadedTasks;
-    const totalPages = currentFilter === "all"
-        ? Math.max(pageCount, Math.ceil(paging.total / PAGE_SIZE))
-        : pageCount;
-    document.getElementById("pageStatus").textContent = `Page ${currentPage + 1} of ${totalPages}`;
+    pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
+    document.getElementById("previousPageBtn").disabled = cursorHistory.length <= 1;
+    document.getElementById("nextPageBtn").disabled = !paging.nextCursor;
+    document.getElementById("pageStatus").textContent = `Batch ${cursorHistory.length}`;
 
     const note = document.getElementById("resultsNote");
-    const worldwide = document.getElementById("country").value === "all";
-    if (paging.capped && currentFilter === "all") {
-        note.textContent = `Showing the first ${currentTasks.length} matches from Wikidata. ` +
-            "Narrow the country or topic to focus the search.";
+    if (paging.discovering) {
+        note.textContent = "Scout is discovering more tasks for these filters in the background. Check back shortly.";
         note.hidden = false;
-    } else if (paging.sampled && worldwide && currentFilter === "all") {
-        note.textContent = "Worldwide results are only a sample of the gaps. " +
-            "Choose Africa or a specific country for denser results.";
+    } else if (paging.sampled && document.getElementById("country").value === "all" && currentFilter === "all") {
+        note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";
         note.hidden = false;
     } else {
         note.hidden = true;
@@ -499,26 +502,43 @@ function renderTasks() {
 }
 
 // ================= PAGINATION =================
-document.getElementById("previousPageBtn").addEventListener("click", () => {
-    if (currentPage === 0) return;
-    currentPage -= 1;
+async function fetchPageAtCursor(cursor, pushHistory) {
+    if (!lastRequest || lastRequest.mode !== "form") return;
+    const url = new URL(lastRequest.url, window.location.origin);
+    if (cursor === null) {
+        url.searchParams.delete("cursor");
+    } else {
+        url.searchParams.set("cursor", String(cursor));
+    }
+    url.searchParams.delete("live");
+
+    const response = await fetch(url);
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || response.status);
+
+    currentTasks = data.tasks || [];
+    paging.total = data.total ?? currentTasks.length;
+    paging.cursor = data.cursor ?? null;
+    paging.nextCursor = data.nextCursor ?? null;
+    paging.capped = Boolean(data.capped);
+    paging.sampled = Boolean(data.sampled);
+    paging.discovering = Boolean(data.discovering);
+    currentPage = 0;
+    currentFilter = "all";
+    setPressed("all");
+    if (pushHistory) cursorHistory.push(cursor);
     renderTasks();
+}
+
+document.getElementById("previousPageBtn").addEventListener("click", async () => {
+    if (cursorHistory.length <= 1) return;
+    cursorHistory.pop();
+    await fetchPageAtCursor(cursorHistory[cursorHistory.length - 1], false);
 });
 
 document.getElementById("nextPageBtn").addEventListener("click", async function () {
-    const filtered = currentFilter === "all"
-        ? currentTasks
-        : currentTasks.filter(task => task.difficulty === currentFilter);
-    const hasLoadedNextPage = (currentPage + 1) * PAGE_SIZE < filtered.length;
-
-    if (hasLoadedNextPage) {
-        currentPage += 1;
-        renderTasks();
-        return;
-    }
-
-    if (currentFilter !== "all" || currentTasks.length >= paging.total || !lastRequest ||
-        lastRequest.mode !== "form") return;
+    if (!paging.nextCursor) return;
+    const target = paging.nextCursor;
 
     this.disabled = true;
     this.setAttribute("aria-busy", "true");
@@ -526,27 +546,9 @@ document.getElementById("nextPageBtn").addEventListener("click", async function 
     const original = this.textContent;
     this.textContent = "Loading…";
     try {
-        const url = new URL(lastRequest.url, window.location.origin);
-        url.searchParams.set("offset", String(currentTasks.length));
-        url.searchParams.delete("live");
-        const response = await fetch(url);
-        const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || response.status);
-
-        const nextTasks = data.tasks || [];
-        if (!nextTasks.length) {
-            paging.total = currentTasks.length;
-            renderTasks();
-            return;
-        }
-        currentTasks = currentTasks.concat(nextTasks);
-        paging.total = data.total ?? currentTasks.length;
-        paging.capped = Boolean(data.capped);
-        paging.sampled = Boolean(data.sampled);
-        currentPage += 1;
-        renderTasks();
+        await fetchPageAtCursor(target, true);
     } catch (error) {
-        console.error("Failed to load the next task page", error);
+        console.error("Failed to load the next task batch", error);
     } finally {
         this.disabled = false;
         this.removeAttribute("aria-busy");
@@ -584,7 +586,11 @@ document.getElementById("resetBtn").addEventListener("click", function () {
     currentPage = 0;
     currentFilter = "all";
     setPressed("all");
-    paging = { offset: 0, limit: BATCH_SIZE, total: 0, capped: false, sampled: false };
+    paging = {
+        cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
+        capped: false, sampled: false, discovering: false
+    };
+    cursorHistory = [null];
     lastRequest = null;
 
     document.getElementById("taskList").innerHTML = "";
