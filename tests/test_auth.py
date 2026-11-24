@@ -163,14 +163,14 @@ def test_callback_signs_in_when_wikidata_count_is_unavailable(
 @pytest.mark.parametrize(
     "saved_next, expected",
     [
-        (None, "/#welcome"),
-        ("/", "/#welcome"),
-        ("/?campaign=wiki_gap", "/?campaign=wiki_gap#welcome"),
-        ("/#finder", "/#finder"),
+        (None, "/#finder"),
+        ("/", "/#finder"),
+        ("/?campaign=wiki_gap", "/?campaign=wiki_gap#finder"),
+        ("/#campaigns", "/#campaigns"),
     ],
     ids=["no-next", "home-next", "home-next-with-query", "explicit-anchor"],
 )
-def test_callback_lands_home_logins_on_the_welcome_card(
+def test_callback_lands_home_logins_on_the_task_finder(
     client, configured, monkeypatch, saved_next, expected
 ):
     monkeypatch.setattr(
@@ -263,7 +263,7 @@ def test_logout_is_post_only(client):
     assert client.get("/auth/logout").status_code == 405
 
 
-def test_home_greets_the_signed_in_user(client):
+def test_home_shows_the_signed_in_account_in_the_header(client):
     with client.session_transaction() as session:
         session["user"] = {
             "username": "Example",
@@ -274,15 +274,15 @@ def test_home_greets_the_signed_in_user(client):
 
     html = client.get("/").get_data(as_text=True)
 
-    assert "Welcome back, Example" in html
-    assert 'id="welcome"' in html
-    assert "12,345" in html
-    assert "Contributions" in html
+    assert "user-chip" in html
+    assert "12,345 edits" in html
+    assert 'href="/contributions"' in html
     assert "Log out" in html
+    assert "Welcome back" not in html
     assert "/auth/login" not in html
 
 
-def test_home_uses_the_singular_for_one_edit(client):
+def test_header_account_uses_the_singular_for_one_edit(client):
     with client.session_transaction() as session:
         session["user"] = {
             "username": "Example",
@@ -293,7 +293,7 @@ def test_home_uses_the_singular_for_one_edit(client):
 
     html = client.get("/").get_data(as_text=True)
 
-    assert re.search(r"<strong>1</strong>\s+edit\s+on Wikidata", html)
+    assert re.search(r"1 edit\s*</span>", html)
 
 
 def test_home_does_not_greet_signed_out_visitors(client):
@@ -301,6 +301,7 @@ def test_home_does_not_greet_signed_out_visitors(client):
 
     assert "Welcome back" not in html
     assert "user-chip" not in html
+    assert 'href="/contributions"' not in html
     assert "/auth/login" in html
 
 
@@ -317,6 +318,7 @@ def test_campaigns_page_uses_the_same_account_chip(client):
 
     assert "user-chip" in html
     assert "7 edits" in html
+    assert 'href="/contributions"' in html
     assert "Log out" in html
 
 

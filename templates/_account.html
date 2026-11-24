@@ -15,6 +15,9 @@
             </span>
         </span>
     </a>
+    <a class="account-link"
+       href="{{ url_for('contributions.contributions') }}"
+       {% if request.endpoint == 'contributions.contributions' %}aria-current="page"{% endif %}>Contributions</a>
     <form method="post" action="{{ url_for('auth.logout') }}">
         <button class="link-button" type="submit">Log out</button>
     </form>

@@ -69,8 +69,10 @@ toolforge envvars create SESSION_COOKIE_SECURE "true"
 Auth tests mock the Wikimedia endpoints and need no network:
 `python -m pytest tests/test_auth.py`.
 
-The signed-in welcome card links to `/contributions`, which shows the editor's
-50 most recent public edits on Wikidata and links to the full history.
+Signed-in editors have a **Contributions** link in the header. Scout records
+which task items they open from Scout, then `/contributions` shows their recent
+public Wikidata edits to those items. The full Wikidata history is linked from
+that page.
 
 ## Refreshing the cache
 

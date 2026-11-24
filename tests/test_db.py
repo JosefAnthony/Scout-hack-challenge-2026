@@ -13,6 +13,7 @@ def test_ensure_schema_creates_tables(temp_db):
 
     assert "tasks" in tables
     assert "countries" in tables
+    assert "scout_visits" in tables
 
 
 def test_ensure_schema_migrates_legacy_table(temp_db):

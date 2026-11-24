@@ -1,6 +1,6 @@
 import logging
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session
 
 from services.campaigns import get_campaigns
 from services.country_service import get_countries, refresh_countries, resolve_country
@@ -12,6 +12,7 @@ from services.cache_service import (
     get_cached_tasks,
     save_tasks,
 )
+from services.visit_service import record_visit
 from utils.fetcher import FetchError, run_query
 
 logger = logging.getLogger(__name__)
@@ -146,6 +147,32 @@ def get_tasks():
     except Exception as e:
         logger.exception("Task generation failed")
         return jsonify({"error": "Failed to fetch tasks"}), 500
+
+
+# ================= TRACK SCOUT TASK VISITS =================
+@task_routes.route('/visits', methods=['POST'])
+def track_visit():
+    user = session.get('user')
+    if not user:
+        return '', 204
+
+    payload = request.get_json(silent=True) or {}
+    qid = payload.get('qid')
+    if (
+        not isinstance(qid, str)
+        or not qid.startswith('Q')
+        or not qid[1:].isdigit()
+        or len(qid) > 20
+    ):
+        return jsonify({"error": "Invalid qid"}), 400
+
+    try:
+        record_visit(user["username"], qid)
+    except Exception:
+        logger.exception("Could not record Scout task visit")
+        return jsonify({"error": "Could not record visit"}), 500
+
+    return '', 204
 
 
 # ================= LIST CAMPAIGNS =================

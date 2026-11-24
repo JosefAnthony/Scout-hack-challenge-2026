@@ -2,6 +2,7 @@ import pytest
 
 from routes import tasks as tasks_routes
 from services.cache_service import save_tasks
+from services.visit_service import get_visit_map
 from utils.fetcher import FetchError
 
 
@@ -309,3 +310,57 @@ def test_campaign_wdqs_failure_is_502(client, monkeypatch):
 def test_home_page_serves(client):
     res = client.get("/")
     assert res.status_code == 200
+
+
+# ================= SCOUT VISITS =================
+
+def sign_in(client, username="Example"):
+    with client.session_transaction() as session:
+        session["user"] = {
+            "username": username,
+            "sub": 42,
+            "editcount": 5088,
+            "editcount_site": "wikidata",
+        }
+
+
+def test_track_visit_ignores_signed_out_requests(client):
+    res = client.post("/api/tasks/visits", json={"qid": "Q42"})
+
+    assert res.status_code == 204
+    assert get_visit_map("Example") == {}
+
+
+def test_track_visit_records_only_the_first_visit(client):
+    sign_in(client)
+
+    assert client.post("/api/tasks/visits", json={"qid": "Q42"}).status_code == 204
+    first_seen = get_visit_map("Example")["Q42"]
+
+    assert client.post("/api/tasks/visits", json={"qid": "Q42"}).status_code == 204
+    assert get_visit_map("Example") == {"Q42": first_seen}
+
+
+def test_track_visit_rejects_invalid_qids(client):
+    sign_in(client)
+
+    for qid in ["P31", "Q", "Qabc", "", "https://www.wikidata.org/entity/Q42"]:
+        assert client.post("/api/tasks/visits", json={"qid": qid}).status_code == 400
+
+    assert get_visit_map("Example") == {}
+
+
+def test_signed_in_home_page_enables_visit_tracking(client):
+    sign_in(client)
+
+    html = client.get("/").get_data(as_text=True)
+
+    assert 'data-track-visits="true"' in html
+    assert "/static/visit-tracking.js?v=1" in html
+    assert 'data-scout-qid="${esc(task.qid)}"' in html
+
+
+def test_signed_out_home_page_does_not_enable_visit_tracking(client):
+    html = client.get("/").get_data(as_text=True)
+
+    assert "data-track-visits" not in html

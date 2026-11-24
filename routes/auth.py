@@ -68,15 +68,15 @@ def safe_next(value):
 
 
 def post_login_target(next_path):
-    """Send home-page logins to the welcome card instead of the page top.
+    """Send home-page logins to the task finder instead of the page top.
 
     Other destinations (e.g. /campaigns) are returned unchanged. The fragment
-    is handled by the browser, which scrolls to the card once the page loads.
+    is handled by the browser, which scrolls to the finder once the page loads.
     """
     target = next_path or url_for("home")
     parsed = urlsplit(target)
     if parsed.path in ("", "/") and not parsed.fragment:
-        return f"{target}#welcome"
+        return f"{target}#finder"
     return target
 
 

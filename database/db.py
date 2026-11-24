@@ -59,6 +59,16 @@ def ensure_schema():
     )
     """)
 
+    # ================= SCOUT TASK VISITS =================
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS scout_visits (
+        username TEXT NOT NULL,
+        qid TEXT NOT NULL,
+        first_seen TEXT NOT NULL,
+        PRIMARY KEY (username, qid)
+    )
+    """)
+
     # ================= INDEXES =================
     cursor.execute("""
     CREATE INDEX IF NOT EXISTS idx_tasks_combo
