@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 task_routes = Blueprint('tasks', __name__)
 
 DEFAULT_LIMIT = 20
-MAX_LIMIT = 50
+MAX_LIMIT = 100
 
 
 # ================= HELPERS =================
@@ -106,10 +106,10 @@ def get_tasks():
         if live or broad_filter:
             logger.info("Live task query: %s | %s | %s", country_name, topic, task_type)
 
-            query = build_query(resolved["qid"], topic, task_type)
+            query = build_query(resolved["qid"], topic, task_type, limit=limit)
             data = run_query(query)
 
-            tasks = build_tasks(data, resolved, topic, task_type)
+            tasks = build_tasks(data, resolved, topic, task_type)[:limit]
 
             if tasks and not broad_filter:
                 save_tasks(tasks)
@@ -119,7 +119,9 @@ def get_tasks():
                     country_name, topic, task_type, difficulty
                 )
                 return jsonify({"tasks": tasks, "total": total, "limit": limit,
-                                "offset": offset})
+                                "offset": offset,
+                                "capped": bool(broad_filter and len(tasks) >= limit),
+                                "sampled": bool(broad_filter)})
             return jsonify(tasks)
 
         # ================= CACHE FIRST =================
@@ -203,7 +205,7 @@ def run_campaign(campaign_id):
 
         for task_type in campaign["task_types"]:
 
-            query = build_query(resolved["qid"], campaign["topic"], task_type)
+            query = build_query(resolved["qid"], campaign["topic"], task_type, limit=20)
             data = run_query(query)
             tasks = build_tasks(data, resolved, campaign["topic"], task_type)
 

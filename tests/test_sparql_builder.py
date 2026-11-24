@@ -8,7 +8,7 @@ def test_query_contains_country_and_topic():
     assert "wdt:P27 wd:Q1033" in query
     assert "wdt:P106 wd:Q639669" in query
     assert "MINUS { ?item wdt:P569 ?birthDate. }" in query
-    assert "LIMIT 20" in query
+    assert "LIMIT 100" in query
 
 
 def test_query_genre_filter():
@@ -44,7 +44,7 @@ def test_query_supports_all_filter_options(country, topic, task_type):
     query = build_query(country, topic, task_type)
 
     assert "SELECT ?item ?itemLabel" in query
-    assert "LIMIT 20" in query
+    assert "LIMIT 100" in query
     if country == "all":
         assert "wdt:P27" not in query
     if topic == "all":
@@ -72,8 +72,21 @@ def test_all_supported_filter_combinations_build_queries():
             for task_type in task_types:
                 query = build_query(country, topic, task_type)
                 assert "SELECT ?item" in query
-                assert "LIMIT 20" in query
+                assert "LIMIT 100" in query
                 assert query.count("UNION") <= 6
+
+
+def test_query_accepts_a_custom_limit():
+    query = build_query("nigeria", "musicians", "missing_birthdate", limit=37)
+
+    assert "LIMIT 37" in query
+    assert "LIMIT 100" not in query
+
+
+@pytest.mark.parametrize("limit", [0, -1, 101, "many"])
+def test_query_rejects_an_invalid_limit(limit):
+    with pytest.raises(ValueError, match="limit must be"):
+        build_query("nigeria", "musicians", "missing_birthdate", limit=limit)
 
 
 def test_query_accepts_qid_directly():

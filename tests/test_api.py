@@ -185,6 +185,61 @@ def test_live_query_fetches_and_caches(client, temp_db, monkeypatch):
     assert len(cached) == 1
 
 
+def make_broad_bindings(count):
+    return [
+        {
+            "item": {"value": f"http://www.wikidata.org/entity/Q{i}"},
+            "itemLabel": {"value": f"Mock Person {i}"},
+            "topicName": {"value": "musicians"},
+            "taskType": {"value": "missing_birthdate"},
+        }
+        for i in range(1, count + 1)
+    ]
+
+
+def test_broad_live_query_uses_the_requested_batch(client, monkeypatch):
+
+    captured = {}
+
+    def fake_build(country, topic, task_type, limit=100):
+        captured["limit"] = limit
+        return "SELECT"
+
+    monkeypatch.setattr(tasks_routes, "build_query", fake_build)
+    monkeypatch.setattr(tasks_routes, "run_query", lambda q: make_broad_bindings(3))
+
+    res = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1&limit=2")
+    body = res.get_json()
+
+    assert captured["limit"] == 2
+    assert body["limit"] == 2
+    assert len(body["tasks"]) == 2
+    assert body["capped"] is True
+    assert body["sampled"] is True
+
+
+def test_broad_live_query_is_not_capped_when_all_matches_return(client, monkeypatch):
+
+    monkeypatch.setattr(tasks_routes, "run_query", lambda q: make_broad_bindings(1))
+
+    res = client.get("/api/tasks/?country=all&topic=all&type=any&meta=1&limit=100")
+    body = res.get_json()
+
+    assert body["capped"] is False
+    assert len(body["tasks"]) == 1
+
+
+def test_tasks_accepts_a_limit_of_100(client, temp_db):
+
+    save_tasks([make_task(qid=f"Q{i}") for i in range(3)])
+
+    res = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate&limit=100"
+    )
+
+    assert res.status_code == 200
+
+
 def test_live_failure_is_502(client, monkeypatch):
 
     def failing(q):

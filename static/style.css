@@ -832,6 +832,15 @@ button.campaign-action:disabled { cursor: wait; }
 
 .pagination span { color: var(--muted); font-size: 14px; }
 
+.results-note {
+    margin-top: 14px;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+}
+
+.results-note[hidden] { display: none; }
+
 /* ================= CONTRIBUTIONS ================= */
 
 .page-intro--left { text-align: left; }

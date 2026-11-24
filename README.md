@@ -104,7 +104,7 @@ Base path: `/api/tasks`
 | `topic` | `all` | `all`, `musicians`, `writers`, `politicians`, `actors`, `scientists`, `women_scientists` |
 | `type` | `any` | `any`, `missing_birthdate`, `missing_genre`, `missing_description`, `missing_reference` |
 | `difficulty` | — | Optional: `beginner`, `intermediate` |
-| `limit` | `20` | 1–50 |
+| `limit` | `20` | 1–100 |
 | `offset` | `0` | Paging |
 | `live` | `0` | `1` queries Wikidata live (default serves cache only) |
 | `meta` | `0` | `1` returns `{tasks, total, limit, offset}` instead of a bare array |
@@ -132,8 +132,10 @@ Default response (backward compatible): JSON array of task objects:
 
 Errors: `400` for unknown country/topic/type/difficulty or bad paging values,
 `502` when the Wikidata Query Service is unreachable.
-Broad `all`/`any` filter combinations query Wikidata directly; specific
-combinations continue to use the local cache unless `live=1` is requested.
+Broad `all`/`any` filter combinations query Wikidata directly and return up to
+100 tasks per request; the response includes `"capped": true` when that batch
+is full. Specific combinations continue to use the local cache unless `live=1`
+is requested.
 
 ### `GET /api/tasks/countries` — supported countries
 

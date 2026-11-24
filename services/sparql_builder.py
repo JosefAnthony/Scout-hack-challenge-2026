@@ -43,10 +43,19 @@ TASK_TYPE_FILTERS = {
   FILTER NOT EXISTS { ?citizenshipStatement prov:wasDerivedFrom ?ref. }""",
 }
 
-QUERY_LIMIT = 20
+QUERY_LIMIT = 100
+MAX_QUERY_LIMIT = 100
 
 
-def build_query(country, topic, task_type):
+def build_query(country, topic, task_type, limit=QUERY_LIMIT):
+
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        raise ValueError("limit must be an integer")
+
+    if limit < 1 or limit > MAX_QUERY_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_QUERY_LIMIT}")
 
     topic = topic.lower() if topic else ""
     all_topics = topic == "all"
@@ -164,7 +173,7 @@ def build_query(country, topic, task_type):
     bd:serviceParam wikibase:language "en".
   }}
 }}
-LIMIT {QUERY_LIMIT}"""
+LIMIT {limit}"""
 
     if all_topics:
         topic_pattern = topic_pattern_for()
@@ -191,7 +200,7 @@ LIMIT {QUERY_LIMIT}"""
     {unions}
   }}
     }}
-    LIMIT {QUERY_LIMIT}
+    LIMIT {limit}
   }}
   SERVICE wikibase:label {{
     bd:serviceParam wikibase:language "en".
@@ -208,7 +217,7 @@ LIMIT {QUERY_LIMIT}"""
   ?item wdt:P106 {topic_wd['occupation']}.{extra_clause}
 {missing_filter}
     }}
-    LIMIT {QUERY_LIMIT}
+    LIMIT {limit}
   }}
   SERVICE wikibase:label {{
     bd:serviceParam wikibase:language "en".

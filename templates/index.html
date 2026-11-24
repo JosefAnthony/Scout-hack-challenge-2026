@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=6">
+    <link rel="stylesheet" href="/static/style.css?v=7">
     <script src="/static/visit-tracking.js?v=1" defer></script>
 </head>
 <body{% if current_user %} data-track-visits="true"{% endif %}>
@@ -119,7 +119,9 @@
             <button type="button" id="previousPageBtn">Previous</button>
             <span id="pageStatus" aria-live="polite"></span>
             <button type="button" id="nextPageBtn">Next</button>
-        </div>
+        </nav>
+
+        <p class="results-note" id="resultsNote" hidden></p>
 
         <div class="state" id="loadingState" role="status" aria-live="polite" hidden>
             <p>Loading tasks…</p>
@@ -152,8 +154,9 @@ let currentTasks = [];
 let currentFilter = "all";
 let currentPage = 0;
 const PAGE_SIZE = 10;
+const BATCH_SIZE = 100;
 let lastRequest = null;
-let paging = { offset: 0, limit: 20, total: 0 };
+let paging = { offset: 0, limit: BATCH_SIZE, total: 0, capped: false, sampled: false };
 
 const FALLBACK_COUNTRIES = [
     { qid: "Q1033", name: "Nigeria", iso2: null },
@@ -389,10 +392,14 @@ async function fetchUrl(url, options = {}) {
         if (Array.isArray(data)) {
             tasks = data;
             paging.total = data.length;
+            paging.capped = false;
+            paging.sampled = false;
         } else {
             tasks = data.tasks || [];
             paging.total = data.total || tasks.length;
             paging.offset = data.offset || 0;
+            paging.capped = Boolean(data.capped);
+            paging.sampled = Boolean(data.sampled);
         }
 
         currentTasks = tasks;
@@ -475,6 +482,20 @@ function renderTasks() {
         ? Math.max(pageCount, Math.ceil(paging.total / PAGE_SIZE))
         : pageCount;
     document.getElementById("pageStatus").textContent = `Page ${currentPage + 1} of ${totalPages}`;
+
+    const note = document.getElementById("resultsNote");
+    const worldwide = document.getElementById("country").value === "all";
+    if (paging.capped && currentFilter === "all") {
+        note.textContent = `Showing the first ${currentTasks.length} matches from Wikidata. ` +
+            "Narrow the country or topic to focus the search.";
+        note.hidden = false;
+    } else if (paging.sampled && worldwide && currentFilter === "all") {
+        note.textContent = "Worldwide results are only a sample of the gaps. " +
+            "Choose Africa or a specific country for denser results.";
+        note.hidden = false;
+    } else {
+        note.hidden = true;
+    }
 }
 
 // ================= PAGINATION =================
@@ -520,6 +541,8 @@ document.getElementById("nextPageBtn").addEventListener("click", async function 
         }
         currentTasks = currentTasks.concat(nextTasks);
         paging.total = data.total ?? currentTasks.length;
+        paging.capped = Boolean(data.capped);
+        paging.sampled = Boolean(data.sampled);
         currentPage += 1;
         renderTasks();
     } catch (error) {
@@ -561,11 +584,12 @@ document.getElementById("resetBtn").addEventListener("click", function () {
     currentPage = 0;
     currentFilter = "all";
     setPressed("all");
-    paging = { offset: 0, limit: 20, total: 0 };
+    paging = { offset: 0, limit: BATCH_SIZE, total: 0, capped: false, sampled: false };
     lastRequest = null;
 
     document.getElementById("taskList").innerHTML = "";
     document.getElementById("pagination").hidden = true;
+    document.getElementById("resultsNote").hidden = true;
     document.getElementById("refreshBtn").hidden = true;
     hideResultsBar();
     setState("none");
