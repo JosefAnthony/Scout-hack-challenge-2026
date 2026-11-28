@@ -1,6 +1,11 @@
 import pytest
 
-from services.sparql_builder import MAX_QUERY_LIMIT, QUERY_LIMIT, build_query
+from services.sparql_builder import (
+    CANDIDATE_WINDOW,
+    MAX_QUERY_LIMIT,
+    QUERY_LIMIT,
+    build_query,
+)
 
 
 def test_query_contains_country_and_topic():
@@ -86,7 +91,7 @@ def test_query_accepts_a_custom_limit_within_the_batch_cap():
     query = build_query("nigeria", "musicians", "missing_birthdate", limit=7)
 
     assert "LIMIT 7" in query
-    assert "LIMIT 20" not in query
+    assert "\nLIMIT 20\n" not in query
 
 
 @pytest.mark.parametrize("limit", [0, -1, QUERY_LIMIT + 1, "many"])
@@ -134,6 +139,20 @@ def test_query_footballers_topic():
 
     assert "wdt:P106 wd:Q937857" in query
     assert 'BIND("footballers" AS ?topicName)' in query
+
+
+def test_large_topic_scan_is_bounded_but_batch_stays_twenty():
+    query = build_query("all", "footballers", "missing_description")
+    paged = build_query(
+        "all", "footballers", "missing_description",
+        limit=QUERY_LIMIT, offset=QUERY_LIMIT,
+    )
+
+    assert f"LIMIT {CANDIDATE_WINDOW}" in query
+    assert "LIMIT 20" in query
+    assert "hint:Prior hint:runFirst true" in query
+    assert "OFFSET 2000" in paged
+    assert "SERVICE wikibase:label" not in query
 
 
 def test_unknown_topic_raises():

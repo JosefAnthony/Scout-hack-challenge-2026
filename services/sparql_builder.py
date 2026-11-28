@@ -54,9 +54,17 @@ TASK_TYPE_FILTERS = {
 }
 
 # Each SPARQL query returns at most one batch. OFFSET is used only by the
-# scheduled discovery job; interactive requests read the local task pool.
+# background discovery job; interactive requests read the local task pool.
 QUERY_LIMIT = 20
 MAX_QUERY_LIMIT = 20
+
+# Very large occupations (for example association football players) time out on
+# WDQS when the gap filter is applied to the whole class. A bounded candidate
+# subquery keeps the scan cheap; the outer query still returns at most 20 gaps.
+# The candidate window is 100 batches wide, so a gap-space OFFSET of 20 maps to
+# a candidate OFFSET of 2000.
+CANDIDATE_WINDOW = 2000
+CANDIDATES_PER_GAP_BATCH = CANDIDATE_WINDOW // QUERY_LIMIT
 
 
 def _offset_clause(offset):
@@ -220,10 +228,18 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
 
     country_clause = country_clause_for(resolved)
     extra_clause = topic_wd["extra"] or ""
+    candidate_offset = offset * CANDIDATES_PER_GAP_BATCH
 
     return f"""SELECT ?item ?topicName ?taskType WHERE {{
-  {country_clause}
-  ?item wdt:P106 {topic_wd['occupation']}.{extra_clause}
+  {{
+    SELECT ?item WHERE {{
+{country_clause}
+      ?item wdt:P106 {topic_wd['occupation']}.{extra_clause}
+    }}
+    ORDER BY ?item
+    LIMIT {CANDIDATE_WINDOW}{_offset_clause(candidate_offset)}
+  }}
+  hint:Prior hint:runFirst true.
   {missing_filter}
   BIND("{topic}" AS ?topicName)
   BIND("{task_type}" AS ?taskType)

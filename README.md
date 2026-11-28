@@ -89,7 +89,10 @@ refreshes the country cache):
 - **Batched queries.** `services/sparql_builder.py` sets `QUERY_LIMIT = 20`
   and `MAX_QUERY_LIMIT = 20`. Queries project only `?item ?topicName ?taskType`,
   use `FILTER NOT EXISTS` instead of `MINUS`, and drop `SERVICE wikibase:label`.
-  Labels come from one batched `wbgetentities` call instead.
+  Labels come from one batched `wbgetentities` call instead. Large occupations
+  such as footballers use a 2,000-item candidate subquery with a `runFirst`
+  hint so WDQS does not scan the whole class; the outer query still returns at
+  most 20 gaps.
 - **Per-combo cursor.** `combo_state` stores a WDQS `OFFSET` for every concrete
   country/topic/type combination. A full batch advances it by 20; a short or
   empty batch resets it to 0 so newly opened gaps are found on the next cycle.
