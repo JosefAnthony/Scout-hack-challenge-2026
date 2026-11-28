@@ -407,8 +407,10 @@ def test_home_page_links_to_campaigns_and_features_subset(client):
     assert b'aria-label="Task result pages"' in res.data
     assert b'<option value="all" selected>All countries</option>' in res.data
     assert b'<option value="footballers">Footballers</option>' in res.data
-    assert b'<option value="all" selected>All topics</option>' in res.data
-    assert b'<option value="any" selected>Any missing property</option>' in res.data
+    assert res.data.count(b'<option value="all" selected>All topics</option>') == 1
+    assert res.data.count(
+        b'<option value="any" selected>Any missing property</option>'
+    ) == 1
     assert b"const PROPERTY_TOPICS =" in res.data
     assert b"function propertyAvailableForTopic" in res.data
 
