@@ -89,11 +89,19 @@ the RDF pseudo-property `schema:description`), label, description, category,
 applicable topics, applicable entity types, difficulty, UI copy and a
 declarative generation rule. The query builder, validation service, task copy,
 discovery combos, selectors and campaign checks all derive from it, so adding a
-property does not require a new SPARQL branch.
+property does not require a new SPARQL branch. A property is exposed only when
+its rule kind is implemented and its required configuration is present; planned
+or incomplete rules stay in the registry but cannot be selected or discovered.
 
-The current catalog version is `1` and seeds four stable task IDs:
-`missing_birthdate`, `missing_genre`, `missing_description` and
-`missing_reference`. Descriptions and references remain separate categories.
+**Any missing property** is not a hardcoded list. It expands to the ready,
+applicable properties for the selected topic, then runs the existing per-property
+WDQS batches and links results back to the broad filter. No user-facing request
+combines every gap into one expensive query.
+
+The current catalog version is `1` and seeds five stable task IDs:
+`missing_birthdate`, `missing_genre`, `missing_description`,
+`missing_reference` and `missing_official_website`. Descriptions and references
+remain separate categories.
 Task IDs are intentionally stable because they are database keys, combo keys
 and campaign references.
 

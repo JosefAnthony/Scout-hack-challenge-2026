@@ -1,19 +1,20 @@
 """Build bounded WDQS queries from the central property catalog.
 
 All topic patterns and gap filters come from ``services.property_catalog``.
-There are no per-property query branches: adding a PropertyDef is enough to
-make a new missing-property task discoverable.
+There are no per-property query branches: adding a PropertyDef with an
+implemented rule is enough to make a new missing-property task discoverable.
 """
 
 from services.country_service import resolve_country
 from services.property_catalog import (
-    PROPERTIES,
     TOPICS as TOPIC_DEFINITIONS,
     applicable_properties,
     applicable_topics,
     gap_sparql,
     get_property,
     get_topic,
+    implemented_properties,
+    is_property_implemented,
     property_applies_to_topic,
 )
 
@@ -28,8 +29,8 @@ TOPICS = {
 }
 
 TASK_TYPE_FILTERS = {
-    key: gap_sparql(key)
-    for key in PROPERTIES
+    prop.key: gap_sparql(prop.key)
+    for prop in implemented_properties()
 }
 
 # Each SPARQL query returns at most one batch. OFFSET is used only by the
@@ -202,6 +203,10 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
             raise ValueError(
                 f"Unknown task type: '{task_type}'. "
                 f"Supported: {', '.join(sorted(TASK_TYPE_FILTERS))}"
+            )
+        if not is_property_implemented(task_type):
+            raise ValueError(
+                f"Task type '{task_type}' is registered but not implemented yet."
             )
         if not property_applies_to_topic(task_type, topic):
             raise ValueError(

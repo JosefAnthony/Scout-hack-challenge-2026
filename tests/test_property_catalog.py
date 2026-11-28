@@ -25,6 +25,7 @@ def test_catalog_has_a_version_and_stable_task_ids():
         "missing_genre",
         "missing_description",
         "missing_reference",
+        "missing_official_website",
     ]
 
 
@@ -44,6 +45,7 @@ def test_property_ids_and_categories_are_explicit():
     assert PROPERTIES["missing_genre"].property_id == "P136"
     assert PROPERTIES["missing_description"].property_id == "schema:description"
     assert PROPERTIES["missing_reference"].property_id == "P27"
+    assert PROPERTIES["missing_official_website"].property_id == "P856"
 
     assert PROPERTIES["missing_description"].category == CATEGORY_DESCRIPTION
     assert PROPERTIES["missing_reference"].category == CATEGORY_REFERENCE
@@ -82,10 +84,14 @@ def test_gap_sparql_is_generated_from_rules():
         "missing_description"
     )
     assert "prov:wasDerivedFrom" in gap_sparql("missing_reference")
+    assert gap_sparql("missing_official_website") == (
+        "FILTER NOT EXISTS { ?item wdt:P856 ?officialWebsite. }"
+    )
 
 
 def test_any_mode_conditions_are_boolean_expressions():
-    for key in ("missing_birthdate", "missing_genre", "missing_description"):
+    for key in ("missing_birthdate", "missing_genre", "missing_description",
+                "missing_official_website"):
         condition = PROPERTIES[key].generation.sparql_condition()
         assert condition.startswith("NOT EXISTS")
         assert not condition.startswith("FILTER")
@@ -106,6 +112,7 @@ def test_validation_uses_the_same_rules():
     assert is_gap_open("missing_birthdate", entity) is True
     assert is_gap_open("missing_description", entity) is False
     assert is_gap_open("missing_reference", entity) is True
+    assert is_gap_open("missing_official_website", entity) is True
     assert is_gap_open("unknown_task", entity) is True
 
 
@@ -117,11 +124,15 @@ def test_ui_options_come_from_the_catalog():
     assert topic_values["footballers"] == "Footballers"
     assert property_values["any"] == "Any missing property"
     assert property_values["missing_reference"] == "References"
+    assert property_values["missing_official_website"] == "Official website"
     assert task_labels()["missing_genre"] == "Genre"
 
 
 def test_task_copy_and_difficulty_come_from_the_catalog():
     assert TASK_DEFINITIONS["missing_birthdate"]["property"] == "Date of Birth (P569)"
+    assert TASK_DEFINITIONS["missing_official_website"]["property"] == (
+        "Official website (P856)"
+    )
     assert get_difficulty("missing_genre") == "intermediate"
     assert "streaming service" in get_hint("missing_genre")
 

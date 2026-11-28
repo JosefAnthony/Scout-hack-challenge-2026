@@ -1,6 +1,6 @@
 """Task copy and difficulty derived from the central property catalog."""
 
-from services.property_catalog import ordered_properties
+from services.property_catalog import implemented_properties
 
 TASK_DEFINITIONS = {
     prop.key: {
@@ -10,7 +10,7 @@ TASK_DEFINITIONS = {
         "difficulty": prop.difficulty,
         "hint": prop.hint,
     }
-    for prop in ordered_properties()
+    for prop in implemented_properties()
 }
 
 

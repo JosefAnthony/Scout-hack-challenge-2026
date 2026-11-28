@@ -8,7 +8,9 @@ This module is the single source of truth for:
 
 Task IDs are deliberately stable: they are used as database keys, combo keys and
 campaign definitions. Adding a property should only require a new ``PropertyDef``
-here; query building, validation and UI metadata are derived from it.
+here; query building, validation and UI metadata are derived from it. Only
+properties with implemented generation and validation rules are exposed to
+selectors, discovery and the dynamic "Any missing property" filter.
 """
 
 from __future__ import annotations
@@ -25,6 +27,14 @@ CATEGORY_REFERENCE = "reference"
 RULE_MISSING_CLAIM = "missing_claim"
 RULE_MISSING_DESCRIPTION = "missing_description"
 RULE_MISSING_REFERENCE = "missing_reference"
+
+# Only these rules have both a WDQS generator and a wbgetentities validator.
+# A PropertyDef with any other kind is registered but not discoverable.
+IMPLEMENTED_RULE_KINDS = frozenset({
+    RULE_MISSING_CLAIM,
+    RULE_MISSING_DESCRIPTION,
+    RULE_MISSING_REFERENCE,
+})
 
 ALL_TOPICS = "*"
 
@@ -68,6 +78,14 @@ class GenerationRule:
     language: str = "en"
     value_variable: str = "gapValue"
     statement_variable: str = "statement"
+
+    def is_implemented(self) -> bool:
+        """Return whether generation and validation are both available."""
+        if self.kind not in IMPLEMENTED_RULE_KINDS:
+            return False
+        if self.kind in (RULE_MISSING_CLAIM, RULE_MISSING_REFERENCE):
+            return bool(self.property_id)
+        return bool(self.language)
 
     def sparql_gap(self) -> str:
         """Return the SPARQL used for a specific missing-property query."""
@@ -323,6 +341,29 @@ PROPERTIES: dict[str, PropertyDef] = {
             statement_variable="citizenshipStatement",
         ),
     ),
+    "missing_official_website": PropertyDef(
+        key="missing_official_website",
+        label="Official website",
+        description="The item's official website (P856).",
+        category=CATEGORY_CLAIM,
+        property_id="P856",
+        display_label="Official website (P856)",
+        message="Missing official website",
+        action="Add an official website from a reliable source",
+        difficulty="beginner",
+        hint=(
+            "Check the person's official site, a verified profile, or a "
+            "reliable biography. Only add a site that is clearly official."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=50,
+        generation=GenerationRule(
+            kind=RULE_MISSING_CLAIM,
+            property_id="P856",
+            value_variable="officialWebsite",
+        ),
+    ),
 }
 
 
@@ -334,13 +375,24 @@ def get_property(task_type: str) -> Optional[PropertyDef]:
     return PROPERTIES.get(task_type)
 
 
+def is_property_implemented(task_type: str) -> bool:
+    """Return whether a property can generate and validate tasks today."""
+    prop = get_property(task_type)
+    return bool(prop and prop.generation.is_implemented())
+
+
 def ordered_properties() -> list[PropertyDef]:
     return sorted(PROPERTIES.values(), key=lambda prop: prop.sort_order)
 
 
+def implemented_properties() -> list[PropertyDef]:
+    """Registered properties that are ready to appear as task types."""
+    return [prop for prop in ordered_properties() if prop.generation.is_implemented()]
+
+
 def property_task_types() -> list[str]:
-    """Stable task IDs in task-generation priority order."""
-    return [prop.key for prop in ordered_properties()]
+    """Ready, stable task IDs in task-generation priority order."""
+    return [prop.key for prop in implemented_properties()]
 
 
 def topic_options() -> list[tuple[str, str]]:
@@ -351,20 +403,24 @@ def topic_options() -> list[tuple[str, str]]:
 
 def property_options() -> list[tuple[str, str]]:
     return [("any", "Any missing property")] + [
-        (prop.key, prop.label) for prop in ordered_properties()
+        (prop.key, prop.label) for prop in implemented_properties()
     ]
 
 
 def task_labels() -> dict[str, str]:
-    return {prop.key: prop.label for prop in ordered_properties()}
+    return {prop.key: prop.label for prop in implemented_properties()}
 
 
 def property_applicability_map() -> dict[str, list[str]]:
-    """Task ID to applicable topic IDs; ``["*"]`` means every topic."""
-    return {
-        prop.key: (["*"] if prop.topics is None else list(prop.topics))
-        for prop in ordered_properties()
-    }
+    """Ready task ID to applicable topic IDs; ``["*"]`` means every topic."""
+    result = {}
+    for prop in implemented_properties():
+        allowed = applicable_topics(prop.key)
+        if TOPICS and len(allowed) == len(TOPICS):
+            result[prop.key] = ["*"]
+        else:
+            result[prop.key] = allowed
+    return result
 
 
 def _applies_to_specific_topic(prop: PropertyDef, topic: TopicDef) -> bool:
@@ -374,9 +430,9 @@ def _applies_to_specific_topic(prop: PropertyDef, topic: TopicDef) -> bool:
 
 
 def property_applies_to_topic(task_type: str, topic: str) -> bool:
-    """Return whether a gap is relevant to a topic or entity type."""
+    """Return whether an implemented gap is relevant to a topic or entity type."""
     prop = get_property(task_type)
-    if not prop:
+    if not prop or not prop.generation.is_implemented():
         return False
 
     if topic == "all":
@@ -388,14 +444,14 @@ def property_applies_to_topic(task_type: str, topic: str) -> bool:
 
 def applicable_properties(topic: str) -> list[PropertyDef]:
     return [
-        prop for prop in ordered_properties()
+        prop for prop in implemented_properties()
         if property_applies_to_topic(prop.key, topic)
     ]
 
 
 def applicable_topics(task_type: str) -> list[str]:
     prop = get_property(task_type)
-    if not prop:
+    if not prop or not prop.generation.is_implemented():
         return []
     return [
         topic.key for topic in TOPICS.values()
@@ -416,7 +472,13 @@ def validate_selection(topic: str, task_type: str) -> None:
     if not get_property(task_type):
         raise ValueError(
             f"Unknown task type: '{task_type}'. "
-            f"Supported: any, {', '.join(sorted(PROPERTIES))}"
+            f"Supported: any, {', '.join(sorted(property_task_types()))}"
+        )
+
+    if not is_property_implemented(task_type):
+        raise ValueError(
+            f"Task type '{task_type}' is registered but not implemented yet; "
+            "it needs generation and validation rules."
         )
 
     if not property_applies_to_topic(task_type, topic):
@@ -429,6 +491,10 @@ def gap_sparql(task_type: str) -> str:
     prop = get_property(task_type)
     if not prop:
         raise ValueError(f"Unknown task type: '{task_type}'")
+    if not prop.generation.is_implemented():
+        raise ValueError(
+            f"Task type '{task_type}' is registered but not implemented yet."
+        )
     return prop.generation.sparql_gap()
 
 

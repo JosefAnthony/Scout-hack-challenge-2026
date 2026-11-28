@@ -72,7 +72,7 @@ def next_cursor(current, batch_size):
 
 
 def concrete_pairs(topic, task_type):
-    """Expand broad filters into the concrete, applicable queries we run."""
+    """Expand broad filters into concrete queries with implemented rules."""
     topics = list(TOPICS) if topic == "all" else [topic]
     types = property_task_types() if task_type == "any" else [task_type]
 

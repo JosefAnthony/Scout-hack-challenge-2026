@@ -41,6 +41,11 @@ def test_query_reference_filter():
     assert "prov:wasDerivedFrom" in query
 
 
+def test_query_official_website_filter():
+    query = build_query("nigeria", "musicians", "missing_official_website")
+    assert "FILTER NOT EXISTS { ?item wdt:P856 ?officialWebsite. }" in query
+
+
 def test_query_africa_wide():
     query = build_query("africa", "writers", "missing_birthdate")
     assert "wdt:P27 ?ctry" in query
@@ -81,7 +86,7 @@ def test_all_supported_filter_combinations_build_queries():
               "scientists", "women_scientists", "footballers"]
     task_types = ["any"] + property_task_types()
 
-    assert len(PROPERTIES) == 4
+    assert len(PROPERTIES) == 5
     for country in countries:
         for topic in topics:
             for task_type in task_types:
