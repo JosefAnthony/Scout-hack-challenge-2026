@@ -1,0 +1,452 @@
+"""Central configuration for Scout topics and Wikidata gap properties.
+
+This module is the single source of truth for:
+
+* topics (the Wikidata classes Scout discovers),
+* properties (including their IDs, copy, difficulty and applicability), and
+* task-generation rules (how a gap is found in WDQS and validated).
+
+Task IDs are deliberately stable: they are used as database keys, combo keys and
+campaign definitions. Adding a property should only require a new ``PropertyDef``
+here; query building, validation and UI metadata are derived from it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Iterable, Optional
+
+CATALOG_VERSION = 1
+
+CATEGORY_CLAIM = "claim"
+CATEGORY_DESCRIPTION = "description"
+CATEGORY_REFERENCE = "reference"
+
+RULE_MISSING_CLAIM = "missing_claim"
+RULE_MISSING_DESCRIPTION = "missing_description"
+RULE_MISSING_REFERENCE = "missing_reference"
+
+ALL_TOPICS = "*"
+
+
+@dataclass(frozen=True)
+class TopicDef:
+    """A Wikidata class that Scout can discover people from."""
+
+    key: str
+    label: str
+    description: str
+    entity_types: tuple[str, ...]
+    occupation_qid: str
+    extra_patterns: tuple[str, ...] = ()
+
+    @property
+    def occupation(self) -> str:
+        return f"wd:{self.occupation_qid}"
+
+    @property
+    def extra_sparql(self) -> str:
+        """Legacy one-line SPARQL suffix used by compatibility shims."""
+        return "".join(f"  {pattern}" for pattern in self.extra_patterns)
+
+    @property
+    def patterns(self) -> tuple[str, ...]:
+        """Complete SPARQL patterns that select items in this topic."""
+        return (f"?item wdt:P106 {self.occupation}.",) + self.extra_patterns
+
+
+@dataclass(frozen=True)
+class GenerationRule:
+    """Declarative description of a gap and how to detect it.
+
+    WDQS and wbgetentities both consume this rule, so a new property does not
+    need a separate query branch or validation branch.
+    """
+
+    kind: str
+    property_id: Optional[str] = None
+    language: str = "en"
+    value_variable: str = "gapValue"
+    statement_variable: str = "statement"
+
+    def sparql_gap(self) -> str:
+        """Return the SPARQL used for a specific missing-property query."""
+        if self.kind == RULE_MISSING_CLAIM:
+            if not self.property_id:
+                raise ValueError("missing_claim rules need a property_id")
+            return (
+                "FILTER NOT EXISTS { ?item wdt:"
+                f"{self.property_id} ?{self.value_variable}. }}"
+            )
+
+        if self.kind == RULE_MISSING_DESCRIPTION:
+            return (
+                "FILTER NOT EXISTS {\n"
+                "    ?item schema:description ?itemDescription.\n"
+                f'    FILTER(LANG(?itemDescription) = "{self.language}")\n'
+                "  }"
+            )
+
+        if self.kind == RULE_MISSING_REFERENCE:
+            if not self.property_id:
+                raise ValueError("missing_reference rules need a property_id")
+            statement = self.statement_variable
+            return (
+                f"?item p:{self.property_id} ?{statement}.\n"
+                f"  FILTER NOT EXISTS {{ ?{statement} prov:wasDerivedFrom ?ref. }}"
+            )
+
+        raise ValueError(f"Unknown generation rule: {self.kind}")
+
+    def sparql_condition(self) -> str:
+        """Return a boolean expression for `any` task-type assignment."""
+        if self.kind == RULE_MISSING_CLAIM:
+            if not self.property_id:
+                raise ValueError("missing_claim rules need a property_id")
+            return (
+                f"NOT EXISTS {{ ?item wdt:{self.property_id} "
+                f"?{self.value_variable}. }}"
+            )
+
+        if self.kind == RULE_MISSING_DESCRIPTION:
+            return (
+                "NOT EXISTS {\n"
+                "  ?item schema:description ?itemDescription.\n"
+                f'  FILTER(LANG(?itemDescription) = "{self.language}")\n'
+                "}"
+            )
+
+        if self.kind == RULE_MISSING_REFERENCE:
+            if not self.property_id:
+                raise ValueError("missing_reference rules need a property_id")
+            statement = self.statement_variable
+            return (
+                "EXISTS {\n"
+                f"  ?item p:{self.property_id} ?{statement}.\n"
+                f"  FILTER NOT EXISTS {{ ?{statement} prov:wasDerivedFrom ?ref. }}\n"
+                "}"
+            )
+
+        raise ValueError(f"Unknown generation rule: {self.kind}")
+
+    def is_gap_open(self, entity: dict[str, Any]) -> bool:
+        """Validate the cached task against a wbgetentities response."""
+        claims = entity.get("claims", {}) or {}
+
+        if self.kind == RULE_MISSING_CLAIM:
+            return not claims.get(self.property_id or "")
+
+        if self.kind == RULE_MISSING_DESCRIPTION:
+            descriptions = entity.get("descriptions", {}) or {}
+            return not descriptions.get(self.language)
+
+        if self.kind == RULE_MISSING_REFERENCE:
+            statements = claims.get(self.property_id or "", []) or []
+            return any(not statement.get("references") for statement in statements)
+
+        # Unknown rules are kept so stale cache rows are not silently dropped.
+        return True
+
+
+@dataclass(frozen=True)
+class PropertyDef:
+    """A configurable missing-property task."""
+
+    key: str
+    label: str
+    description: str
+    category: str
+    property_id: Optional[str]
+    display_label: str
+    message: str
+    action: str
+    difficulty: str
+    hint: str
+    entity_types: tuple[str, ...]
+    topics: Optional[tuple[str, ...]]
+    sort_order: int
+    generation: GenerationRule
+
+
+ENTITY_TYPES = {
+    "person": {
+        "label": "Person",
+        "description": "A Wikidata item representing a human being (Q5).",
+        "wikidata_class": "wd:Q5",
+    },
+}
+
+
+TOPICS: dict[str, TopicDef] = {
+    "musicians": TopicDef(
+        key="musicians",
+        label="Musicians",
+        description="People whose occupation is musician (Q639669).",
+        entity_types=("person",),
+        occupation_qid="Q639669",
+    ),
+    "writers": TopicDef(
+        key="writers",
+        label="Writers",
+        description="People whose occupation is writer (Q36180).",
+        entity_types=("person",),
+        occupation_qid="Q36180",
+    ),
+    "politicians": TopicDef(
+        key="politicians",
+        label="Politicians",
+        description="People whose occupation is politician (Q82955).",
+        entity_types=("person",),
+        occupation_qid="Q82955",
+    ),
+    "actors": TopicDef(
+        key="actors",
+        label="Actors",
+        description="People whose occupation is actor (Q33999).",
+        entity_types=("person",),
+        occupation_qid="Q33999",
+    ),
+    "scientists": TopicDef(
+        key="scientists",
+        label="Scientists",
+        description="People whose occupation is scientist (Q901).",
+        entity_types=("person",),
+        occupation_qid="Q901",
+    ),
+    "women_scientists": TopicDef(
+        key="women_scientists",
+        label="Women scientists",
+        description="Female people whose occupation is scientist (Q901).",
+        entity_types=("person",),
+        occupation_qid="Q901",
+        extra_patterns=("?item wdt:P21 wd:Q6581097.",),
+    ),
+    "footballers": TopicDef(
+        key="footballers",
+        label="Footballers",
+        description="People whose occupation is association football player (Q937857).",
+        entity_types=("person",),
+        occupation_qid="Q937857",
+    ),
+}
+
+
+PROPERTIES: dict[str, PropertyDef] = {
+    "missing_birthdate": PropertyDef(
+        key="missing_birthdate",
+        label="Date of birth",
+        description="The person's date of birth (P569).",
+        category=CATEGORY_CLAIM,
+        property_id="P569",
+        display_label="Date of Birth (P569)",
+        message="Missing date of birth",
+        action="Find and add a valid birth date from a reliable source",
+        difficulty="beginner",
+        hint=(
+            "Try the person's Wikipedia article, obituaries, interviews, "
+            "or official biographies. Cite the source when you add the date."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=10,
+        generation=GenerationRule(
+            kind=RULE_MISSING_CLAIM,
+            property_id="P569",
+            value_variable="birthDate",
+        ),
+    ),
+    "missing_genre": PropertyDef(
+        key="missing_genre",
+        label="Genre",
+        description="The musical genre or style (P136) of a musician.",
+        category=CATEGORY_CLAIM,
+        property_id="P136",
+        display_label="Genre (P136)",
+        message="Missing music genre",
+        action="Add the genre (e.g., Afrobeats, Hip-hop)",
+        difficulty="intermediate",
+        hint=(
+            "Check album liner notes, streaming service profiles, or music "
+            "journalism about the artist."
+        ),
+        entity_types=("person",),
+        topics=("musicians",),
+        sort_order=20,
+        generation=GenerationRule(
+            kind=RULE_MISSING_CLAIM,
+            property_id="P136",
+            value_variable="genre",
+        ),
+    ),
+    "missing_description": PropertyDef(
+        key="missing_description",
+        label="Description",
+        description="The short English description stored on the item.",
+        category=CATEGORY_DESCRIPTION,
+        property_id="schema:description",
+        display_label="Description",
+        message="Missing description",
+        action="Write a short description (e.g., 'Nigerian musician')",
+        difficulty="beginner",
+        hint=(
+            "A one-line summary like 'Ghanaian highlife guitarist' helps tell "
+            "items apart. Base it only on verifiable facts in the item."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=30,
+        generation=GenerationRule(
+            kind=RULE_MISSING_DESCRIPTION,
+            language="en",
+        ),
+    ),
+    "missing_reference": PropertyDef(
+        key="missing_reference",
+        label="References",
+        description="Unreferenced citizenship (P27) statements on the item.",
+        category=CATEGORY_REFERENCE,
+        property_id="P27",
+        display_label="Reference",
+        message="This item likely lacks references",
+        action="Add a reliable source to support one of the statements",
+        difficulty="intermediate",
+        hint=(
+            "Look for news articles, interviews, or databases like MusicBrainz "
+            "and WorldCat. Always verify the source before citing it."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=40,
+        generation=GenerationRule(
+            kind=RULE_MISSING_REFERENCE,
+            property_id="P27",
+            statement_variable="citizenshipStatement",
+        ),
+    ),
+}
+
+
+def get_topic(topic: str) -> Optional[TopicDef]:
+    return TOPICS.get(topic)
+
+
+def get_property(task_type: str) -> Optional[PropertyDef]:
+    return PROPERTIES.get(task_type)
+
+
+def ordered_properties() -> list[PropertyDef]:
+    return sorted(PROPERTIES.values(), key=lambda prop: prop.sort_order)
+
+
+def property_task_types() -> list[str]:
+    """Stable task IDs in task-generation priority order."""
+    return [prop.key for prop in ordered_properties()]
+
+
+def topic_options() -> list[tuple[str, str]]:
+    return [("all", "All topics")] + [
+        (topic.key, topic.label) for topic in TOPICS.values()
+    ]
+
+
+def property_options() -> list[tuple[str, str]]:
+    return [("any", "Any missing property")] + [
+        (prop.key, prop.label) for prop in ordered_properties()
+    ]
+
+
+def task_labels() -> dict[str, str]:
+    return {prop.key: prop.label for prop in ordered_properties()}
+
+
+def property_applicability_map() -> dict[str, list[str]]:
+    """Task ID to applicable topic IDs; ``["*"]`` means every topic."""
+    return {
+        prop.key: (["*"] if prop.topics is None else list(prop.topics))
+        for prop in ordered_properties()
+    }
+
+
+def _applies_to_specific_topic(prop: PropertyDef, topic: TopicDef) -> bool:
+    entity_match = bool(set(prop.entity_types) & set(topic.entity_types))
+    topic_match = prop.topics is None or topic.key in prop.topics
+    return entity_match and topic_match
+
+
+def property_applies_to_topic(task_type: str, topic: str) -> bool:
+    """Return whether a gap is relevant to a topic or entity type."""
+    prop = get_property(task_type)
+    if not prop:
+        return False
+
+    if topic == "all":
+        return any(_applies_to_specific_topic(prop, item) for item in TOPICS.values())
+
+    topic_def = get_topic(topic)
+    return bool(topic_def and _applies_to_specific_topic(prop, topic_def))
+
+
+def applicable_properties(topic: str) -> list[PropertyDef]:
+    return [
+        prop for prop in ordered_properties()
+        if property_applies_to_topic(prop.key, topic)
+    ]
+
+
+def applicable_topics(task_type: str) -> list[str]:
+    prop = get_property(task_type)
+    if not prop:
+        return []
+    return [
+        topic.key for topic in TOPICS.values()
+        if _applies_to_specific_topic(prop, topic)
+    ]
+
+
+def validate_selection(topic: str, task_type: str) -> None:
+    """Validate a user selection, raising ValueError with stable messages."""
+    if topic != "all" and not get_topic(topic):
+        raise ValueError(
+            f"Unknown topic: '{topic}'. Supported: all, {', '.join(sorted(TOPICS))}"
+        )
+
+    if task_type == "any":
+        return
+
+    if not get_property(task_type):
+        raise ValueError(
+            f"Unknown task type: '{task_type}'. "
+            f"Supported: any, {', '.join(sorted(PROPERTIES))}"
+        )
+
+    if not property_applies_to_topic(task_type, topic):
+        raise ValueError(
+            f"Task type '{task_type}' does not apply to topic '{topic}'."
+        )
+
+
+def gap_sparql(task_type: str) -> str:
+    prop = get_property(task_type)
+    if not prop:
+        raise ValueError(f"Unknown task type: '{task_type}'")
+    return prop.generation.sparql_gap()
+
+
+def is_gap_open(task_type: str, entity: dict[str, Any]) -> bool:
+    prop = get_property(task_type)
+    if not prop:
+        # Unknown task types are kept so they are not silently dropped.
+        return True
+    return prop.generation.is_gap_open(entity)
+
+
+def campaign_task_types_are_valid(campaigns: Iterable[dict[str, Any]]) -> bool:
+    """Guard campaign definitions without changing their stable task IDs."""
+    for campaign in campaigns:
+        topic = campaign.get("topic")
+        if topic != "all" and not get_topic(topic or ""):
+            return False
+        for task_type in campaign.get("task_types", []):
+            if not property_applies_to_topic(task_type, topic or "all"):
+                return False
+    return True
