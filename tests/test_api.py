@@ -395,6 +395,7 @@ def test_home_page_links_to_campaigns_and_features_subset(client):
     assert b"checking again shortly" in res.data
     assert b'aria-label="Task result pages"' in res.data
     assert b'<option value="all" selected>All countries</option>' in res.data
+    assert b'<option value="footballers">Footballers</option>' in res.data
     assert b'<option value="all" selected>All topics</option>' in res.data
     assert b'<option value="any" selected>Any missing property</option>' in res.data
 

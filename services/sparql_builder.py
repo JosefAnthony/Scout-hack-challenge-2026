@@ -25,6 +25,10 @@ TOPICS = {
         "occupation": "wd:Q901",
         "extra": "  ?item wdt:P21 wd:Q6581097.",
     },
+    "footballers": {
+        "occupation": "wd:Q937857",  # association football player
+        "extra": None,
+    },
 }
 
 # FILTER NOT EXISTS is substantially cheaper than MINUS on WDQS/Blazegraph and

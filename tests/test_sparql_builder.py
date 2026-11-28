@@ -68,7 +68,7 @@ def test_global_country_query_lists_worldwide_countries():
 def test_all_supported_filter_combinations_build_queries():
     countries = ["all", "africa", "nigeria"]
     topics = ["all", "musicians", "writers", "politicians", "actors",
-              "scientists", "women_scientists"]
+              "scientists", "women_scientists", "footballers"]
     task_types = ["any", "missing_birthdate", "missing_genre",
                   "missing_description", "missing_reference"]
 
@@ -127,6 +127,13 @@ def test_query_women_scientists_topic():
     query = build_query("africa", "women_scientists", "missing_description")
     assert "wdt:P106 wd:Q901" in query
     assert "wdt:P21 wd:Q6581097" in query
+
+
+def test_query_footballers_topic():
+    query = build_query("nigeria", "footballers", "missing_birthdate")
+
+    assert "wdt:P106 wd:Q937857" in query
+    assert 'BIND("footballers" AS ?topicName)' in query
 
 
 def test_unknown_topic_raises():

@@ -153,7 +153,7 @@ Base path: `/api/tasks`
 | Param | Default | Notes |
 |---|---|---|
 | `country` | `all` | `all`, a name, slug or QID (`nigeria`, `burkina_faso`, `Q1033`), or `africa` for continent-wide |
-| `topic` | `all` | `all`, `musicians`, `writers`, `politicians`, `actors`, `scientists`, `women_scientists` |
+| `topic` | `all` | `all`, `musicians`, `writers`, `politicians`, `actors`, `scientists`, `women_scientists`, `footballers` |
 | `type` | `any` | `any`, `missing_birthdate`, `missing_genre`, `missing_description`, `missing_reference` |
 | `difficulty` | — | Optional: `beginner`, `intermediate`, `general` |
 | `limit` | `20` | 1–20 (one batch) |
