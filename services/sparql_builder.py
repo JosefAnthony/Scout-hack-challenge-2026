@@ -1,56 +1,35 @@
-from services.country_service import resolve_country
+"""Build bounded WDQS queries from the central property catalog.
 
+All topic patterns and gap filters come from ``services.property_catalog``.
+There are no per-property query branches: adding a PropertyDef is enough to
+make a new missing-property task discoverable.
+"""
+
+from services.country_service import resolve_country
+from services.property_catalog import (
+    PROPERTIES,
+    TOPICS as TOPIC_DEFINITIONS,
+    applicable_properties,
+    applicable_topics,
+    gap_sparql,
+    get_property,
+    get_topic,
+    property_applies_to_topic,
+)
+
+# Backwards-compatible views used by existing callers. They are derived, never
+# maintained by hand.
 TOPICS = {
-    "musicians": {
-        "occupation": "wd:Q639669",
-        "extra": None,
-    },
-    "writers": {
-        "occupation": "wd:Q36180",
-        "extra": None,
-    },
-    "politicians": {
-        "occupation": "wd:Q82955",
-        "extra": None,
-    },
-    "actors": {
-        "occupation": "wd:Q33999",
-        "extra": None,
-    },
-    "scientists": {
-        "occupation": "wd:Q901",
-        "extra": None,
-    },
-    "women_scientists": {
-        "occupation": "wd:Q901",
-        "extra": "  ?item wdt:P21 wd:Q6581097.",
-    },
-    "footballers": {
-        "occupation": "wd:Q937857",  # association football player
-        "extra": None,
-    },
+    key: {
+        "occupation": definition.occupation,
+        "extra": definition.extra_sparql or None,
+    }
+    for key, definition in TOPIC_DEFINITIONS.items()
 }
 
-# FILTER NOT EXISTS is substantially cheaper than MINUS on WDQS/Blazegraph and
-# lets us keep the projection to item/topic/task type. Labels are fetched in a
-# single batched wbgetentities call instead of SERVICE wikibase:label.
 TASK_TYPE_FILTERS = {
-    "missing_birthdate": (
-        'FILTER NOT EXISTS { ?item wdt:P569 ?birthDate. }'
-    ),
-    "missing_genre": (
-        'FILTER NOT EXISTS { ?item wdt:P136 ?genre. }'
-    ),
-    "missing_description": (
-        'FILTER NOT EXISTS {\n'
-        '    ?item schema:description ?itemDescription.\n'
-        '    FILTER(LANG(?itemDescription) = "en")\n'
-        '  }'
-    ),
-    "missing_reference": (
-        '?item p:P27 ?citizenshipStatement.\n'
-        '  FILTER NOT EXISTS { ?citizenshipStatement prov:wasDerivedFrom ?ref. }'
-    ),
+    key: gap_sparql(key)
+    for key in PROPERTIES
 }
 
 # Each SPARQL query returns at most one batch. OFFSET is used only by the
@@ -71,8 +50,127 @@ def _offset_clause(offset):
     return f"\nOFFSET {offset}" if offset else ""
 
 
-def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
+def _country_clause_for(resolved_country):
+    if resolved_country["qid"] == "ALL":
+        return ""
+    if resolved_country["qid"] == "Q15":
+        return (
+            "  ?item wdt:P27 ?ctry.\n"
+            "  ?ctry wdt:P30 wd:Q15."
+        )
+    return f"  ?item wdt:P27 wd:{resolved_country['qid']}."
 
+
+def _topic_patterns(topic):
+    return tuple(f"  {pattern}" for pattern in TOPIC_DEFINITIONS[topic].patterns)
+
+
+def _candidate_query(country_clause, patterns, topic_name=None,
+                     limit=QUERY_LIMIT, offset=0):
+    """Select a bounded batch of items, optionally tagging their topic."""
+    select_vars = "?item ?topicName" if topic_name else "?item"
+    lines = []
+    if country_clause:
+        lines.append(country_clause)
+    lines.extend(patterns)
+    if topic_name:
+        lines.append(f'  BIND("{topic_name}" AS ?topicName)')
+    body = "\n".join(lines)
+
+    return f"""{{
+  SELECT {select_vars} WHERE {{
+{body}
+  }}
+  ORDER BY ?item
+  LIMIT {limit}{_offset_clause(offset)}
+}}"""
+
+
+def _all_topics_pattern():
+    """Topic union derived from topic applicability metadata."""
+    value_topics = [
+        definition for definition in TOPIC_DEFINITIONS.values()
+        if not definition.extra_patterns
+    ]
+    custom_topics = [
+        definition for definition in TOPIC_DEFINITIONS.values()
+        if definition.extra_patterns
+    ]
+
+    topic_values = "\n".join(
+        f'      ({definition.occupation} "{definition.key}")'
+        for definition in value_topics
+    )
+    branches = [f"""    {{
+      ?item wdt:P106 ?occupation.
+      VALUES (?occupation ?topicName) {{
+{topic_values}
+      }}
+    }}"""]
+
+    for definition in custom_topics:
+        patterns = "\n".join(
+            f"      {pattern}" for pattern in definition.patterns
+        )
+        branches.append(f"""    {{
+{patterns}
+      BIND("{definition.key}" AS ?topicName)
+    }}""")
+
+    return "{\n" + "\n    UNION\n".join(branches) + "\n  }"
+
+
+def _topic_guard(task_type):
+    """Restrict an all-topics query to the topics where a property applies."""
+    prop = get_property(task_type)
+    if not prop or prop.topics is None:
+        return ""
+
+    allowed = applicable_topics(task_type)
+    if not allowed or len(allowed) == len(TOPIC_DEFINITIONS):
+        return ""
+
+    if len(allowed) == 1:
+        return f'FILTER(?topicName = "{allowed[0]}")\n  '
+
+    values = ", ".join(f'"{topic}"' for topic in allowed)
+    return f"FILTER(?topicName IN ({values}))\n  "
+
+
+def _indent(text, spaces):
+    pad = " " * spaces
+    return text.replace("\n", "\n" + pad)
+
+
+def _any_bind(properties, guarded):
+    """Build the nested IF expression that assigns an `any` task type."""
+    def expression(index, indent):
+        if index >= len(properties):
+            return '""'
+
+        prop = properties[index]
+        condition = prop.generation.sparql_condition()
+
+        if guarded and prop.topics is not None:
+            allowed = applicable_topics(prop.key)
+            if len(allowed) == 1:
+                guard = f'?topicName = "{allowed[0]}"'
+            else:
+                values = ", ".join(f'"{topic}"' for topic in allowed)
+                guard = f"?topicName IN ({values})"
+            condition = f"{guard} && {condition}"
+
+        condition = _indent(condition, indent + 4)
+        following = expression(index + 1, indent + 2)
+        return (
+            f'IF({condition}, "{prop.key}",\n'
+            f'{" " * indent}{following})'
+        )
+
+    return f"  BIND(\n    {expression(0, 4)} AS ?taskType\n  )"
+
+
+def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
     try:
         limit = int(limit)
     except (TypeError, ValueError):
@@ -92,155 +190,84 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
     topic = topic.lower() if topic else ""
     all_topics = topic == "all"
     any_task_type = task_type == "any"
-    topic_wd = TOPICS.get(topic)
 
-    if not topic_wd and not all_topics:
+    if not all_topics and not get_topic(topic):
         raise ValueError(
             f"Unknown topic: '{topic}'. Supported: {', '.join(sorted(TOPICS))}"
         )
 
-    missing_filter = TASK_TYPE_FILTERS.get(task_type)
-
-    if not missing_filter and not any_task_type:
-        raise ValueError(
-            f"Unknown task type: '{task_type}'. "
-            f"Supported: {', '.join(sorted(TASK_TYPE_FILTERS))}"
-        )
+    if not any_task_type:
+        prop = get_property(task_type)
+        if not prop:
+            raise ValueError(
+                f"Unknown task type: '{task_type}'. "
+                f"Supported: {', '.join(sorted(TASK_TYPE_FILTERS))}"
+            )
+        if not property_applies_to_topic(task_type, topic):
+            raise ValueError(
+                f"Task type '{task_type}' does not apply to topic '{topic}'."
+            )
 
     resolved = resolve_country(country)
-
     if not resolved:
         raise ValueError(
             f"Unknown country: '{country}'. Use 'all', a country name or QID "
             f"(e.g. 'nigeria', 'Q1033'), or 'africa' for the whole continent"
         )
 
-    def country_clause_for(resolved_country):
-        if resolved_country["qid"] == "ALL":
-            return ""
-        if resolved_country["qid"] == "Q15":
-            return """
-  ?item wdt:P27 ?ctry.
-  ?ctry wdt:P30 wd:Q15."""
-        return f"""
-  ?item wdt:P27 wd:{resolved_country['qid']}."""
-
-    def topic_pattern_for():
-        if not all_topics:
-            topic_definition = TOPICS[topic]
-            extra_clause = topic_definition["extra"] or ""
-            return f"""?item wdt:P106 {topic_definition['occupation']}.{extra_clause}
-  BIND("{topic}" AS ?topicName)"""
-
-        standard_topics = [name for name in TOPICS if name != "women_scientists"]
-        topic_values = "\n".join(
-            f'      ({TOPICS[name]["occupation"]} "{name}")'
-            for name in standard_topics
-        )
-        return f"""{{
-    {{
-      ?item wdt:P106 ?occupation.
-      VALUES (?occupation ?topicName) {{
-{topic_values}
-      }}
-    }}
-    UNION
-    {{
-      ?item wdt:P106 wd:Q901.
-      ?item wdt:P21 wd:Q6581097.
-      BIND("women_scientists" AS ?topicName)
-    }}
-  }}"""
-
+    country_clause = _country_clause_for(resolved)
     paging = f"ORDER BY ?item\nLIMIT {limit}{_offset_clause(offset)}"
-    country_clause = country_clause_for(resolved)
 
     if any_task_type:
         if all_topics:
-            candidate_branches = []
-            for candidate_topic, definition in TOPICS.items():
-                extra_clause = definition["extra"] or ""
-                if candidate_topic == "women_scientists":
-                    extra_clause = "  ?item wdt:P21 wd:Q6581097."
-                country_clause = country_clause_for(resolved)
-                candidate_branches.append(f"""{{
-  SELECT ?item WHERE {{
-{country_clause}
-    ?item wdt:P106 {definition['occupation']}.{extra_clause}
-  }}
-  ORDER BY ?item
-  LIMIT {limit}{_offset_clause(offset)}
-}}""")
-            candidates = "\nUNION\n".join(candidate_branches)
+            branches = [
+                _candidate_query(
+                    country_clause, _topic_patterns(key), key, limit, offset
+                )
+                for key in TOPIC_DEFINITIONS
+            ]
         else:
-            topic_definition = TOPICS[topic]
-            extra_clause = topic_definition["extra"] or ""
-            country_clause = country_clause_for(resolved)
-            candidates = f"""{{
-  SELECT ?item WHERE {{
-{country_clause}
-    ?item wdt:P106 {topic_definition['occupation']}.{extra_clause}
-  }}
-  ORDER BY ?item
-  LIMIT {limit}{_offset_clause(offset)}
-}}"""
+            branches = [_candidate_query(
+                country_clause, _topic_patterns(topic), topic, limit, offset
+            )]
+
+        candidates = "\nUNION\n".join(branches)
+        task_bind = _any_bind(applicable_properties(topic), guarded=all_topics)
+
         return f"""SELECT ?item ?topicName ?taskType WHERE {{
   {{
     SELECT ?item ?topicName WHERE {{
 {candidates}
     }}
   }}
-  BIND(
-    IF(NOT EXISTS {{ ?item wdt:P569 ?birthDate. }}, "missing_birthdate",
-      IF(?topicName = "musicians" && NOT EXISTS {{ ?item wdt:P136 ?genre. }}, "missing_genre",
-        IF(NOT EXISTS {{
-          ?item schema:description ?itemDescription.
-          FILTER(LANG(?itemDescription) = "en")
-        }}, "missing_description",
-          IF(EXISTS {{
-            ?item p:P27 ?citizenshipStatement.
-            FILTER NOT EXISTS {{ ?citizenshipStatement prov:wasDerivedFrom ?ref. }}
-          }}, "missing_reference", "")
-        )
-      )
-    ) AS ?taskType
-  )
+{task_bind}
   FILTER(?taskType != "")
 }}
 {paging}"""
 
     if all_topics:
-        topic_pattern = topic_pattern_for()
-        topic_guard = (
-            'FILTER(?topicName = "musicians")\n  '
-            if task_type == "missing_genre"
-            else ""
-        )
         return f"""SELECT ?item ?topicName ?taskType WHERE {{
   {country_clause}
-  {topic_pattern}
+  {_all_topics_pattern()}
   {{
-    {missing_filter}
-    {topic_guard}BIND("{task_type}" AS ?taskType)
+    {gap_sparql(task_type)}
+    {_topic_guard(task_type)}BIND("{task_type}" AS ?taskType)
   }}
 }}
 {paging}"""
 
-    country_clause = country_clause_for(resolved)
-    extra_clause = topic_wd["extra"] or ""
     candidate_offset = offset * CANDIDATES_PER_GAP_BATCH
+    candidates = _candidate_query(
+        country_clause,
+        _topic_patterns(topic),
+        limit=CANDIDATE_WINDOW,
+        offset=candidate_offset,
+    )
 
     return f"""SELECT ?item ?topicName ?taskType WHERE {{
-  {{
-    SELECT ?item WHERE {{
-{country_clause}
-      ?item wdt:P106 {topic_wd['occupation']}.{extra_clause}
-    }}
-    ORDER BY ?item
-    LIMIT {CANDIDATE_WINDOW}{_offset_clause(candidate_offset)}
-  }}
+  {candidates}
   hint:Prior hint:runFirst true.
-  {missing_filter}
+  {gap_sparql(task_type)}
   BIND("{topic}" AS ?topicName)
   BIND("{task_type}" AS ?taskType)
 }}

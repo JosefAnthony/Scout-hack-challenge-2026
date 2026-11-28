@@ -9,6 +9,7 @@ that was removed from the SPARQL queries.
 import logging
 import time
 
+from services.property_catalog import is_gap_open
 from utils.wikidata_api import WikidataApiError, get_entities
 
 logger = logging.getLogger(__name__)
@@ -44,21 +45,7 @@ def _needs_label(task, now):
 
 def gap_is_open(task, entity):
     """Return True when the task's gap is still present on the Wikidata item."""
-    kind = task.get("taskType")
-    claims = entity.get("claims", {}) or {}
-
-    if kind == "missing_birthdate":
-        return not claims.get("P569")
-    if kind == "missing_genre":
-        return not claims.get("P136")
-    if kind == "missing_description":
-        return not (entity.get("descriptions", {}) or {}).get("en")
-    if kind == "missing_reference":
-        statements = claims.get("P27", []) or []
-        return any(not statement.get("references") for statement in statements)
-
-    # Unknown task types are kept so they are not silently dropped.
-    return True
+    return is_gap_open(task.get("taskType"), entity)
 
 
 def filter_open_tasks(tasks, memoized=False):

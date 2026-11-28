@@ -46,12 +46,8 @@
 </footer>
 
 <script>
-const TASK_LABELS = {
-    missing_birthdate: "Date of birth",
-    missing_genre: "Genre",
-    missing_description: "Description",
-    missing_reference: "References"
-};
+// Labels are derived from the central property catalog.
+const TASK_LABELS = {{ task_labels_json | tojson }};
 const CAMPAIGN_PAGE_SIZE = 10;
 
 function escapeHtml(value) {

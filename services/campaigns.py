@@ -1,5 +1,8 @@
+from services.property_catalog import campaign_task_types_are_valid
+
+
 def get_campaigns():
-    return [
+    campaigns = [
         {
             "id": "nigerian_musicians",
             "name": "Nigerian Musicians",
@@ -37,3 +40,10 @@ def get_campaigns():
             "task_types": ["missing_birthdate", "missing_description", "missing_reference"],
         },
     ]
+
+    # Campaign task IDs remain unchanged; this only guards them against the
+    # catalog so a future property rename cannot silently break a campaign.
+    if not campaign_task_types_are_valid(campaigns):
+        raise ValueError("A campaign uses a task type that is not applicable")
+
+    return campaigns

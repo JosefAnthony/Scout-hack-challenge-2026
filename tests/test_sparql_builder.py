@@ -1,5 +1,10 @@
 import pytest
 
+from services.property_catalog import (
+    PROPERTIES,
+    property_applies_to_topic,
+    property_task_types,
+)
 from services.sparql_builder import (
     CANDIDATE_WINDOW,
     MAX_QUERY_LIMIT,
@@ -74,12 +79,15 @@ def test_all_supported_filter_combinations_build_queries():
     countries = ["all", "africa", "nigeria"]
     topics = ["all", "musicians", "writers", "politicians", "actors",
               "scientists", "women_scientists", "footballers"]
-    task_types = ["any", "missing_birthdate", "missing_genre",
-                  "missing_description", "missing_reference"]
+    task_types = ["any"] + property_task_types()
 
+    assert len(PROPERTIES) == 4
     for country in countries:
         for topic in topics:
             for task_type in task_types:
+                if task_type != "any" and not property_applies_to_topic(
+                        task_type, topic):
+                    continue
                 query = build_query(country, topic, task_type)
                 assert "SELECT ?item" in query
                 assert f"LIMIT {QUERY_LIMIT}" in query
@@ -163,6 +171,11 @@ def test_unknown_topic_raises():
 def test_unknown_task_type_raises():
     with pytest.raises(ValueError, match="Unknown task type"):
         build_query("nigeria", "musicians", "missing_shoe_size")
+
+
+def test_property_must_apply_to_the_selected_topic():
+    with pytest.raises(ValueError, match="does not apply"):
+        build_query("nigeria", "writers", "missing_genre")
 
 
 def test_unknown_country_raises():

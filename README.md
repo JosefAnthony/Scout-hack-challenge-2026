@@ -6,11 +6,11 @@ time.
 
 ## What it does
 
-Scout discovers people (musicians, writers, politicians, actors, scientists)
-whose Wikidata records are incomplete — missing birth dates, descriptions,
-genres or references — and presents each gap as a task with a clear
-explanation, a suggested action, a difficulty rating and source-search
-guidance.
+Scout discovers people (musicians, writers, politicians, actors, scientists,
+women scientists and footballers) whose Wikidata records are incomplete —
+missing birth dates, descriptions, genres or references — and presents each gap
+as a task with a clear explanation, a suggested action, a difficulty rating and
+source-search guidance.
 
 Discovery runs in the background, not on page loads. Each Wikidata Query
 Service (WDQS) query returns at most **20** tasks; a scheduled job validates
@@ -80,6 +80,22 @@ Signed-in editors have a **Contributions** link in the header. Scout records
 which task items they open from Scout, then `/contributions` shows their recent
 public Wikidata edits to those items. The full Wikidata history is linked from
 that page.
+
+## Configurable property catalog
+
+`services/property_catalog.py` is the single source of truth for topics and
+missing-property tasks. Each `PropertyDef` records the Wikidata property ID (or
+the RDF pseudo-property `schema:description`), label, description, category,
+applicable topics, applicable entity types, difficulty, UI copy and a
+declarative generation rule. The query builder, validation service, task copy,
+discovery combos, selectors and campaign checks all derive from it, so adding a
+property does not require a new SPARQL branch.
+
+The current catalog version is `1` and seeds four stable task IDs:
+`missing_birthdate`, `missing_genre`, `missing_description` and
+`missing_reference`. Descriptions and references remain separate categories.
+Task IDs are intentionally stable because they are database keys, combo keys
+and campaign references.
 
 ## Discovery, validation and caching
 

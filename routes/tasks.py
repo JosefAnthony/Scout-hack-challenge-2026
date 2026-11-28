@@ -4,7 +4,8 @@ from flask import Blueprint, jsonify, request, session
 
 from services.campaigns import get_campaigns
 from services.country_service import get_countries, resolve_country
-from services.sparql_builder import QUERY_LIMIT, TASK_TYPE_FILTERS, TOPICS
+from services.property_catalog import validate_selection
+from services.sparql_builder import QUERY_LIMIT
 from services.cache_service import (
     VALID_DIFFICULTIES,
     count_pool_tasks,
@@ -88,16 +89,7 @@ def get_tasks():
                 f"Supported: {', '.join(sorted(VALID_DIFFICULTIES))}"
             )
 
-        if topic not in TOPICS and topic != "all":
-            raise ValueError(
-                f"Unknown topic: '{topic}'. Supported: all, {', '.join(sorted(TOPICS))}"
-            )
-
-        if task_type not in TASK_TYPE_FILTERS and task_type != "any":
-            raise ValueError(
-                f"Unknown task type: '{task_type}'. "
-                f"Supported: any, {', '.join(sorted(TASK_TYPE_FILTERS))}"
-            )
+        validate_selection(topic, task_type)
 
         resolved = resolve_country(country)
 

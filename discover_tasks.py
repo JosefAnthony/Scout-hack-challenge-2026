@@ -32,7 +32,12 @@ from services.cache_service import (
 )
 from services.campaigns import get_campaigns
 from services.country_service import refresh_countries, resolve_country
-from services.sparql_builder import QUERY_LIMIT, TASK_TYPE_FILTERS, TOPICS, build_query
+from services.property_catalog import (
+    TOPICS,
+    property_applies_to_topic,
+    property_task_types,
+)
+from services.sparql_builder import QUERY_LIMIT, build_query
 from services.task_types import build_tasks
 from services.validation_service import filter_open_tasks
 from utils.fetcher import FetchError, run_query
@@ -67,20 +72,17 @@ def next_cursor(current, batch_size):
 
 
 def concrete_pairs(topic, task_type):
-    """Expand broad filters into the concrete queries the job actually runs."""
+    """Expand broad filters into the concrete, applicable queries we run."""
     topics = list(TOPICS) if topic == "all" else [topic]
-    types = list(TASK_TYPE_FILTERS) if task_type == "any" else [task_type]
+    types = property_task_types() if task_type == "any" else [task_type]
 
     pairs = []
     for candidate_topic in topics:
         if candidate_topic not in TOPICS:
             continue
         for candidate_type in types:
-            if candidate_type not in TASK_TYPE_FILTERS:
-                continue
-            if candidate_type == "missing_genre" and candidate_topic != "musicians":
-                continue
-            pairs.append((candidate_topic, candidate_type))
+            if property_applies_to_topic(candidate_type, candidate_topic):
+                pairs.append((candidate_topic, candidate_type))
     return pairs
 
 

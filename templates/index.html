@@ -59,23 +59,18 @@
                 <label for="topic">Topic</label>
                 <select id="topic" name="topic">
                     <option value="all" selected>All topics</option>
-                    <option value="musicians">Musicians</option>
-                    <option value="writers">Writers</option>
-                    <option value="politicians">Politicians</option>
-                    <option value="actors">Actors</option>
-                    <option value="scientists">Scientists</option>
-                    <option value="women_scientists">Women scientists</option>
-                    <option value="footballers">Footballers</option>
+                    {% for value, label in topic_options %}
+                    <option value="{{ value }}">{{ label }}</option>
+                    {% endfor %}
                 </select>
             </div>
             <div>
                 <label for="type">Missing property</label>
                 <select id="type" name="type">
                     <option value="any" selected>Any missing property</option>
-                    <option value="missing_birthdate">Date of birth</option>
-                    <option value="missing_genre">Genre</option>
-                    <option value="missing_description">Description</option>
-                    <option value="missing_reference">References</option>
+                    {% for value, label in property_options %}
+                    <option value="{{ value }}">{{ label }}</option>
+                    {% endfor %}
                 </select>
             </div>
             <div>
@@ -636,16 +631,30 @@ document.getElementById("resetBtn").addEventListener("click", function () {
 });
 
 // ================= TOPIC-AWARE PROPERTY OPTIONS =================
+// Applicability comes from the central property catalog rendered by Flask.
+const PROPERTY_TOPICS = {{ property_topics_json | tojson }};
+
+function propertyAvailableForTopic(type, topic) {
+    const allowed = PROPERTY_TOPICS[type];
+    if (!allowed) return false;
+    if (topic === "all") return allowed.length > 0;
+    return allowed.includes("*") || allowed.includes(topic);
+}
+
 document.getElementById("topic").addEventListener("change", function () {
     const typeSelect = document.getElementById("type");
-    const genreOption = typeSelect.querySelector('option[value="missing_genre"]');
 
-    const genreAvailable = this.value === "musicians" || this.value === "all";
-    genreOption.hidden = !genreAvailable;
-    genreOption.disabled = !genreAvailable;
+    Array.from(typeSelect.options).forEach(option => {
+        if (option.value === "any") return;
+        const available = propertyAvailableForTopic(option.value, this.value);
+        option.hidden = !available;
+        option.disabled = !available;
+    });
 
-    if (this.value !== "musicians" && typeSelect.value === "missing_genre") {
-        typeSelect.value = "missing_birthdate";
+    if (!propertyAvailableForTopic(typeSelect.value, this.value)) {
+        const fallback = Array.from(typeSelect.options)
+            .find(option => !option.disabled && !option.hidden);
+        typeSelect.value = fallback ? fallback.value : "any";
     }
 });
 document.getElementById("topic").dispatchEvent(new Event("change"));

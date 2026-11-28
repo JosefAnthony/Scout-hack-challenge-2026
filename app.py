@@ -10,6 +10,12 @@ from database.db import ensure_schema
 from routes.auth import auth_routes, fetch_wikidata_editcount
 from routes.contributions import contributions_routes
 from routes.tasks import task_routes
+from services.property_catalog import (
+    property_applicability_map,
+    property_options,
+    task_labels,
+    topic_options,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,6 +51,16 @@ ensure_schema()
 app.register_blueprint(task_routes, url_prefix="/api/tasks")
 app.register_blueprint(auth_routes)
 app.register_blueprint(contributions_routes)
+
+
+@app.context_processor
+def inject_property_catalog():
+    return {
+        "topic_options": topic_options(),
+        "property_options": property_options(),
+        "property_topics_json": property_applicability_map(),
+        "task_labels_json": task_labels(),
+    }
 
 
 @app.context_processor

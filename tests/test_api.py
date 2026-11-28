@@ -206,6 +206,16 @@ def test_tasks_unknown_topic_is_400(client):
     assert res.status_code == 400
 
 
+def test_tasks_rejects_a_property_outside_its_topic(client):
+
+    res = client.get(
+        "/api/tasks/?country=nigeria&topic=writers&type=missing_genre"
+    )
+
+    assert res.status_code == 400
+    assert "does not apply" in res.get_json()["error"]
+
+
 # ================= LIVE QUERIES (mocked WDQS) =================
 
 def test_live_request_queues_a_background_refresh(client, temp_db):
@@ -374,6 +384,7 @@ def test_campaigns_page_serves_full_campaign_listing(client):
     assert b'aria-expanded="false"' in res.data
     assert b"/api/tasks/campaign/" in res.data
     assert b"const CAMPAIGN_PAGE_SIZE = 10" in res.data
+    assert b"const TASK_LABELS =" in res.data
     assert b'class="campaign-pagination"' in res.data
     assert b"class=\"task-title\"" in res.data
     assert b"class=\"task-open\"" in res.data
@@ -398,6 +409,8 @@ def test_home_page_links_to_campaigns_and_features_subset(client):
     assert b'<option value="footballers">Footballers</option>' in res.data
     assert b'<option value="all" selected>All topics</option>' in res.data
     assert b'<option value="any" selected>Any missing property</option>' in res.data
+    assert b"const PROPERTY_TOPICS =" in res.data
+    assert b"function propertyAvailableForTopic" in res.data
 
 
 def test_campaign_unknown_is_404(client):
