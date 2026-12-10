@@ -49,14 +49,16 @@
             <div>
                 <label for="country">Country</label>
                 <select id="country" name="country">
-                    <option value="all" selected>All countries</option>
+                    <option value="Q1033" selected>Nigeria</option>
                 </select>
             </div>
             <div>
                 <label for="topic">Topic</label>
                 <select id="topic" name="topic">
                     {% for value, label in topic_options %}
-                    <option value="{{ value }}"{% if value == "all" %} selected{% endif %}>{{ label }}</option>
+                    {% if value == "musicians" %}
+                    <option value="{{ value }}" selected>{{ label }}</option>
+                    {% endif %}
                     {% endfor %}
                 </select>
             </div>
@@ -64,7 +66,9 @@
                 <label for="type">Missing property</label>
                 <select id="type" name="type">
                     {% for value, label in property_options %}
-                    <option value="{{ value }}"{% if value == "any" %} selected{% endif %}>{{ label }}</option>
+                    {% if value == "missing_birthdate" %}
+                    <option value="{{ value }}" selected>{{ label }}</option>
+                    {% endif %}
                     {% endfor %}
                 </select>
             </div>
@@ -217,19 +221,20 @@ async function loadCountries() {
 
     select.innerHTML = "";
 
-    const allCountries = document.createElement("option");
-    allCountries.value = "all";
-    allCountries.textContent = "All countries";
-    select.appendChild(allCountries);
-
-    countries.forEach(c => {
+    countries.filter(c => c.qid === "Q1033").forEach(c => {
         const option = document.createElement("option");
         option.value = c.qid;
         option.textContent = c.name;
         select.appendChild(option);
     });
 
-    select.value = "all";
+    if (!select.options.length) {
+        const option = document.createElement("option");
+        option.value = "Q1033";
+        option.textContent = "Nigeria";
+        select.appendChild(option);
+    }
+    select.value = "Q1033";
 }
 
 // ================= FORM SUBMIT =================
