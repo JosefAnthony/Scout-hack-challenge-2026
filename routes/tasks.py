@@ -5,7 +5,8 @@ from flask import Blueprint, jsonify, request, session
 from services.campaigns import get_campaigns
 from services.country_service import get_countries, resolve_country
 from services.property_catalog import validate_selection
-from services.sparql_builder import QUERY_LIMIT
+from services.sparql_builder import QUERY_LIMIT, build_query
+from services.task_types import build_tasks
 from services.cache_service import (
     VALID_DIFFICULTIES,
     count_pool_tasks,
@@ -17,6 +18,7 @@ from services.cache_service import (
 )
 from services.validation_service import filter_open_tasks
 from services.visit_service import record_visit
+from utils.fetcher import FetchError, run_query
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,20 @@ def _json_response(payload, cache_status=None):
     if cache_status:
         response.headers["X-Scout-Cache"] = cache_status
     return response
+
+
+def _query_wikidata(resolved, topic, task_type, limit):
+    """Fetch the requested batch directly from WDQS for interactive searches."""
+    query = build_query(
+        resolved["qid"],
+        topic,
+        task_type,
+        limit=limit,
+    )
+    raw_tasks = run_query(query)
+    tasks = build_tasks(raw_tasks, resolved, topic, task_type)
+    tasks, _ = filter_open_tasks(tasks, memoized=True)
+    return tasks
 
 
 # ================= LIST COUNTRIES =================
@@ -103,17 +119,25 @@ def get_tasks():
         broad_filter = resolved["qid"] == "ALL" or topic == "all" or task_type == "any"
         combo_key = make_search_key(country_name, topic, task_type)
 
-        if live:
-            # Refresh is asynchronous: queue it and serve the current pool now.
-            queue_refresh(combo_key)
-            logger.info("Queued refresh: %s | %s | %s", country_name, topic, task_type)
+        # Finder requests query Wikidata immediately. The local pool remains a
+        # fallback for pagination and for temporary WDQS/API failures.
+        page = None
+        direct_error = None
+        if cursor is None:
+            try:
+                page = _query_wikidata(resolved, topic, task_type, limit)
+                logger.info(
+                    "Queried Wikidata directly: %s | %s | %s",
+                    country_name, topic, task_type,
+                )
+            except (FetchError, ValueError) as exc:
+                direct_error = exc
+                logger.warning("Direct Wikidata query failed: %s", exc)
 
-        page = get_pool_page(combo_key, cursor, limit)
-
-        # Never run WDQS on a page load. An empty combo is queued for the
-        # scheduled discovery job and served as an empty pool immediately.
-        if not page and cursor is None:
-            queue_refresh(combo_key)
+        if page is None:
+            page = get_pool_page(combo_key, cursor, limit)
+            if not page and cursor is None:
+                queue_refresh(combo_key)
 
         def apply_difficulty(raw_page):
             if not difficulty:
@@ -121,6 +145,10 @@ def get_tasks():
             return [t for t in raw_page if t["difficulty"] == difficulty]
 
         def page_cursor(raw_page):
+            # Direct WDQS results are not persisted yet, so they do not have
+            # the SQLite task ID used by keyset pagination.
+            if direct_error is None and cursor is None:
+                return None
             if len(raw_page) < limit:
                 return None
             following = get_pool_page(combo_key, raw_page[-1]["id"], 1)
@@ -143,15 +171,22 @@ def get_tasks():
         next_cursor = page_cursor(page)
         payload = {
             "tasks": tasks,
-            "total": count_pool_tasks(combo_key),
+            "total": len(tasks) if direct_error is None and cursor is None
+            else count_pool_tasks(combo_key),
             "limit": limit,
             "cursor": cursor,
             "nextCursor": next_cursor,
             "capped": False,
             "sampled": bool(broad_filter and resolved["qid"] == "ALL"),
-            "discovering": bool(live or (not page and cursor is None)),
+            "discovering": bool(
+                direct_error is not None or (not page and cursor is None)
+            ),
         }
-        status = "queued" if live else "hit" if get_combo_state(combo_key) else "miss"
+        status = (
+            "hit"
+            if direct_error is None and cursor is None
+            else "queued" if live else "hit" if get_combo_state(combo_key) else "miss"
+        )
         return _json_response(payload, status)
 
     except ValueError as e:

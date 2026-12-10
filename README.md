@@ -25,7 +25,7 @@ of being pinned to the first 20 hits.
 python -m venv venv
 venv\Scripts\activate        # Windows
 pip install -r requirements.txt -r requirements-dev.txt
-python database/init_db.py   # or just start the app — schema is created automatically
+python -m database.init_db   # or just start the app — schema is created automatically
 python app.py                # http://localhost:5000
 ```
 
@@ -128,12 +128,10 @@ refreshes the country cache):
 - **Growing pool.** Tasks are stored once per `(qid, task_type)` in `tasks` and
   linked to every matching filter combination through `combo_tasks`.
   `seen_tasks` prevents the same item being rediscovered for a combo.
-- **Fast pages.** Finder, campaign and country requests read SQLite only.
-  Pagination is keyset (`task_id < cursor`), never SQL `OFFSET`. An empty pool
-  queues a refresh and returns immediately. The button labelled "Refresh from
-  Wikidata" does the same and serves the current pool with `discovering: true`
-  and `X-Scout-Cache: queued`; the page polls for up to a minute so new results
-  appear without a manual reload.
+- **Direct finder requests.** The interactive finder queries WDQS immediately
+  and validates the returned batch against the Wikidata API. If WDQS is
+  unavailable, it falls back to the local pool and queues a background refresh.
+  Campaign and country requests remain SQLite-backed.
 - **On-demand filters.** A continuous worker drains `refresh_requests` first,
   two concrete WDQS batches every 30 seconds when the queue is busy, and defers
   the rest of a broad filter to the next cycle. Fresh user selections have
@@ -185,7 +183,7 @@ Base path: `/api/tasks`
 | `difficulty` | — | Optional: `beginner`, `intermediate`, `general` |
 | `limit` | `20` | 1–20 (one batch) |
 | `cursor` | — | Keyset cursor from the previous response's `nextCursor` |
-| `live` | `0` | `1` queues a background refresh and returns the current pool immediately |
+| `live` | `0` | Retained for compatibility; finder requests query Wikidata directly |
 | `meta` | `0` | Accepted for compatibility; responses are always the object below |
 
 Response:
@@ -220,11 +218,12 @@ Response:
 }
 ```
 
-`X-Scout-Cache` is `queued` for `live=1`, `hit` for a warm combo, or `miss`
-before a combo has been discovered. Errors: `400` for unknown
+`X-Scout-Cache` is `hit` for a successful direct query or warm pool, `queued`
+when a fallback refresh is requested, or `miss` before a combo has been
+discovered. Errors: `400` for unknown
 country/topic/type/difficulty or bad paging values, `500` for unexpected
-server errors. Requests never query WDQS; background discovery failures keep
-the existing pool intact.
+server errors. If a direct WDQS request fails, the existing pool is served and
+a background refresh is queued.
 
 ### `GET /api/tasks/countries` — supported countries
 

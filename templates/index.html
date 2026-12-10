@@ -9,17 +9,14 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css?v=7">
-    <script src="/static/visit-tracking.js?v=1" defer></script>
 </head>
-<body{% if current_user %} data-track-visits="true"{% endif %}>
+<body>
 
 <header class="site-header">
     <div class="inner">
         <a class="brand" href="/">Scout</a>
         <nav class="site-nav" aria-label="Page sections">
-            <a href="/campaigns">Campaigns</a>
             <a href="#finder">Task finder</a>
-            {% include "_account.html" %}
         </nav>
     </div>
 </header>
@@ -77,17 +74,6 @@
         </form>
     </section>
 
-    <section id="featured-campaigns" aria-labelledby="featured-heading">
-        <div class="section-heading-row">
-            <div>
-                <h2 id="featured-heading">Featured campaigns</h2>
-                <p class="section-desc">Curated ways to help fill knowledge gaps.</p>
-            </div>
-            <a class="browse-link" href="/campaigns">Browse all campaigns</a>
-        </div>
-        <ul class="campaign-list" id="campaignList" aria-label="Featured campaigns"></ul>
-    </section>
-
     <!-- ================= RESULTS ================= -->
     <section id="results" aria-labelledby="results-heading" aria-live="polite">
         <div class="results-bar" id="resultsBar" hidden>
@@ -95,15 +81,6 @@
             <span class="results-context" id="resultsContext"></span>
             <span class="task-count" id="taskCount"></span>
             <div class="toolbar-actions">
-                <div class="filter-group" id="filterGroup" role="group"
-                     aria-label="Filter tasks by difficulty">
-                    <button type="button" data-diff="all" aria-pressed="true">All</button>
-                    <button type="button" data-diff="beginner" aria-pressed="false">Beginner</button>
-                    <button type="button" data-diff="intermediate" aria-pressed="false">Intermediate</button>
-                </div>
-                <button type="button" id="refreshBtn" hidden>Refresh from Wikidata</button>
-                <button type="button" id="resetBtn">Reset filters</button>
-                <button type="button" id="exportBtn">Export CSV</button>
             </div>
         </div>
 
@@ -125,7 +102,6 @@
             <p id="emptyMessage">No tasks found for these filters.</p>
             <p>Scout checks Wikidata in the background, so a new combination
                may take a few moments to appear.</p>
-            <button type="button" id="liveBtn">Refresh from Wikidata</button>
         </div>
 
         <div class="state" id="errorState" hidden>
@@ -139,13 +115,11 @@
 <footer class="site-footer">
     <div class="inner">
         <span>Data from the <a href="https://query.wikidata.org">Wikidata Query Service</a></span>
-        <span><a href="https://gitlab.wikimedia.org/toolforge-repos/scout/-/issues">Report an issue</a></span>
     </div>
 </footer>
 
 <script>
 let currentTasks = [];
-let currentFilter = "all";
 let currentPage = 0;
 const PAGE_SIZE = 20;
 const BATCH_SIZE = 20;
@@ -258,61 +232,6 @@ async function loadCountries() {
     select.value = "all";
 }
 
-// ================= CAMPAIGNS =================
-async function loadCampaigns() {
-    try {
-        const res = await fetch('/api/tasks/campaigns');
-        if (!res.ok) throw new Error(`Request failed (${res.status})`);
-        const campaigns = await res.json();
-        if (!Array.isArray(campaigns)) throw new Error("Invalid campaigns response");
-
-        const list = document.getElementById("campaignList");
-        list.innerHTML = "";
-
-        campaigns.slice(0, 2).forEach(c => {
-            const li = document.createElement("li");
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "featured-campaign";
-            button.innerHTML =
-                `<span class="campaign-name">${esc(stripEmoji(c.name))}</span>` +
-                `<span class="campaign-meta">${esc(c.geographic_scope || c.country)} · ${esc(c.topic).replace(/_/g, " ")}</span>` +
-                `<span class="campaign-arrow" aria-hidden="true">→</span>`;
-            button.addEventListener("click", () => runCampaign(c.id, button));
-            li.appendChild(button);
-            list.appendChild(li);
-        });
-
-        return campaigns;
-
-    } catch (err) {
-        console.error("Failed to load campaigns", err);
-        return [];
-    }
-}
-
-async function runCampaign(id, cardBtn) {
-    const meta = cardBtn.querySelector(".campaign-meta");
-    const originalText = meta ? meta.textContent : "";
-
-    cardBtn.disabled = true;
-    cardBtn.setAttribute("aria-busy", "true");
-    cardBtn.classList.add("is-loading");
-    if (meta) meta.textContent = "Loading tasks…";
-
-    try {
-        await fetchUrl(`/api/tasks/campaign/${encodeURIComponent(id)}`, {
-            mode: "campaign",
-            context: cardBtn.querySelector(".campaign-name").textContent
-        });
-    } finally {
-        if (meta) meta.textContent = originalText;
-        cardBtn.disabled = false;
-        cardBtn.removeAttribute("aria-busy");
-        cardBtn.classList.remove("is-loading");
-    }
-}
-
 // ================= FORM SUBMIT =================
 async function runWithButtonLoader(button, action, loadingLabel) {
     if (button.disabled) return;
@@ -334,14 +253,6 @@ async function runWithButtonLoader(button, action, loadingLabel) {
 document.getElementById("taskForm").addEventListener("submit", function (e) {
     e.preventDefault();
     runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
-});
-
-document.getElementById("liveBtn").addEventListener("click", function () {
-    runWithButtonLoader(this, () => fetchFormTasks(true), "Queuing Wikidata refresh");
-});
-
-document.getElementById("refreshBtn").addEventListener("click", function () {
-    runWithButtonLoader(this, () => fetchFormTasks(true), "Refreshing tasks");
 });
 
 document.getElementById("retryBtn").addEventListener("click", function () {
@@ -429,8 +340,6 @@ async function fetchUrl(url, options = {}) {
         currentTasks = tasks;
         currentPage = 0;
         cursorHistory = [null];
-        currentFilter = "all";
-        setPressed("all");
 
         if (currentTasks.length === 0) {
             const emptyMessage = document.getElementById("emptyMessage");
@@ -453,8 +362,6 @@ async function fetchUrl(url, options = {}) {
         showResultsBar();
 
         document.getElementById("resultsContext").textContent = lastRequest.context;
-        document.getElementById("refreshBtn").hidden = lastRequest.mode !== "form";
-
         renderTasks();
 
     } catch (err) {
@@ -468,21 +375,15 @@ function renderTasks() {
     const list = document.getElementById("taskList");
     list.innerHTML = "";
 
-    const filtered = currentFilter === "all"
-        ? currentTasks
-        : currentTasks.filter(t => t.difficulty === currentFilter);
+    const filtered = currentTasks;
     const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     currentPage = Math.min(currentPage, pageCount - 1);
     const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
 
     const countEl = document.getElementById("taskCount");
-    if (currentFilter === "all") {
-        countEl.textContent = paging.total > currentTasks.length
-            ? `${currentTasks.length} of ${paging.total} tasks`
-            : `${currentTasks.length} task${currentTasks.length === 1 ? "" : "s"}`;
-    } else {
-        countEl.textContent = `${filtered.length} of ${currentTasks.length} tasks`;
-    }
+    countEl.textContent = paging.total > currentTasks.length
+        ? `${currentTasks.length} of ${paging.total} tasks`
+        : `${currentTasks.length} task${currentTasks.length === 1 ? "" : "s"}`;
 
     visible.forEach(task => {
         const li = document.createElement("li");
@@ -520,7 +421,7 @@ function renderTasks() {
     if (paging.discovering) {
         note.textContent = "Scout is discovering more tasks for these filters in the background. This page will update automatically.";
         note.hidden = false;
-    } else if (paging.sampled && document.getElementById("country").value === "all" && currentFilter === "all") {
+    } else if (paging.sampled && document.getElementById("country").value === "all") {
         note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";
         note.hidden = false;
     } else {
@@ -551,8 +452,6 @@ async function fetchPageAtCursor(cursor, pushHistory) {
     paging.sampled = Boolean(data.sampled);
     paging.discovering = Boolean(data.discovering);
     currentPage = 0;
-    currentFilter = "all";
-    setPressed("all");
     if (pushHistory) cursorHistory.push(cursor);
     renderTasks();
 }
@@ -584,50 +483,6 @@ document.getElementById("nextPageBtn").addEventListener("click", async function 
     }
 });
 
-// ================= DIFFICULTY FILTER =================
-document.getElementById("filterGroup").addEventListener("click", function (e) {
-    const btn = e.target.closest("button[data-diff]");
-    if (!btn) return;
-
-    currentFilter = btn.dataset.diff;
-    currentPage = 0;
-    setPressed(currentFilter);
-    renderTasks();
-});
-
-function setPressed(diff) {
-    document.querySelectorAll("#filterGroup button").forEach(b =>
-        b.setAttribute("aria-pressed", String(b.dataset.diff === diff)));
-}
-
-// ================= RESET FILTERS =================
-document.getElementById("resetBtn").addEventListener("click", function () {
-    const country = document.getElementById("country");
-    country.value = "all";
-
-    document.getElementById("topic").value = "all";
-    document.getElementById("type").value = "any";
-    document.getElementById("topic").dispatchEvent(new Event("change"));
-
-    currentTasks = [];
-    currentPage = 0;
-    currentFilter = "all";
-    setPressed("all");
-    paging = {
-        cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
-        capped: false, sampled: false, discovering: false
-    };
-    cursorHistory = [null];
-    lastRequest = null;
-
-    document.getElementById("taskList").innerHTML = "";
-    document.getElementById("pagination").hidden = true;
-    document.getElementById("resultsNote").hidden = true;
-    document.getElementById("refreshBtn").hidden = true;
-    hideResultsBar();
-    setState("none");
-});
-
 // ================= TOPIC-AWARE PROPERTY OPTIONS =================
 // Applicability comes from the central property catalog rendered by Flask.
 const PROPERTY_TOPICS = {{ property_topics_json | tojson }};
@@ -657,42 +512,9 @@ document.getElementById("topic").addEventListener("change", function () {
 });
 document.getElementById("topic").dispatchEvent(new Event("change"));
 
-// ================= EXPORT CSV =================
-document.getElementById("exportBtn").addEventListener("click", function () {
-    if (!currentTasks.length) return;
-
-    const headers = ["QID", "Label", "Country", "Topic", "Gap", "Action", "Property", "Difficulty", "URL"];
-    const rows = currentTasks.map(task => [
-        task.qid, task.label, task.country, task.topic, task.message,
-        task.action, task.property, task.difficulty, task.wikidataUrl
-    ]);
-
-    const csv = [headers, ...rows]
-        .map(row => row.map(field => `"${String(field ?? "").replace(/"/g, '""')}"`).join(","))
-        .join("\n");
-
-    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `scout_tasks_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-});
-
 // ================= INIT =================
 async function init() {
     await loadCountries();
-    const campaigns = await loadCampaigns();
-    const campaignId = new URLSearchParams(window.location.search).get("campaign");
-    const selectedCampaign = campaigns.find(c => c.id === campaignId);
-    if (selectedCampaign) {
-        fetchUrl(`/api/tasks/campaign/${encodeURIComponent(selectedCampaign.id)}`, {
-            mode: "campaign",
-            context: selectedCampaign.name
-        });
-    }
 }
 
 init();
