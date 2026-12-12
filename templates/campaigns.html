@@ -32,7 +32,21 @@
     </div>
 
     <section aria-labelledby="campaigns-heading">
-        <h2 id="campaigns-heading" class="sr-only">All campaigns</h2>
+        <div class="section-heading-row">
+            <h2 id="campaigns-heading" class="sr-only">All campaigns</h2>
+            <div class="filter-group" role="group" aria-label="Filter campaigns">
+                <label for="campaignSearch" class="sr-only">Search campaigns</label>
+                <input type="search" id="campaignSearch" placeholder="Search by title or description" aria-label="Search campaigns by title or description">
+                <label for="statusFilter" class="sr-only">Status</label>
+                <select id="statusFilter" aria-label="Filter by status">
+                    <option value="all" selected>All statuses</option>
+                    <option value="draft">Draft</option>
+                    <option value="published">Published</option>
+                    <option value="unpublished">Unpublished</option>
+                    <option value="archived">Archived</option>
+                </select>
+            </div>
+        </div>
         <p id="campaignsStatus" class="section-desc" role="status">Loading campaigns…</p>
         <ul class="campaign-list campaign-list-full" id="campaignList" aria-label="All campaigns"></ul>
     </section>
@@ -50,6 +64,9 @@
 const TASK_LABELS = {{ task_labels_json | tojson }};
 const CAMPAIGN_PAGE_SIZE = 10;
 
+let currentStatusFilter = "all";
+let currentSearch = "";
+
 function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, char => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -60,7 +77,13 @@ async function showCampaigns() {
     const list = document.getElementById("campaignList");
     const status = document.getElementById("campaignsStatus");
     try {
-        const response = await fetch("/api/tasks/campaigns");
+        const params = new URLSearchParams();
+        if (currentStatusFilter !== "all") params.set("status", currentStatusFilter);
+        if (currentSearch) params.set("search", currentSearch);
+        const query = params.toString();
+        const url = query ? `/api/tasks/campaigns?${query}` : "/api/tasks/campaigns";
+        
+        const response = await fetch(url);
         if (!response.ok) throw new Error(`Request failed (${response.status})`);
         const campaigns = await response.json();
         if (!Array.isArray(campaigns)) throw new Error("Invalid campaigns response");
@@ -70,9 +93,15 @@ async function showCampaigns() {
                 `<li>${escapeHtml(TASK_LABELS[type] || type.replace(/_/g, " "))}</li>`
             ).join("");
             const resultsId = `campaign-tasks-${campaign.id}`;
+            const statusBadge = campaign.status
+                ? `<span class="badge badge-${campaign.status}">${escapeHtml(campaign.status)}</span>`
+                : "";
             return `<li class="campaign-entry" id="campaign-${escapeHtml(campaign.id)}">
                 <article>
-                    <h2 class="campaign-name">${escapeHtml(campaign.name)}</h2>
+                    <div class="campaign-header">
+                        <h2 class="campaign-name">${escapeHtml(campaign.name)}</h2>
+                        ${statusBadge}
+                    </div>
                     <p class="campaign-description">${escapeHtml(campaign.description || "Explore this curated set of Wikidata tasks.")}</p>
                     <dl class="campaign-facts">
                         <div><dt>Geographic scope</dt><dd>${escapeHtml(campaign.geographic_scope || campaign.country)}</dd></div>
@@ -99,6 +128,16 @@ async function showCampaigns() {
         console.error("Failed to load campaigns", error);
     }
 }
+
+document.getElementById("statusFilter").addEventListener("change", function () {
+    currentStatusFilter = this.value;
+    showCampaigns();
+});
+
+document.getElementById("campaignSearch").addEventListener("input", function () {
+    currentSearch = this.value.trim();
+    showCampaigns();
+});
 
 function renderTask(task) {
     const checked = formatTaskDate(task.fetchedAt);
