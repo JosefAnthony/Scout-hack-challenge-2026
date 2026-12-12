@@ -611,6 +611,32 @@ button.campaign-action:disabled { cursor: wait; }
 
 .campaign-error { color: var(--accent-dark); }
 
+.campaign-freshness {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 8px;
+}
+
+.campaign-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 12px;
+}
+
+.btn-refresh {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    font-weight: 600;
+}
+
+.btn-refresh:hover:not(:disabled) {
+    background: var(--accent);
+    color: #fff;
+}
+
+.btn-refresh:disabled { cursor: wait; }
+
 .sr-only {
     position: absolute;
     width: 1px;
