@@ -179,6 +179,24 @@ def ensure_schema():
     )
     """)
 
+    # ================= CAMPAIGNS =================
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS campaigns (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        country TEXT NOT NULL,
+        geographic_scope TEXT,
+        topic TEXT NOT NULL,
+        task_types TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        published_at TEXT,
+        published_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """)
+
     # ================= INDEXES =================
     cursor.execute("""
     CREATE INDEX IF NOT EXISTS idx_tasks_combo
