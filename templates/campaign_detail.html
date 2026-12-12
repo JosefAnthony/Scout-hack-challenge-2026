@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Explore tasks for this Scout campaign.">
+    <title>{{ campaign.name }} — Scout</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=7">
+    <script src="/static/visit-tracking.js?v=1" defer></script>
+</head>
+<body{% if current_user %} data-track-visits="true"{% endif %}>
+<header class="site-header">
+    <div class="inner">
+        <a class="brand" href="/">Scout</a>
+        <nav class="site-nav" aria-label="Main navigation">
+            <a href="/" >Task finder</a>
+            <a href="/campaigns" aria-current="page">Campaigns</a>
+            {% include "_account.html" %}
+        </nav>
+    </div>
+</header>
+
+<main>
+    <div class="page-intro">
+        <p class="eyebrow">Curated Wikidata tasks</p>
+        <h1>{{ campaign.name }}</h1>
+        <p>{{ campaign.description }}</p>
+    </div>
+
+    <section aria-labelledby="campaign-detail-heading">
+        <div class="section-heading-row">
+            <h2 id="campaign-detail-heading" class="sr-only">Campaign tasks</h2>
+            <div class="toolbar-actions">
+                <button type="button" id="refreshBtn" class="btn-refresh" aria-label="Refresh tasks from Wikidata">
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path fill="currentColor" d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+                    </svg>
+                    <span>Refresh</span>
+                </button>
+            </div>
+        </div>
+
+        <dl class="campaign-facts">
+            <div><dt>Geographic scope</dt><dd>{{ campaign.geographic_scope }}</dd></div>
+            <div><dt>Topic</dt><dd>{{ campaign.topic.replace('_', ' ') }}</dd></div>
+            <div><dt>Task types</dt><dd>
+                <ul class="campaign-task-types-inline">
+                    {% for task_type in campaign.task_types %}
+                    <li>{{ task_labels.get(task_type, task_type.replace('_', ' ')) }}</li>
+                    {% endfor %}
+                </ul>
+            </dd></div>
+        </dl>
+
+        <p id="tasksStatus" class="section-desc" role="status">Loading tasks…</p>
+        <p id="tasksFreshness" class="campaign-freshness" role="status" hidden></p>
+
+        <ul class="task-list" id="taskList" aria-label="Campaign tasks"></ul>
+
+        <nav class="pagination" id="pagination" aria-label="Task result pages" hidden>
+            <button type="button" id="previousPageBtn">Previous</button>
+            <span id="pageStatus" aria-live="polite"></span>
+            <button type="button" id="nextPageBtn">Next</button>
+        </nav>
+
+        <div class="state" id="emptyState" hidden>
+            <p id="emptyMessage">No tasks found for this campaign.</p>
+            <p>Scout checks Wikidata in the background, so a new combination may take a few moments to appear.</p>
+            <button type="button" id="retryBtn" class="btn-refresh">Try again</button>
+        </div>
+
+        <div class="state" id="errorState" hidden>
+            <p id="errorMessage">Could not load tasks.</p>
+            <button type="button" id="retryErrorBtn" class="btn-refresh">Retry</button>
+        </div>
+
+        <div class="state" id="discoveringState" hidden>
+            <p>Scout is discovering tasks for this campaign…</p>
+            <p>This may take a moment while we query Wikidata.</p>
+        </div>
+    </section>
+</main>
+
+<footer class="site-footer">
+    <div class="inner">
+        <span>Data from the <a href="https://query.wikidata.org">Wikidata Query Service</a></span>
+        <span><a href="https://gitlab.wikimedia.org/toolforge-repos/scout/-/issues">Report an issue</a></span>
+    </div>
+</footer>
+
+<script>
+// Labels are derived from the central property catalog.
+const TASK_LABELS = {{ task_labels_json | tojson }};
+const CAMPAIGN_PAGE_SIZE = 10;
+
+let currentCursor = null;
+let nextCursor = null;
+let hasMore = false;
+let campaignId = "{{ campaign.id }}";
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[char]));
+}
+
+function formatTaskDate(value) {
+    if (!value) return null;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function formatRelativeTime(value) {
+    if (!value) return "never";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "never";
+    const now = new Date();
+    const diffSec = Math.floor((now - date) / 1000);
+    if (diffSec < 60) return "just now";
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function getLatestFetchedAt(tasks) {
+    if (!tasks.length) return null;
+    const dates = tasks.map(t => t.fetchedAt).filter(Boolean).sort().reverse();
+    return dates[0] || null;
+}
+
+function renderTask(task) {
+    const checked = formatTaskDate(task.fetchedAt);
+    const meta = [`<code>${escapeHtml(task.qid)}</code>`];
+    if (task.country) meta.push(escapeHtml(task.country));
+    if (task.topic) meta.push(escapeHtml(task.topic).replace(/_/g, " "));
+    if (checked) meta.push(`checked ${escapeHtml(checked)}`);
+    const hint = task.hint
+        ? `<p class="task-hint"><span class="label">Where to look: </span>${escapeHtml(task.hint)}</p>`
+        : "";
+    const referenceMessage = task.taskType === "missing_reference"
+        ? `<p class="task-message">${escapeHtml(task.message)}</p>` : "";
+    return `<li>
+        <div class="task-head">
+            <a class="task-title" href="${escapeHtml(task.wikidataUrl)}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener">${escapeHtml(task.label)}</a>
+            <span class="badge badge-${escapeHtml(task.difficulty)}">${escapeHtml(task.difficulty)}</span>
+        </div>
+        <p class="task-meta">${meta.join(" · ")}</p>
+        <p class="task-missing"><span class="label">Missing: </span>${escapeHtml(task.property)}</p>
+        ${referenceMessage}
+        <p class="task-detail"><span class="label">What to do: </span><strong>${escapeHtml(task.action)}</strong></p>
+        ${hint}
+        <p class="task-open"><a href="${escapeHtml(task.wikidataUrl)}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+    </li>`;
+}
+
+function setState(state) {
+    const states = ['loading', 'empty', 'error', 'none', 'discovering'];
+    states.forEach(s => {
+        const el = document.getElementById(s === 'none' ? 'taskList' : s + 'State');
+        if (el) el.hidden = s !== state;
+    });
+    document.getElementById('pagination').hidden = state !== 'none';
+    document.getElementById('tasksFreshness').hidden = state !== 'none';
+}
+
+async function loadTasks(cursor = null) {
+    setState('loading');
+
+    const url = new URL(`/api/tasks/campaign/${encodeURIComponent(campaignId)}`, window.location.origin);
+    if (cursor) url.searchParams.set('cursor', cursor);
+
+    try {
+        const response = await fetch(url);
+        const data = await response.json();
+
+        if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+
+        const tasks = data.tasks || [];
+        nextCursor = data.nextCursor || null;
+        hasMore = data.hasMore || false;
+        const discovering = data.discovering || false;
+
+        if (tasks.length === 0 && !cursor) {
+            if (discovering) {
+                setState('discovering');
+            } else {
+                setState('empty');
+            }
+            return;
+        }
+
+        const list = document.getElementById('taskList');
+        if (!cursor) list.innerHTML = '';
+        list.insertAdjacentHTML('beforeend', tasks.map(renderTask).join(''));
+
+        // Update pagination
+        currentCursor = cursor;
+
+        const pagination = document.getElementById('pagination');
+        const prevBtn = document.getElementById('previousPageBtn');
+        const nextBtn = document.getElementById('nextPageBtn');
+        const pageStatus = document.getElementById('pageStatus');
+
+        pagination.hidden = false;
+        prevBtn.disabled = cursor === null;
+        nextBtn.disabled = !hasMore;
+        pageStatus.textContent = cursor === null ? 'Page 1' : `Page ${Math.floor((cursor || 0) / CAMPAIGN_PAGE_SIZE) + 2}`;
+
+        // Update freshness
+        const latestFetchedAt = getLatestFetchedAt(tasks);
+        const freshnessEl = document.getElementById('tasksFreshness');
+        if (latestFetchedAt) {
+            freshnessEl.textContent = `Last updated ${formatRelativeTime(latestFetchedAt)}`;
+        } else {
+            freshnessEl.textContent = 'Never fetched';
+        }
+        freshnessEl.hidden = false;
+
+        // Update status
+        document.getElementById('tasksStatus').textContent = `${tasks.length} task${tasks.length === 1 ? '' : 's'}`;
+
+        setState('none');
+
+    } catch (error) {
+        console.error("Failed to load campaign tasks", error);
+        setState('error');
+        document.getElementById('errorMessage').textContent = error.message || "Could not load tasks.";
+    }
+}
+
+async function refreshTasks() {
+    const btn = document.getElementById('refreshBtn');
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.classList.add('is-loading');
+    const originalHTML = btn.innerHTML;
+    btn.innerHTML = '<svg class="spinner" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="30 100" stroke-linecap="round"/></svg><span>Refreshing…</span>';
+
+    try {
+        const response = await fetch(`/api/tasks/campaign/${encodeURIComponent(campaignId)}/refresh`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" }
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/></svg><span>Refreshed</span>';
+        setTimeout(() => {
+            btn.innerHTML = originalHTML;
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
+            btn.classList.remove('is-loading');
+        }, 2000);
+
+        // Reload tasks after refresh
+        await loadTasks(null);
+    } catch (error) {
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg><span>Failed</span>';
+        console.error("Failed to refresh campaign tasks", error);
+        setTimeout(() => {
+            btn.innerHTML = originalHTML;
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
+            btn.classList.remove('is-loading');
+        }, 2000);
+    }
+}
+
+document.getElementById('refreshBtn').addEventListener('click', refreshTasks);
+
+document.getElementById('retryBtn').addEventListener('click', () => loadTasks(null));
+document.getElementById('retryErrorBtn').addEventListener('click', () => loadTasks(null));
+
+document.getElementById('previousPageBtn').addEventListener('click', () => {
+    if (currentCursor === null) return;
+    loadTasks(null);
+});
+
+document.getElementById('nextPageBtn').addEventListener('click', () => {
+    if (!hasMore) return;
+    loadTasks(nextCursor);
+});
+
+// Initial load
+loadTasks();
+</script>
+
+<style>
+.campaign-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px 48px;
+    margin: 16px 0 24px;
+}
+
+.campaign-facts dt {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    margin: 0 0 4px;
+    text-transform: uppercase;
+}
+
+.campaign-facts dd {
+    margin: 0;
+}
+
+.campaign-task-types-inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.campaign-task-types-inline li {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 13px;
+    padding: 3px 9px;
+}
+
+.toolbar-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.btn-refresh {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-dark);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+}
+
+.btn-refresh:hover:not(:disabled) {
+    background: var(--accent);
+    color: #fff;
+}
+
+.btn-refresh:disabled { cursor: wait; }
+
+.btn-refresh .spinner {
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+.campaign-freshness {
+    color: var(--muted);
+    font-size: 13px;
+    margin: 8px 0 16px;
+}
+
+.state {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 28px 20px;
+    text-align: center;
+    color: var(--muted);
+    margin-bottom: 12px;
+}
+
+.state[hidden] { display: none; }
+
+.state p { margin: 0 0 8px; }
+
+.pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.pagination[hidden] { display: none; }
+
+.pagination span { color: var(--muted); font-size: 14px; }
+
+#taskList { list-style: none; margin: 0; padding: 0; }
+
+.task-list > li {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 18px;
+    margin-bottom: 12px;
+}
+
+.task-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.task-title {
+    font-family: var(--font-serif);
+    font-weight: 600;
+    font-size: 17px;
+    text-decoration: none;
+}
+
+.task-title:hover { text-decoration: underline; }
+
+.task-meta {
+    font-size: 13px;
+    color: var(--muted);
+    margin: 4px 0 10px;
+}
+
+.task-meta code {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+    color: var(--text);
+}
+
+.task-missing {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 10px 0 4px;
+}
+
+.task-missing .label { font-weight: 400; }
+
+.task-message {
+    color: var(--muted);
+    font-size: 14px;
+    margin: 0 0 4px;
+}
+
+.task-detail { margin: 6px 0; }
+
+.task-detail .label,
+.task-missing .label { color: var(--muted); }
+
+.task-detail strong { font-weight: 600; }
+
+.task-hint {
+    font-size: 13.5px;
+    color: #6d5518;
+    background: #f6efdd;
+    border-left: 3px solid #c9a227;
+    border-radius: 0 4px 4px 0;
+    padding: 7px 12px;
+    margin-top: 10px;
+}
+
+.task-hint .label {
+    font-weight: 600;
+    color: #6d5518;
+}
+
+.task-open {
+    margin: 12px 0 0;
+    text-align: right;
+    font-size: 14px;
+}
+
+.badge {
+    display: inline-block;
+    font-size: 12px;
+    border-radius: 4px;
+    padding: 0 8px;
+    text-transform: capitalize;
+}
+
+.badge-beginner {
+    background: var(--good-bg);
+    color: var(--good-text);
+}
+
+.badge-intermediate {
+    background: var(--mid-bg);
+    color: var(--mid-text);
+}
+
+.badge-general {
+    background: var(--bg);
+    color: var(--muted);
+}
+
+@media (max-width: 600px) {
+    .campaign-facts { flex-direction: column; gap: 16px; }
+    .toolbar-actions { margin-left: 0; width: 100%; }
+    .btn-refresh { width: 100%; justify-content: center; }
+}
+</style>
+</body>
+</html>
