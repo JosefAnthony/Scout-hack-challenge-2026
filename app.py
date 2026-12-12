@@ -86,5 +86,22 @@ def home():
     return render_template("index.html")
 
 
+@app.route("/campaigns")
+def campaigns():
+    return render_template("campaigns.html")
+
+
+@app.route("/campaigns/<campaign_id>")
+def campaign_detail(campaign_id):
+    from services.campaigns import get_campaigns
+    from services.property_catalog import task_labels
+    campaigns = get_campaigns()
+    campaign = next((c for c in campaigns if c["id"] == campaign_id), None)
+    if not campaign:
+        from flask import abort
+        abort(404)
+    return render_template("campaign_detail.html", campaign=campaign, task_labels=task_labels())
+
+
 if __name__ == "__main__":
     app.run(debug=True, port=5000)

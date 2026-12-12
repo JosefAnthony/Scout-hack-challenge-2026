@@ -246,6 +246,9 @@ def run_campaign(campaign_id):
         if not resolved:
             return jsonify({"error": "Campaign country could not be resolved"}), 500
 
+        cursor = request.args.get('cursor', type=int)
+        limit = min(request.args.get('limit', QUERY_LIMIT, type=int), QUERY_LIMIT)
+
         all_tasks = []
         seen = set()
 
@@ -254,9 +257,9 @@ def run_campaign(campaign_id):
             combo_key = make_search_key(
                 resolved["name"], campaign["topic"], task_type
             )
-            tasks = get_pool_page(combo_key, None, QUERY_LIMIT)
+            tasks = get_pool_page(combo_key, cursor, limit)
 
-            if not tasks:
+            if not tasks and cursor is None:
                 queue_refresh(combo_key)
 
             for task in tasks:
@@ -265,7 +268,15 @@ def run_campaign(campaign_id):
                     seen.add(key)
                     all_tasks.append(task)
 
-        return jsonify(all_tasks[:QUERY_LIMIT])
+        next_cursor = None
+        if all_tasks and len(all_tasks) >= limit:
+            next_cursor = all_tasks[-1]["id"]
+
+        return jsonify({
+            "tasks": all_tasks[:limit],
+            "nextCursor": next_cursor,
+            "hasMore": next_cursor is not None
+        })
 
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
