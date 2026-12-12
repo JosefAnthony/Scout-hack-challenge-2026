@@ -514,8 +514,39 @@ button.is-loading::after {
     padding: 22px 24px;
 }
 
+.campaign-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
 .campaign-entry .campaign-name {
     font-size: 22px;
+    margin: 0;
+}
+
+.badge-draft {
+    background: var(--bg);
+    color: var(--muted);
+    border: 1px solid var(--border);
+}
+
+.badge-published {
+    background: var(--good-bg);
+    color: var(--good-text);
+}
+
+.badge-unpublished {
+    background: var(--mid-bg);
+    color: var(--mid-text);
+}
+
+.badge-archived {
+    background: #f5e6e6;
+    color: #8b3a3a;
 }
 
 .campaign-description {

@@ -226,7 +226,8 @@ def track_visit():
 # ================= LIST CAMPAIGNS =================
 @task_routes.route('/campaigns', methods=['GET'])
 def list_campaigns():
-    return jsonify(get_campaigns())
+    status = request.args.get('status')
+    return jsonify(get_campaigns(status=status))
 
 
 # ================= RUN CAMPAIGN =================

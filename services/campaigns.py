@@ -1,7 +1,10 @@
 from services.property_catalog import campaign_task_types_are_valid
 
 
-def get_campaigns():
+VALID_STATUSES = ("draft", "published", "unpublished", "archived")
+
+
+def get_campaigns(status=None):
     campaigns = [
         {
             "id": "nigerian_musicians",
@@ -11,6 +14,7 @@ def get_campaigns():
             "geographic_scope": "Nigeria",
             "topic": "musicians",
             "task_types": ["missing_genre", "missing_birthdate"],
+            "status": "published",
         },
         {
             "id": "african_writers",
@@ -20,6 +24,7 @@ def get_campaigns():
             "geographic_scope": "Ghana",
             "topic": "writers",
             "task_types": ["missing_birthdate", "missing_description"],
+            "status": "published",
         },
         {
             "id": "politicians_cleanup",
@@ -29,6 +34,7 @@ def get_campaigns():
             "geographic_scope": "Kenya",
             "topic": "politicians",
             "task_types": ["missing_description", "missing_reference"],
+            "status": "draft",
         },
         {
             "id": "women_in_science",
@@ -38,6 +44,7 @@ def get_campaigns():
             "geographic_scope": "Across Africa",
             "topic": "women_scientists",
             "task_types": ["missing_birthdate", "missing_description", "missing_reference"],
+            "status": "archived",
         },
     ]
 
@@ -45,5 +52,8 @@ def get_campaigns():
     # catalog so a future property rename cannot silently break a campaign.
     if not campaign_task_types_are_valid(campaigns):
         raise ValueError("A campaign uses a task type that is not applicable")
+
+    if status and status in VALID_STATUSES:
+        campaigns = [c for c in campaigns if c["status"] == status]
 
     return campaigns
