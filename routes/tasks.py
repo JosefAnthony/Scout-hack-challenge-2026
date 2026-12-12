@@ -2,7 +2,7 @@ import logging
 
 from flask import Blueprint, jsonify, request, session
 
-from services.campaigns import get_campaigns
+from services.campaigns import get_campaigns, get_campaign, publish_campaign, create_campaign, update_campaign
 from services.country_service import get_countries, resolve_country
 from services.property_catalog import validate_selection
 from services.sparql_builder import QUERY_LIMIT, build_query
@@ -226,7 +226,8 @@ def track_visit():
 # ================= LIST CAMPAIGNS =================
 @task_routes.route('/campaigns', methods=['GET'])
 def list_campaigns():
-    return jsonify(get_campaigns())
+    status = request.args.get('status')
+    return jsonify(get_campaigns(status=status))
 
 
 # ================= RUN CAMPAIGN =================
@@ -235,8 +236,7 @@ def run_campaign(campaign_id):
 
     try:
 
-        campaigns = get_campaigns()
-        campaign = next((c for c in campaigns if c["id"] == campaign_id), None)
+        campaign = get_campaign(campaign_id)
 
         if not campaign:
             return jsonify({"error": "Campaign not found"}), 404
@@ -273,3 +273,63 @@ def run_campaign(campaign_id):
     except Exception as e:
         logger.exception("Campaign failed")
         return jsonify({"error": "Campaign failed"}), 500
+
+
+# ================= CAMPAIGN MANAGEMENT =================
+
+@task_routes.route('/campaigns', methods=['POST'])
+def create_campaign_endpoint():
+    user = session.get('user')
+    if not user:
+        return jsonify({"error": "Authentication required"}), 401
+
+    data = request.get_json(silent=True) or {}
+    try:
+        campaign = create_campaign(data, user["username"])
+        return jsonify(campaign), 201
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("Campaign creation failed")
+        return jsonify({"error": "Failed to create campaign"}), 500
+
+
+@task_routes.route('/campaigns/<campaign_id>', methods=['GET'])
+def get_campaign_endpoint(campaign_id):
+    campaign = get_campaign(campaign_id)
+    if not campaign:
+        return jsonify({"error": "Campaign not found"}), 404
+    return jsonify(campaign)
+
+
+@task_routes.route('/campaigns/<campaign_id>', methods=['PATCH'])
+def update_campaign_endpoint(campaign_id):
+    user = session.get('user')
+    if not user:
+        return jsonify({"error": "Authentication required"}), 401
+
+    data = request.get_json(silent=True) or {}
+    try:
+        campaign = update_campaign(campaign_id, data, user["username"])
+        return jsonify(campaign)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("Campaign update failed")
+        return jsonify({"error": "Failed to update campaign"}), 500
+
+
+@task_routes.route('/campaigns/<campaign_id>/publish', methods=['POST'])
+def publish_campaign_endpoint(campaign_id):
+    user = session.get('user')
+    if not user:
+        return jsonify({"error": "Authentication required"}), 401
+
+    try:
+        campaign = publish_campaign(campaign_id, user["username"])
+        return jsonify(campaign)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.exception("Campaign publish failed")
+        return jsonify({"error": "Failed to publish campaign"}), 500
