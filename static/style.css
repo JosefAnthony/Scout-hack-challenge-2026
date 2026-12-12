@@ -661,7 +661,9 @@ button.campaign-action:disabled { cursor: wait; }
 
 .filter-group {
     display: flex;
-    gap: 4px;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
 }
 
 .filter-group button {
@@ -675,6 +677,95 @@ button.campaign-action:disabled { cursor: wait; }
     border-color: var(--accent);
     color: var(--accent-dark);
     font-weight: 600;
+}
+
+.search-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 200px;
+    max-width: 400px;
+}
+
+.search-wrapper .search-icon {
+    position: absolute;
+    left: 12px;
+    color: var(--muted);
+    pointer-events: none;
+    transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.search-wrapper input[type="search"] {
+    width: 100%;
+    font: inherit;
+    color: var(--text);
+    padding: 10px 44px 10px 44px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, padding-left 0.2s ease;
+}
+
+.search-wrapper input[type="search"]:hover {
+    border-color: var(--muted);
+}
+
+.search-wrapper input[type="search"]:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    padding-left: 48px;
+}
+
+.search-wrapper input[type="search"]:focus + .search-icon,
+.search-wrapper.has-value .search-icon {
+    color: var(--accent);
+    transform: scale(1.1);
+}
+
+.search-wrapper .search-clear {
+    position: absolute;
+    right: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: none;
+    background: var(--border);
+    border-radius: 50%;
+    color: var(--muted);
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    transform: scale(0.8);
+    transition: all 0.2s ease;
+}
+
+.search-wrapper.has-value .search-clear {
+    opacity: 1;
+    visibility: visible;
+    transform: scale(1);
+}
+
+.search-wrapper .search-clear:hover {
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+}
+
+.search-wrapper .search-clear:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+@keyframes search-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+}
+
+.search-wrapper.loading .search-icon {
+    animation: search-pulse 1s ease-in-out infinite;
 }
 
 /* ================= TASK LIST ================= */
