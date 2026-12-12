@@ -251,6 +251,7 @@ def run_campaign(campaign_id):
 
         all_tasks = []
         seen = set()
+        discovering = False
 
         for task_type in campaign["task_types"]:
 
@@ -261,6 +262,7 @@ def run_campaign(campaign_id):
 
             if not tasks and cursor is None:
                 queue_refresh(combo_key)
+                discovering = True
 
             for task in tasks:
                 key = (task["qid"], task_type)
@@ -275,7 +277,8 @@ def run_campaign(campaign_id):
         return jsonify({
             "tasks": all_tasks[:limit],
             "nextCursor": next_cursor,
-            "hasMore": next_cursor is not None
+            "hasMore": next_cursor is not None,
+            "discovering": discovering
         })
 
     except ValueError as e:

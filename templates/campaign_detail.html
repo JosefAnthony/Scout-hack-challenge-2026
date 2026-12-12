@@ -76,6 +76,11 @@
             <p id="errorMessage">Could not load tasks.</p>
             <button type="button" id="retryErrorBtn" class="btn-refresh">Retry</button>
         </div>
+
+        <div class="state" id="discoveringState" hidden>
+            <p>Scout is discovering tasks for this campaign…</p>
+            <p>This may take a moment while we query Wikidata.</p>
+        </div>
     </section>
 </main>
 
@@ -153,7 +158,7 @@ function renderTask(task) {
 }
 
 function setState(state) {
-    const states = ['loading', 'empty', 'error', 'none'];
+    const states = ['loading', 'empty', 'error', 'none', 'discovering'];
     states.forEach(s => {
         const el = document.getElementById(s === 'none' ? 'taskList' : s + 'State');
         if (el) el.hidden = s !== state;
@@ -177,9 +182,14 @@ async function loadTasks(cursor = null) {
         const tasks = data.tasks || [];
         nextCursor = data.nextCursor || null;
         hasMore = data.hasMore || false;
+        const discovering = data.discovering || false;
 
         if (tasks.length === 0 && !cursor) {
-            setState('empty');
+            if (discovering) {
+                setState('discovering');
+            } else {
+                setState('empty');
+            }
             return;
         }
 
