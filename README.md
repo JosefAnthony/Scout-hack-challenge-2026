@@ -90,6 +90,183 @@ QID. Each task reports where its label came from in `labelLanguage`. When a
 card shows another language's label, a small badge such as `EN` marks it, a
 hint that the item still needs a label in your language.
 
+##API reference
+
+Scout provides two GET endpoints for retrieving tasks and campaign definitions.
+
+1. List tasks — "/api/tasks/"
+
+Example request
+
+GET /api/tasks/?country=Q1033&topic=writers&type=missing_birthdate&limit=10
+
+You can also use the root endpoint without the trailing slash:
+
+GET /api/tasks
+
+Query parameters
+
+Parameter| Description| Default
+"country"| Country QID or "all" to include all countries.| "all"
+"topic"| Topic filter, or "all" for all topics.| "all"
+"type"| Task type filter, or "any" for any task type.| "any"
+"difficulty"| Optional difficulty filter. Must be a supported difficulty.| No filter
+"live"| Set to "1" or "true" to affect cache-status handling when using the fallback path.| "0"
+"meta"| Optional boolean-style parameter. Accepted values are "1" and "true"; it currently does not change the response.| "0"
+"lang"| Preferred Wikidata label language. Must be listed in "LABEL_LANGUAGES"; unsupported codes use the server default.| Server default
+"limit"| Number of tasks requested. Valid range: 1–20.| "20"
+"cursor"| Non-negative pagination cursor.| No cursor
+
+The available topics, task types and difficulties are defined by the application's property catalogue. Country values should be valid Wikidata country QIDs or "all".
+
+Successful response
+
+The endpoint returns a JSON object containing:
+
+{
+  "tasks": [
+    {
+      "qid": "Q12345",
+      "label": "Example item",
+      "labelLanguage": "en",
+      "country": "Nigeria",
+      "topic": "writers",
+      "taskType": "missing_birthdate"
+    }
+  ],
+  "total": 1,
+  "limit": 10,
+  "labelLanguage": "en",
+  "cursor": null,
+  "nextCursor": null,
+  "capped": false,
+  "sampled": false,
+  "discovering": false
+}
+
+The task shown is an illustrative example of the response structure, not a guaranteed result from Wikidata.
+
+- "tasks": list of matching tasks.
+- "total": total count reported for the result.
+- "limit": requested page size.
+- "labelLanguage": language applied to label lookup.
+- "cursor": cursor supplied for the request.
+- "nextCursor": cursor for requesting the next page, or "null" when unavailable.
+- "capped": indicates whether the result was capped.
+- "sampled": indicates whether broad results were sampled.
+- "discovering": indicates that Scout is still discovering tasks or recovering from an initial query failure.
+
+Each task's "labelLanguage" identifies the language used for its label.
+
+Response headers
+
+The endpoint may include an "X-Scout-Cache" header. Its value indicates the cache/query state:
+
+- "hit"
+- "miss"
+- "queued"
+
+Errors
+
+Invalid query parameters return HTTP "400" with an error message.
+
+Example:
+
+{
+  "error": "Invalid limit"
+}
+
+Unexpected server errors return HTTP "500":
+
+{
+  "error": "Failed to fetch tasks"
+}
+
+2. List campaigns — "/api/tasks/campaigns"
+
+This endpoint returns campaign definitions stored by Scout.
+
+Example request
+
+GET /api/tasks/campaigns
+
+You can filter campaigns by status:
+
+GET /api/tasks/campaigns?status=published
+
+Query parameters
+
+Parameter| Description
+"status"| Optional campaign status: "draft", "published", "unpublished", or "archived".
+
+When a supported status is supplied, only campaigns with that status are returned. If the parameter is omitted or its value is unsupported, the endpoint returns all campaigns.
+
+Successful response
+
+The endpoint returns a JSON array:
+
+[
+  {
+    "id": "example-campaign",
+    "name": "Example campaign",
+    "description": "An example campaign description.",
+    "country": "Nigeria",
+    "geographic_scope": "country",
+    "topic": "writers",
+    "status": "published",
+    "task_types": [
+      "missing_birthdate"
+    ]
+  }
+]
+
+The campaign above is illustrative. Actual campaigns depend on the definitions imported into the local database.
+
+Each campaign contains:
+
+- "id": unique campaign identifier.
+- "name": campaign name.
+- "description": campaign description.
+- "country": associated country.
+- "geographic_scope": geographical scope of the campaign.
+- "topic": associated topic.
+- "status": campaign publication status.
+- "task_types": task types included in the campaign.
+
+If the campaign database is empty, Scout imports its seed campaign definitions before returning the results.
+
+Errors
+
+If a campaign contains an unsupported task type, the endpoint returns HTTP "400" with an error message:
+
+{
+  "error": "A campaign uses a task type that is not applicable"
+}
+
+Unexpected server errors return HTTP "500":
+
+{
+  "error": "Failed to fetch campaigns"
+}
+
+3. Testing the API examples locally
+
+Start Scout using the Quick start instructions above. The API routes can then be accessed through "http://127.0.0.1:5000".
+
+For example:
+
+curl "http://127.0.0.1:5000/api/tasks/campaigns"
+
+curl "http://127.0.0.1:5000/api/tasks/campaigns?status=published"
+
+curl "http://127.0.0.1:5000/api/tasks/?country=Q1033&topic=writers&type=missing_birthdate&limit=10"
+
+To verify behaviour without relying on a live Wikidata Query Service, run the project's test suite:
+
+python -m pytest
+
+The tests use mocked Wikidata responses, so they do not require network access.
+
 ## If tasks do not load
 
 1. Confirm the app is running from this repository directory.
