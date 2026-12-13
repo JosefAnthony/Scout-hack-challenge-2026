@@ -1335,3 +1335,11 @@ button.campaign-action:disabled { cursor: wait; }
         animation-iteration-count: 1 !important;
     }
 }
+
+.empty-state-illustration {
+    display: block;
+    width: 160px;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto 1rem;
+}
