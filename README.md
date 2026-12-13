@@ -90,6 +90,65 @@ QID. Each task reports where its label came from in `labelLanguage`. When a
 card shows another language's label, a small badge such as `EN` marks it, a
 hint that the item still needs a label in your language.
 
+Property applicability
+
+Scout uses topics, entity types, and property applicability to determine which missing-information tasks can be offered to contributors.
+
+Topics and entity types
+
+A topic represents a subject area that Scout searches for. Examples include musicians, writers, politicians, actors, and footballers.
+
+An entity type describes the kind of Wikidata item associated with a topic. In the current configuration, these topics use the "person" entity type, which represents a human being (Q5).
+
+Each topic definition specifies its supported entity types. This allows Scout to determine which properties are relevant to the items returned for that topic.
+
+How property applicability works
+
+Each "PropertyDef" contains an "entity_types" field and a "topics" field.
+
+- "entity_types" specifies the kinds of Wikidata items to which the property applies.
+- "topics" specifies the topics for which the property is relevant.
+- When "topics" is "None", the property can apply across all compatible topics.
+- A property must match both the entity type and topic to be considered applicable.
+
+Scout uses this information to determine which properties can be selected for a topic and which task types can be generated.
+
+Working PropertyDef example
+
+The "missing_genre" property is a working example in "services/property_catalog.py".
+
+Its configuration includes:
+
+- Key: "missing_genre"
+- Wikidata property: Genre (P136)
+- Entity type: "person"
+- Applicable topic: "musicians"
+- Generation rule: "missing_claim"
+
+This means Scout can identify musicians whose Wikidata items do not have a genre statement. The property is available because its generation rule is implemented and can also be validated.
+
+Intentionally hidden PropertyDef example
+
+A property can be registered in the catalog without being available to contributors.
+
+For example, imagine a "PropertyDef" for a missing qualifier with:
+
+- Entity type: "person"
+- Topic: "musicians"
+- Generation rule: "future_rule"
+
+If "future_rule" has no implemented query-generation and validation support, Scout will not expose that property in its task selectors or discovery results.
+
+This is intentional. A property should not be offered as a task until Scout can reliably identify the missing information and validate whether the task is still open.
+
+Why unsupported rules stay hidden
+
+Scout maintains a list of implemented generation-rule types in "IMPLEMENTED_RULE_KINDS". Only rules with the required generation and validation support are considered implemented.
+
+The "implemented_properties()" function filters the property catalog to return only properties that are ready for use. Other functions use this filtered list to populate property selectors, task definitions, and task discovery.
+
+Keeping unsupported rules hidden prevents Scout from presenting tasks that it cannot correctly generate or verify. It also allows new properties to be registered for future development without exposing incomplete tasks to contributors.
+
 ## If tasks do not load
 
 1. Confirm the app is running from this repository directory.
