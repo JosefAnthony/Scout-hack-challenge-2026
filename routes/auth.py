@@ -15,12 +15,16 @@ from flask import (
     Blueprint,
     current_app,
     redirect,
+    render_template, 
     request,
     session,
     url_for,
 )
 
 auth_routes = Blueprint("auth", __name__)
+@auth_routes.route("/auth/help")
+def oauth_help():
+    return render_template("oauth_help.html")
 
 AUTHORIZE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/authorize"
 TOKEN_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/access_token"
