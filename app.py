@@ -2,7 +2,16 @@ import logging
 import os
 import secrets
 
-from flask import Flask, abort, render_template, session
+from flask import (
+    Flask,
+    abort,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -11,7 +20,12 @@ from routes.auth import auth_routes, fetch_wikidata_editcount
 from routes.contributions import contributions_routes
 from routes.language import language_routes
 from routes.tasks import task_routes
-from services.campaigns import get_campaigns
+from services.campaigns import (
+    get_campaign_publication_history,
+    get_campaigns,
+    is_campaign_maintainer,
+    set_campaign_publication,
+)
 from services.property_catalog import (
     property_applicability_map,
     property_options,
@@ -81,7 +95,12 @@ def inject_current_user():
         user["editcount"] = editcount
         user["editcount_site"] = "wikidata"
         session["user"] = user
-    return {"current_user": user}
+    return {
+        "current_user": user,
+        "is_campaign_maintainer": bool(
+            user and is_campaign_maintainer(user.get("username"))
+        ),
+    }
 
 
 @app.route("/")
@@ -92,6 +111,72 @@ def home():
 @app.route("/campaigns")
 def campaigns():
     return render_template("campaigns.html")
+
+
+def _require_campaign_maintainer():
+    user = session.get("user")
+    if not user:
+        return None, redirect(url_for("auth.login", next=request.path))
+
+    username = user.get("username")
+    if not is_campaign_maintainer(username):
+        abort(403)
+    return username, None
+
+
+@app.route("/campaigns/manage")
+def manage_campaigns():
+    _, response = _require_campaign_maintainer()
+    if response is not None:
+        return response
+
+    csrf_token = session.get("campaign_manage_csrf")
+    if not csrf_token:
+        csrf_token = secrets.token_urlsafe(32)
+        session["campaign_manage_csrf"] = csrf_token
+
+    return render_template(
+        "campaign_manage.html",
+        campaigns=get_campaigns(include_unpublished=True),
+        publication_history=get_campaign_publication_history(),
+        csrf_token=csrf_token,
+    )
+
+
+@app.route(
+    "/campaigns/manage/<campaign_id>/publication",
+    methods=["POST"],
+)
+def change_campaign_publication(campaign_id):
+    username, response = _require_campaign_maintainer()
+    if response is not None:
+        return response
+
+    submitted_token = request.form.get("csrf_token", "")
+    expected_token = session.get("campaign_manage_csrf", "")
+    if not submitted_token or not secrets.compare_digest(
+        submitted_token, expected_token
+    ):
+        abort(400, description="Invalid campaign-management token")
+
+    published_value = request.form.get("published")
+    if published_value not in {"0", "1"}:
+        abort(400, description="Invalid publication state")
+
+    result = set_campaign_publication(
+        campaign_id,
+        published=published_value == "1",
+        actor_username=username,
+    )
+    if result is None:
+        abort(404)
+
+    if result["changed"]:
+        state = "published" if result["is_published"] else "unpublished"
+        flash(f"Campaign {state}.", "success")
+    else:
+        flash("Campaign publication status was already up to date.", "info")
+    return redirect(url_for("manage_campaigns"))
 
 
 @app.route("/campaigns/<campaign_id>")

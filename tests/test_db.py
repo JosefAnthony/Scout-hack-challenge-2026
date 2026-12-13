@@ -22,6 +22,7 @@ def test_ensure_schema_creates_tables(temp_db):
     assert "combo_tasks" in tables
     assert "campaigns" in tables
     assert "campaign_task_types" in tables
+    assert "campaign_publication_history" in tables
 
     assert "discovered_at" in columns
     assert "resolved_at" in columns
@@ -134,3 +135,38 @@ def test_ensure_schema_is_idempotent(temp_db):
     conn.close()
 
     assert indexes.count("idx_tasks_combo") == 1
+
+
+def test_ensure_schema_migrates_campaign_publication_status(temp_db):
+    conn = sqlite3.connect(temp_db)
+    conn.execute("""
+    CREATE TABLE campaigns (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        country TEXT NOT NULL,
+        geographic_scope TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        position INTEGER NOT NULL
+    )
+    """)
+    conn.execute("""
+    INSERT INTO campaigns
+        (id, name, description, country, geographic_scope, topic, position)
+    VALUES ('legacy_campaign', 'Legacy', 'Existing campaign', 'nigeria',
+            'Nigeria', 'musicians', 0)
+    """)
+    conn.commit()
+    conn.close()
+
+    ensure_schema()
+
+    conn = sqlite3.connect(temp_db)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(campaigns)")}
+    published = conn.execute(
+        "SELECT is_published FROM campaigns WHERE id = 'legacy_campaign'"
+    ).fetchone()[0]
+    conn.close()
+
+    assert "is_published" in columns
+    assert published == 1

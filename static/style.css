@@ -890,6 +890,39 @@ button.campaign-action:disabled { cursor: wait; }
     color: #8b3a3a;
 }
 
+.campaign-status--unpublished {
+    background: var(--bg);
+    color: var(--muted);
+}
+
+.campaign-admin-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.campaign-admin-actions .campaign-detail-link { margin-right: 0; }
+
+.campaign-admin-actions form { margin: 0; }
+
+.campaign-history-section { margin-top: 40px; }
+
+.campaign-history {
+    margin: 14px 0 0;
+    padding-left: 22px;
+}
+
+.campaign-history li {
+    margin: 0 0 10px;
+    color: var(--muted);
+}
+
+.campaign-history time {
+    display: block;
+    font-size: 13px;
+}
+
 .campaign-detail .campaign-description { margin-top: 10px; }
 
 .campaign-detail .campaign-task-types { margin-top: 20px; }
