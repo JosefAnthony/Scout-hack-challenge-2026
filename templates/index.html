@@ -64,11 +64,23 @@
             </div>
             <div>
                 <label for="type">{{ t('scout-finder-property') }}</label>
-                <select id="type" name="type">
-                    {% for value, label in property_options %}
-                    <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
+                <div class="dropdown-checkboxes" id="typeDropdown">
+                    <button type="button" class="dropdown-toggle" id="typeToggle" aria-haspopup="listbox" aria-expanded="false">
+                        <span class="dropdown-selected">Any missing property</span>
+                        <svg class="dropdown-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                            <path fill="currentColor" d="M7 10l5 5 5-5z"/>
+                        </svg>
+                    </button>
+                    <div class="dropdown-menu" id="typeMenu" role="listbox" hidden>
+                        {% for value, label in property_options %}
+                        <div class="dropdown-item" role="option">
+                            <input type="checkbox" id="type_{{ value }}" name="type" value="{{ value }}" {% if loop.first %}checked{% endif %}>
+                            <label for="type_{{ value }}">{{ label }}</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <input type="hidden" id="type" name="type" value="">
+                </div>
             </div>
             <div>
                 <button class="btn-primary" type="submit" id="findBtn">{{ t('scout-finder-submit') }}</button>
@@ -563,12 +575,101 @@ function restoreSearch() {
     if (!selectIfAvailable("topic", params.get("topic"))) return false;
     // The topic decides which properties are offered.
     document.getElementById("topic").dispatchEvent(new Event("change"));
-    return selectIfAvailable("type", params.get("type"));
+    
+    // Handle multi-select type parameter
+    const typeParam = params.get("type");
+    if (typeParam) {
+        const types = typeParam.split(",").map(t => t.trim());
+        const checkboxes = document.querySelectorAll('#propertyCheckboxes input[type="checkbox"]');
+        checkboxes.forEach(cb => {
+            cb.checked = types.includes(cb.value);
+        });
+        updateTypeHiddenInput();
+    }
+    return true;
+}
+
+// ================= DROPDOWN CHECKBOXES =================
+function updateTypeHiddenInput() {
+    const checkboxes = document.querySelectorAll('#typeMenu input[type="checkbox"]:checked');
+    const values = Array.from(checkboxes).map(cb => cb.value);
+    const hiddenInput = document.getElementById("type");
+    hiddenInput.value = values.join(",");
+}
+
+function setupDropdownCheckboxes() {
+    const toggle = document.getElementById("typeToggle");
+    const menu = document.getElementById("typeMenu");
+    const checkboxes = menu.querySelectorAll('input[type="checkbox"]');
+    
+    // Toggle dropdown
+    toggle.addEventListener("click", function(e) {
+        e.stopPropagation();
+        const isOpen = menu.hidden;
+        menu.hidden = !isOpen;
+        toggle.setAttribute("aria-expanded", isOpen);
+    });
+    
+    // Close on outside click
+    document.addEventListener("click", function(e) {
+        if (!e.target.closest('#typeDropdown')) {
+            menu.hidden = true;
+            toggle.setAttribute("aria-expanded", "false");
+        }
+    });
+    
+    // Handle checkbox changes
+    checkboxes.forEach(cb => {
+        cb.addEventListener("change", function() {
+            // If "any" is checked, uncheck all others
+            if (this.value === "any" && this.checked) {
+                checkboxes.forEach(other => {
+                    if (other.value !== "any") {
+                        other.checked = false;
+                    }
+                });
+            } else if (this.checked) {
+                // If any specific type is checked, uncheck "any"
+                const anyCb = menu.querySelector('input[value="any"]');
+                if (anyCb) anyCb.checked = false;
+            }
+            // Ensure at least one is checked
+            const checked = menu.querySelectorAll('input[type="checkbox"]:checked');
+            if (checked.length === 0) {
+                this.checked = true;
+            }
+            updateTypeHiddenInput();
+            updateToggleText();
+        });
+    });
+    
+    // Initialize
+    updateTypeHiddenInput();
+    updateToggleText();
+}
+
+function updateToggleText() {
+    const checkboxes = document.querySelectorAll('#typeMenu input[type="checkbox"]:checked');
+    const values = Array.from(checkboxes).map(cb => cb.value);
+    const labels = Array.from(checkboxes).filter(cb => cb.checked).map(cb => {
+        const label = document.querySelector(`label[for="type_${cb.value}"]`);
+        return label ? label.textContent : cb.value;
+    });
+    
+    const toggleText = document.querySelector('.dropdown-selected');
+    if (values.includes("any") || values.length === 0) {
+        toggleText.textContent = "Any missing property";
+    } else if (labels.length <= 2) {
+        toggleText.textContent = labels.join(", ");
+    } else {
+        toggleText.textContent = `${labels.length} properties selected`;
+    }
 }
 
 // ================= INIT =================
 async function init() {
     await loadCountries();
+    setupDropdownCheckboxes();
     if (restoreSearch()) {
         runWithButtonLoader(document.getElementById("findBtn"),
                             () => fetchFormTasks(false), "Finding tasks");

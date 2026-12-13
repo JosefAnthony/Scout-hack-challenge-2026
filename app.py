@@ -34,6 +34,7 @@ from services.property_catalog import (
     property_options,
     task_labels,
     topic_options,
+    PROPERTIES,
 )
 
 logging.basicConfig(
@@ -80,6 +81,7 @@ def inject_property_catalog():
         "property_options": property_options(),
         "property_topics_json": property_applicability_map(),
         "task_labels_json": task_labels(),
+        "property_catalog": {k: {"description": v.description} for k, v in PROPERTIES.items()},
     }
 
 

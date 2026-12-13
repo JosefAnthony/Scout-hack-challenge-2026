@@ -492,6 +492,40 @@ def validate_selection(topic: str, task_type: str) -> None:
         )
 
 
+def validate_selection_multi(topic: str, task_types: list[str]) -> None:
+    """Validate multiple task types selection."""
+    if topic != "all" and not get_topic(topic):
+        raise ValueError(
+            f"Unknown topic: '{topic}'. Supported: all, {', '.join(sorted(TOPICS))}"
+        )
+
+    if not task_types:
+        raise ValueError("At least one task type must be selected")
+
+    if "any" in task_types:
+        if len(task_types) > 1:
+            raise ValueError("'any' cannot be combined with other task types")
+        return
+
+    for task_type in task_types:
+        if not get_property(task_type):
+            raise ValueError(
+                f"Unknown task type: '{task_type}'. "
+                f"Supported: any, {', '.join(sorted(property_task_types()))}"
+            )
+
+        if not is_property_implemented(task_type):
+            raise ValueError(
+                f"Task type '{task_type}' is registered but not implemented yet; "
+                "it needs generation and validation rules."
+            )
+
+        if not property_applies_to_topic(task_type, topic):
+            raise ValueError(
+                f"Task type '{task_type}' does not apply to topic '{topic}'."
+            )
+
+
 def gap_sparql(task_type: str) -> str:
     prop = get_property(task_type)
     if not prop:

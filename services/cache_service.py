@@ -210,7 +210,10 @@ def get_cached_combos():
 
 # ================= FULL SEARCH RESULT CACHE =================
 def make_search_key(country, topic, task_type, difficulty=None):
-    """Build a stable key from the resolved filters used by the API."""
+    """Build a stable key from the resolved filters used by the API.
+
+    ``task_type`` can be a single value or comma-separated list of task types.
+    """
     return "|".join(
         str(value or "") for value in (country, topic, task_type, difficulty)
     )

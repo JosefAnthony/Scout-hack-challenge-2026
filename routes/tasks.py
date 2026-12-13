@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify, request, session
 
 from services.campaigns import get_campaigns
 from services.country_service import get_countries, resolve_country
-from services.property_catalog import resolve_label_language, validate_selection
+from services.property_catalog import resolve_label_language, validate_selection, validate_selection_multi
 from services.sparql_builder import QUERY_LIMIT, build_query
 from services.task_types import build_tasks
 from services.cache_service import (
@@ -77,6 +77,37 @@ def _query_wikidata(resolved, topic, task_type, limit, language):
     return tasks
 
 
+def _query_wikidata_multi(resolved, topic, task_types, limit, language):
+    """Fetch tasks for multiple task types by querying each and combining results."""
+    all_tasks = []
+    seen = set()
+
+    for task_type in task_types:
+        try:
+            query = build_query(
+                resolved["qid"],
+                topic,
+                task_type,
+                limit=limit,
+            )
+            raw_tasks = run_query(query)
+            tasks = build_tasks(raw_tasks, resolved, topic, task_type)
+            tasks, _ = filter_open_tasks(tasks, memoized=True, language=language)
+
+            for task in tasks:
+                key = (task["qid"], task["taskType"])
+                if key not in seen:
+                    seen.add(key)
+                    all_tasks.append(task)
+        except (FetchError, ValueError) as exc:
+            logger.warning("Direct Wikidata query failed for %s: %s", task_type, exc)
+            continue
+
+    # Sort by label for consistent ordering
+    all_tasks.sort(key=lambda t: t["label"].lower())
+    return all_tasks[:limit]
+
+
 # ================= LIST COUNTRIES =================
 @task_routes.route('/countries', methods=['GET'])
 def list_countries():
@@ -95,11 +126,14 @@ def get_tasks():
 
     country = request.args.get('country', 'all')
     topic = request.args.get('topic', 'all')
-    task_type = request.args.get('type', 'any')
+    type_param = request.args.get('type', 'any')
     difficulty = request.args.get('difficulty')
     live = request.args.get('live', '0').lower() in ('1', 'true')
     want_meta = request.args.get('meta', '0').lower() in ('1', 'true')
     label_language = _label_language()
+
+    # Parse task types (comma-separated)
+    task_types = [t.strip() for t in type_param.split(',') if t.strip()]
 
     try:
 
@@ -111,7 +145,7 @@ def get_tasks():
                 f"Supported: {', '.join(sorted(VALID_DIFFICULTIES))}"
             )
 
-        validate_selection(topic, task_type)
+        validate_selection_multi(topic, task_types)
 
         resolved = resolve_country(country)
 
@@ -122,8 +156,8 @@ def get_tasks():
             )
 
         country_name = resolved["name"]
-        broad_filter = resolved["qid"] == "ALL" or topic == "all" or task_type == "any"
-        combo_key = make_search_key(country_name, topic, task_type)
+        broad_filter = resolved["qid"] == "ALL" or topic == "all" or "any" in task_types
+        combo_key = make_search_key(country_name, topic, ",".join(task_types))
 
         # Finder requests query Wikidata immediately. The local pool remains a
         # fallback for pagination and for temporary WDQS/API failures.
@@ -131,12 +165,12 @@ def get_tasks():
         direct_error = None
         if cursor is None:
             try:
-                page = _query_wikidata(
-                    resolved, topic, task_type, limit, label_language
+                page = _query_wikidata_multi(
+                    resolved, topic, task_types, limit, label_language
                 )
                 logger.info(
                     "Queried Wikidata directly: %s | %s | %s",
-                    country_name, topic, task_type,
+                    country_name, topic, ",".join(task_types),
                 )
             except (FetchError, ValueError) as exc:
                 direct_error = exc
