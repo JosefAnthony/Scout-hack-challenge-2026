@@ -19,6 +19,7 @@ from flask import (
     request,
     session,
     url_for,
+    jsonify,
 )
 
 auth_routes = Blueprint("auth", __name__)
@@ -37,6 +38,49 @@ TIMEOUT = 15
 
 # The client id is public; the secret must come from the environment.
 DEFAULT_CLIENT_ID = "7c2ca2c5f503c0ca3bdcf9e15af46a1c"
+
+# User preferences (non-sensitive, stored in session)
+VALID_LOCALES = frozenset({
+    "en", "fr", "ha", "ig", "sw", "yo",
+    "af", "am", "ar", "ff", "ln", "om", "pt", "rw", "so", "ti", "tw", "wo",
+    "xh", "zu",
+})
+VALID_DENSITIES = frozenset({"compact", "normal", "comfortable"})
+
+DEFAULT_LOCALE = "en"
+DEFAULT_DENSITY = "normal"
+
+PREFERENCES_SESSION_KEY = "preferences"
+
+
+def _get_preferences():
+    """Get user preferences from session, with defaults."""
+    prefs = session.get(PREFERENCES_SESSION_KEY, {})
+    return {
+        "locale": prefs.get("locale", DEFAULT_LOCALE),
+        "density": prefs.get("density", DEFAULT_DENSITY),
+    }
+
+
+def validate_preferences(data):
+    """Validate and normalize preference values."""
+    if not isinstance(data, dict):
+        raise ValueError("Preferences must be an object")
+    locale = data.get("locale", DEFAULT_LOCALE)
+    density = data.get("density", DEFAULT_DENSITY)
+    if locale not in VALID_LOCALES:
+        raise ValueError(f"Invalid locale: {locale}")
+    if density not in VALID_DENSITIES:
+        raise ValueError(f"Invalid density: {density}")
+    return {"locale": locale, "density": density}
+
+
+def save_preferences(data):
+    """Validate and save preferences to session."""
+    prefs = validate_preferences(data)
+    session[PREFERENCES_SESSION_KEY] = prefs
+    session.modified = True
+    return prefs
 
 
 def client_id():
@@ -221,6 +265,26 @@ def callback():
         "editcount_site": "wikidata",
     }
     return redirect(post_login_target(session.pop("oauth_next", None)))
+
+
+@auth_routes.route("/auth/preferences", methods=["GET"])
+def get_preferences():
+    """Get current user preferences."""
+    prefs = _get_preferences()
+    return jsonify(prefs)
+
+
+@auth_routes.route("/auth/preferences", methods=["POST"])
+def set_preferences():
+    """Save user preferences."""
+    if "user" not in session:
+        return jsonify({"error": "Not authenticated"}), 401
+    try:
+        data = request.get_json(silent=True) or {}
+        prefs = save_preferences(data)
+        return jsonify(prefs)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @auth_routes.route("/auth/logout", methods=["POST"])

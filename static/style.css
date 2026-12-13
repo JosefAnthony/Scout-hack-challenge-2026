@@ -1484,7 +1484,89 @@ button.campaign-action:disabled { cursor: wait; }
 
     .site-nav .language-form { margin-left: 0; }
 
-}
+    /* Preferences panel */
+    .account #prefsToggle {
+        padding: 5px 10px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.4;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    .account #prefsToggle:hover {
+        border-color: var(--border);
+        background: var(--bg);
+        color: var(--accent-dark);
+    }
+
+    .prefs-panel {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        min-width: 280px;
+        padding: 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        box-shadow: 0 4px 16px rgb(33 27 20 / 12%);
+        z-index: 100;
+    }
+
+    .prefs-panel[hidden] { display: none; }
+
+    .prefs-form {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .pref-row {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .pref-row label {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text);
+    }
+
+    .pref-row select {
+        padding: 8px 10px;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--text);
+        font: inherit;
+    }
+
+    .pref-row select:hover { border-color: var(--muted); }
+    .pref-row select:focus {
+        outline: none;
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .prefs-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 4px;
+    }
+
+    .prefs-actions .btn-primary {
+        padding: 7px 14px;
+    }
+
+    .prefs-actions .link-button {
+        padding: 7px 14px;
+    }
 
 @media (prefers-reduced-motion: no-preference) {
     html { scroll-behavior: smooth; }

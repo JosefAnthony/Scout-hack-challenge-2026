@@ -18,6 +18,51 @@
     <a class="account-link"
        href="{{ url_for('contributions.contributions') }}"
        {% if request.endpoint == 'contributions.contributions' %}aria-current="page"{% endif %}>Contributions</a>
+    <button type="button" class="account-link" id="prefsToggle" aria-expanded="false" aria-controls="prefsPanel">Preferences</button>
+    <div class="prefs-panel" id="prefsPanel" hidden>
+        <form id="prefsForm" class="prefs-form">
+            <div class="pref-row">
+                <label for="prefLocale">Language</label>
+                <select id="prefLocale" name="locale">
+                    <option value="en">English</option>
+                    <option value="fr">Français</option>
+                    <option value="ha">Hausa</option>
+                    <option value="ig">Igbo</option>
+                    <option value="sw">Kiswahili</option>
+                    <option value="yo">Yorùbá</option>
+                    <option value="af">Afrikaans</option>
+                    <option value="am">Amharic</option>
+                    <option value="ar">العربية</option>
+                    <option value="ff">Fulfulde</option>
+                    <option value="ln">Lingála</option>
+                    <option value="om">Oromoo</option>
+                    <option value="pt">Português</option>
+                    <option value="rw">Kinyarwanda</option>
+                    <option value="so">Soomaali</option>
+                    <option value="ti">Tigrinya</option>
+                    <option value="tw">Twi</option>
+                    <option value="wo">Wolof</option>
+                    <option value="xh">isiXhosa</option>
+                    <option value="zu">isiZulu</option>
+                </select>
+            </div>
+            <div class="pref-row">
+                <label for="prefDensity">Task density</label>
+                <select id="prefDensity" name="density">
+                    <option value="compact">Compact</option>
+                    <option value="normal">Normal</option>
+                    <option value="comfortable">Comfortable</option>
+                </select>
+            </div>
+            <div class="prefs-actions">
+                <button type="submit" class="btn-primary">Save</button>
+                <button type="button" class="link-button" id="prefsCancel">Cancel</button>
+            </div>
+        </form>
+    </div>
+    <a class="account-link"
+       href="{{ url_for('contributions.contributions') }}"
+       {% if request.endpoint == 'contributions.contributions' %}aria-current="page"{% endif %}>Contributions</a>
     <form method="post" action="{{ url_for('auth.logout') }}">
         <button class="link-button" type="submit">Log out</button>
     </form>
@@ -26,3 +71,56 @@
 <a class="login-button" href="{{ url_for('auth.login', next=request.path) }}">Login</a>
 {% endif %}
 <a href="{{ url_for('auth.oauth_help') }}">Why does Scout request Wikimedia access?</a>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const toggle = document.getElementById('prefsToggle');
+    const panel = document.getElementById('prefsPanel');
+    const form = document.getElementById('prefsForm');
+    const cancelBtn = document.getElementById('prefsCancel');
+
+    // Load current preferences
+    fetch('/auth/preferences')
+        .then(r => r.json())
+        .then(prefs => {
+            document.getElementById('prefLocale').value = prefs.locale;
+            document.getElementById('prefDensity').value = prefs.density;
+        });
+
+    // Toggle panel
+    toggle.addEventListener('click', function () {
+        const expanded = toggle.getAttribute('aria-expanded') === 'true';
+        toggle.setAttribute('aria-expanded', !expanded);
+        panel.hidden = expanded;
+    });
+
+    // Cancel button
+    cancelBtn.addEventListener('click', function () {
+        toggle.click();
+    });
+
+    // Close on outside click
+    document.addEventListener('click', function (e) {
+        if (!e.target.closest('#prefsToggle') && !e.target.closest('#prefsPanel')) {
+            panel.hidden = true;
+            toggle.setAttribute('aria-expanded', 'false');
+        }
+    });
+
+    // Save preferences
+    form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const data = {
+            locale: document.getElementById('prefLocale').value,
+            density: document.getElementById('prefDensity').value,
+        };
+        fetch('/auth/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
+        })
+            .then(r => r.json())
+            .then(() => toggle.click())
+            .catch(() => alert('Failed to save preferences'));
+    });
+</script>
