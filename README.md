@@ -51,6 +51,41 @@ python -m pytest
 
 The tests use mocked Wikidata responses and do not require network access.
 
+## Run query benchmarks
+
+The local SPARQL query-generation benchmarks use fixed cases stored in
+`tests/fixtures/query_benchmarks.json`.
+
+The benchmarks do not send requests to Wikidata or depend on WDQS availability.
+
+Run from the repository root:
+
+```bash
+python tests/benchmark_sparql_queries.py
+```
+
+The runner performs 10 warm-up iterations and 100 measured iterations per
+case by default. It reports median, minimum and maximum query-generation
+time, together with query size in characters and bytes.
+
+To change the number of measured iterations:
+
+```bash
+python tests/benchmark_sparql_queries.py --iterations 200 --warmup 20
+```
+
+### Interpreting results
+
+Use the median as the main performance indicator. Minimum and maximum
+measurements show variation between runs.
+
+As an initial local baseline, aim for a median query-generation time
+below 10 ms per case. This is a development guideline, not a CI
+pass/fail threshold, because results vary with hardware and system load.
+
+Compare results on the same machine and Python environment when checking
+whether a code change has affected performance.
+
 ## Optional Wikimedia login
 
 Browsing works without login. To enable Wikimedia OAuth locally, set:
