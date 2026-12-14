@@ -16,6 +16,48 @@ class FetchError(Exception):
     """Raised when the Wikidata Query Service could not be queried successfully."""
 
 
+def _classify_status(status_code: int) -> str:
+    """Classify HTTP status code into telemetry categories."""
+    if status_code == 200:
+        return "success"
+    if status_code == 429:
+        return "rate_limited"
+    if 500 <= status_code < 600:
+        return "server_error"
+    return "client_error"
+
+
+def _classify_exception(exc: Exception) -> str:
+    """Classify request exception into telemetry categories."""
+    if isinstance(exc, requests.Timeout):
+        return "timeout"
+    if isinstance(exc, requests.ConnectionError):
+        return "connection_error"
+    return "request_exception"
+
+
+def _log_telemetry(
+    attempt: int,
+    retries: int,
+    status_class: str,
+    status_code: int | None,
+    elapsed_ms: int,
+    is_retry: bool,
+    final: bool = False,
+):
+    """Log structured telemetry for WDQS requests."""
+    logger.info(
+        "wdqs_telemetry attempt=%d retries=%d status_class=%s status_code=%s elapsed_ms=%d is_retry=%s final=%s",
+        attempt,
+        retries,
+        status_class,
+        status_code,
+        elapsed_ms,
+        is_retry,
+        final,
+    )
+
+
 def run_query(query):
 
     if not query or not query.strip():
@@ -31,6 +73,9 @@ def run_query(query):
     retries = QUERY_RETRIES
 
     for attempt in range(retries):
+        attempt_num = attempt + 1
+        is_retry = attempt > 0
+        start_time = time.perf_counter()
 
         try:
 
@@ -41,27 +86,49 @@ def run_query(query):
                 timeout=QUERY_TIMEOUT_SECONDS
             )
 
+            elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+            status_class = _classify_status(response.status_code)
+
             # ================= SUCCESS =================
             if response.status_code == 200:
 
                 try:
                     data = response.json()
                 except ValueError as e:
+                    _log_telemetry(
+                        attempt_num, retries, "malformed_json", response.status_code,
+                        elapsed_ms, is_retry, final=True
+                    )
                     raise FetchError(f"Malformed JSON response from WDQS: {e}")
 
                 try:
-                    return data["results"]["bindings"]
+                    result = data["results"]["bindings"]
                 except (KeyError, TypeError) as e:
+                    _log_telemetry(
+                        attempt_num, retries, "unexpected_shape", response.status_code,
+                        elapsed_ms, is_retry, final=True
+                    )
                     raise FetchError(f"Unexpected WDQS response shape: {e}")
+
+                _log_telemetry(
+                    attempt_num, retries, status_class, response.status_code,
+                    elapsed_ms, is_retry, final=True
+                )
+                return result
 
             # ================= RATE LIMITS / TRANSIENT SERVER ERRORS =================
             if response.status_code in [429, 502, 503]:
 
                 wait_time = 5 * (attempt + 1)
 
+                _log_telemetry(
+                    attempt_num, retries, status_class, response.status_code,
+                    elapsed_ms, is_retry
+                )
+
                 logger.warning(
                     "SPARQL error %s — retrying in %ss (attempt %s/%s)",
-                    response.status_code, wait_time, attempt + 1, retries
+                    response.status_code, wait_time, attempt_num, retries
                 )
 
                 time.sleep(wait_time)
@@ -69,19 +136,35 @@ def run_query(query):
                 continue
 
             # ================= PERMANENT ERRORS (malformed query etc.) =================
+            _log_telemetry(
+                attempt_num, retries, status_class, response.status_code,
+                elapsed_ms, is_retry, final=True
+            )
             raise FetchError(
                 f"SPARQL error {response.status_code}: {response.text[:200]}"
             )
 
         except requests.RequestException as e:
 
+            elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+            exc_class = _classify_exception(e)
+
+            _log_telemetry(
+                attempt_num, retries, exc_class, None,
+                elapsed_ms, is_retry
+            )
+
             wait_time = 5 * (attempt + 1)
 
             logger.warning(
                 "Fetch error: %s — retrying in %ss (attempt %s/%s)",
-                e, wait_time, attempt + 1, retries
+                e, wait_time, attempt_num, retries
             )
 
             time.sleep(wait_time)
 
+    _log_telemetry(
+        retries, retries, "all_retries_failed", None,
+        0, True, final=True
+    )
     raise FetchError("All retries failed — Wikidata Query Service is unreachable")
