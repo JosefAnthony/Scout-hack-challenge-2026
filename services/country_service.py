@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 SEED_PATH = BASE_DIR / "data" / "seed_countries.json"
 
 AFRICA = {"qid": "Q15", "name": "Africa", "iso2": None}
+ALL_COUNTRIES = {"qid": "ALL", "name": "All countries", "iso2": None}
 
 COUNTRIES_QUERY = """
 SELECT ?country ?countryLabel ?code WHERE {
@@ -125,8 +126,8 @@ def resolve_country(value):
 
     value = str(value).strip()
 
-    if value.lower() in ("all", "all_countries", "all countries"):
-        return {"qid": "ALL", "name": "All countries", "iso2": None}
+    if value.lower() in ("all", "all_countries", "all countries") or value.upper() == "ALL":
+        return ALL_COUNTRIES
 
     if value.lower() in ("africa", "q15", "wd:q15"):
         return AFRICA

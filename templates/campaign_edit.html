@@ -40,7 +40,13 @@
         </label>
         <div class="campaign-edit-grid">
             <label>Country or region
-                <input name="country" type="text" maxlength="100" required value="{{ values.country }}">
+                <select name="country" required>
+                    <option value="" disabled {% if not values.country %}selected{% endif %}>Select a country or region</option>
+                    {% for country in country_options %}
+                    <option value="{{ country.qid }}"{% if country.selected %} selected{% endif %}>{{ country.name }}</option>
+                    {% endfor %}
+                </select>
+                <small>Choose a supported country or region. Stable Wikidata identifiers are saved.</small>
             </label>
             <label>Geographic scope
                 <input name="geographic_scope" type="text" maxlength="120" required value="{{ values.geographic_scope }}">

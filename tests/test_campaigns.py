@@ -3,7 +3,12 @@ import sqlite3
 from pathlib import Path
 
 from database.seed_campaigns import seed_campaigns
-from services.campaigns import get_campaigns
+from services.campaigns import (
+    get_campaign_country_label,
+    get_campaign_country_options,
+    get_campaigns,
+    validate_campaign_update,
+)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -70,3 +75,30 @@ def test_campaign_import_preserves_maintainer_edits(temp_db):
     assert edited["name"] == "Maintainer version"
     assert edited["description"] == "An edited description."
     assert edited["task_types"] == ["missing_birthdate"]
+
+def test_campaign_country_selector_uses_stable_identifiers(temp_db):
+    options = get_campaign_country_options(selected="nigeria")
+
+    all_option = next(option for option in options if option["qid"] == "ALL")
+    nigeria = next(option for option in options if option["qid"] == "Q1033")
+
+    assert all_option["name"] == "All countries"
+    assert all_option["selected"] is False
+    assert nigeria["name"] == "Nigeria"
+    assert nigeria["selected"] is True
+    assert get_campaign_country_label("Q1033") == "Nigeria"
+    assert get_campaign_country_label("ALL") == "All countries"
+
+
+def test_campaign_validation_saves_stable_country_identifier(temp_db):
+    values = {
+        "name": "Stable Country Campaign",
+        "description": "A campaign with a stable country identifier.",
+        "country": "Nigeria",
+        "geographic_scope": "Nigeria",
+        "topic": "musicians",
+        "task_types": ["missing_birthdate"],
+    }
+
+    assert validate_campaign_update(values)["country"] == "Q1033"
+    assert validate_campaign_update({**values, "country": "all"})["country"] == "ALL"

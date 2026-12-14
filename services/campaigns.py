@@ -5,11 +5,28 @@ from datetime import datetime, timezone
 from database.db import ensure_schema, get_connection
 from database.seed_campaigns import seed_campaigns
 from services.cache_service import count_pool_tasks, make_search_key
-from services.country_service import resolve_country
+from services.country_service import ALL_COUNTRIES, get_countries, resolve_country
 from services.property_catalog import campaign_task_types_are_valid
+from services.sparql_builder import supports_all_countries
 
 
 VALID_CAMPAIGN_STATUSES = ("draft", "published", "unpublished", "archived")
+
+
+def get_campaign_country_options(selected=None, include_all=True):
+    selected_qid = None
+    resolved = resolve_country(selected)
+    if resolved:
+        selected_qid = resolved["qid"]
+
+    options = []
+    if include_all and supports_all_countries():
+        options.append({**ALL_COUNTRIES, "selected": selected_qid == ALL_COUNTRIES["qid"]})
+    options.extend({
+        **country,
+        "selected": selected_qid == country["qid"],
+    } for country in get_countries(include_africa=True))
+    return options
 
 
 def is_campaign_maintainer(username):
@@ -100,6 +117,15 @@ def get_campaign_task_estimate(campaign):
     return estimate if estimate else None
 
 
+def get_campaign_country_label(value):
+    resolved = resolve_country(value)
+    if resolved:
+        return resolved["name"]
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return ""
+
+
 def validate_campaign_update(values):
     text_fields = {
         "name": 120,
@@ -133,8 +159,10 @@ def validate_campaign_update(values):
         raise ValueError("Select at least one task type.")
     if len(task_types) != len(set(task_types)):
         raise ValueError("Each task type can only be selected once.")
-    if not resolve_country(cleaned["country"]):
+    resolved_country = resolve_country(cleaned["country"])
+    if not resolved_country:
         raise ValueError("Select a country or region that Scout recognizes.")
+    cleaned["country"] = resolved_country["qid"]
     if not campaign_task_types_are_valid(
         [{"topic": cleaned["topic"], "task_types": task_types}]
     ):

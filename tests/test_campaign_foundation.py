@@ -80,11 +80,10 @@ def test_campaign_creation_form_exposes_required_configuration(client):
     ):
         assert f'name="{field}"'.encode() in form.data
 
-    # Country suggestions come from the country catalog while still allowing
-    # a Wikidata QID to be entered by hand.
-    assert b'list="campaignCountryOptions"' in form.data
-    assert b'<datalist id="campaignCountryOptions">' in form.data
-    assert b'value="Nigeria"' in form.data
+    # Country choices come from the country catalog and save stable QIDs.
+    assert b'<select name="country"' in form.data
+    assert b'value="Q1033">Nigeria</option>' in form.data
+    assert b'value="ALL">All countries</option>' in form.data
 
     # Topic and task-type choices come from the shared property catalog.
     assert b'value="musicians"' in form.data

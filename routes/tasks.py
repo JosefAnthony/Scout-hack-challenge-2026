@@ -2,7 +2,7 @@ import logging
 
 from flask import Blueprint, jsonify, request, session
 
-from services.campaigns import get_campaigns
+from services.campaigns import get_campaign_country_label, get_campaigns
 from services.country_service import get_countries, resolve_country
 from services.property_catalog import resolve_label_language, validate_selection
 from services.sparql_builder import QUERY_LIMIT, build_query
@@ -242,10 +242,13 @@ def track_visit():
 # ================= LIST CAMPAIGNS =================
 @task_routes.route('/campaigns', methods=['GET'])
 def list_campaigns():
-    return jsonify(get_campaigns(
+    campaigns = get_campaigns(
         status=request.args.get("status"),
         search=request.args.get("search"),
-    ))
+    )
+    for campaign in campaigns:
+        campaign["country_label"] = get_campaign_country_label(campaign["country"])
+    return jsonify(campaigns)
 
 
 # ================= RUN CAMPAIGN =================

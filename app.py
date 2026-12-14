@@ -23,6 +23,8 @@ from routes.language import language_routes
 from routes.tasks import task_routes
 from services.campaigns import (
     create_campaign,
+    get_campaign_country_label,
+    get_campaign_country_options,
     get_campaign_publication_history,
     get_campaigns,
     get_campaign_task_estimate,
@@ -31,7 +33,6 @@ from services.campaigns import (
     update_campaign,
     validate_campaign_update,
 )
-from services.country_service import get_countries
 from services.preferences_service import get_preferences, DEFAULT_PREFERENCES
 from services.property_catalog import (
     get_property,
@@ -135,6 +136,7 @@ def inject_current_user():
             user and is_campaign_maintainer(user.get("username"))
         ),
         "user_preferences": preferences,
+        "campaign_country_label": get_campaign_country_label,
     }
 
 
@@ -167,9 +169,9 @@ def _campaign_csrf_token():
     return csrf_token
 
 
-def _campaign_country_options():
-    """Country names offered as suggestions in the campaign forms."""
-    return [country["name"] for country in get_countries()]
+def _campaign_country_options(selected=None):
+    """Country/region options for the campaign forms."""
+    return get_campaign_country_options(selected=selected, include_all=True)
 
 
 def _validate_campaign_csrf():
@@ -221,7 +223,7 @@ def create_campaign_form():
             values=values,
             csrf_token=_campaign_csrf_token(),
             error=None,
-            country_options=_campaign_country_options(),
+            country_options=_campaign_country_options(values["country"]),
         )
 
     _validate_campaign_csrf()
@@ -241,7 +243,7 @@ def create_campaign_form():
             values=values,
             csrf_token=_campaign_csrf_token(),
             error=str(exc),
-            country_options=_campaign_country_options(),
+            country_options=_campaign_country_options(values["country"]),
         ), 400
 
     campaign_id = create_campaign(changes, creator=username)
@@ -283,6 +285,7 @@ def edit_campaign(campaign_id):
         return render_template(
             "campaign_edit.html", campaign=campaign, values=campaign,
             csrf_token=csrf_token, error=None,
+            country_options=_campaign_country_options(campaign["country"]),
         )
 
     _validate_campaign_csrf()
@@ -305,6 +308,7 @@ def edit_campaign(campaign_id):
         return render_template(
             "campaign_edit.html", campaign=campaign, values=values,
             csrf_token=csrf_token, error=str(exc),
+            country_options=_campaign_country_options(values["country"]),
         ), 400
 
     result = update_campaign(campaign_id, expected_revision, changes, username)
@@ -324,6 +328,7 @@ def edit_campaign(campaign_id):
                 "This campaign changed since you opened the editor. "
                 "Your changes were not saved. Review the current version and try again."
             ),
+            country_options=_campaign_country_options(current["country"]),
         ), 409
 
     flash("Campaign changes saved.", "success")
@@ -336,7 +341,10 @@ def _render_campaign_preview(campaign, status=200, error=None):
     topic_definition = get_topic(campaign["topic"])
     sample_task = {
         "label": f"Example {topic_definition.label.lower()} item",
-        "country": campaign["geographic_scope"] or campaign["country"],
+        "country": (
+            campaign["geographic_scope"]
+            or get_campaign_country_label(campaign["country"])
+        ),
         "topic": topic_definition.label,
         "taskType": task_type,
         "message": task_definition.message,
@@ -396,6 +404,7 @@ def preview_campaign(campaign_id):
         return render_template(
             "campaign_edit.html", campaign=campaign, values=values,
             csrf_token=_campaign_csrf_token(), error=str(exc),
+            country_options=_campaign_country_options(values["country"]),
         ), 400
     return _render_campaign_preview({**campaign, **changes})
 

@@ -51,6 +51,10 @@ def _offset_clause(offset):
     return f"\nOFFSET {offset}" if offset else ""
 
 
+def supports_all_countries():
+    return True
+
+
 def _country_clause_for(resolved_country):
     if resolved_country["qid"] == "ALL":
         return ""

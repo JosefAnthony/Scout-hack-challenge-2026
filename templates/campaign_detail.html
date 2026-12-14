@@ -43,7 +43,8 @@
         </div>
         <p class="campaign-description">{{ campaign.description }}</p>
         <dl class="campaign-facts">
-            <div><dt>Geographic scope</dt><dd>{{ campaign.geographic_scope or campaign.country }}</dd></div>
+            <div><dt>Country or region</dt><dd>{{ campaign_country_label(campaign.country) }}</dd></div>
+            <div><dt>Geographic scope</dt><dd>{{ campaign.geographic_scope }}</dd></div>
             <div><dt>Topic</dt><dd>{{ campaign.topic | replace("_", " ") | title }}</dd></div>
         </dl>
         <div class="campaign-task-types">
