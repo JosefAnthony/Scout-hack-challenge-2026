@@ -76,6 +76,25 @@ Set `@metadata.name` to the language's own name (for example `Hausa`) and
 `@metadata.dir` to `ltr` or `rtl`, then translate the values. `qqq.json`
 explains what each message is for.
 
+The language selector in the header lists the languages available in the "translations/" directory. Scout remembers the selected language in a "scout_lang" cookie. If no language has been selected, Scout checks the browser's preferred language. You can preview a language for one page view using "?uselang=fr".
+
+Translation files
+
+Each supported language has a JSON file named with its language code, such as "en.json", "fr.json", or "ha.json".
+
+- "en.json" is the default English message catalogue and contains the complete set of interface messages.
+- Other language files use the same message keys as "en.json", with translated values.
+- "qqq.json" contains documentation explaining the purpose of each message for translators.
+
+Adding a language
+
+1. Copy "translations/en.json" and rename the copy using the new language code, for example "translations/es.json".
+2. Update the "@metadata" section with the language's own name and text direction ("ltr" or "rtl").
+3. Translate the message values while keeping the original message keys unchanged.
+4. Preserve placeholders such as "$1" and "$2", because the application replaces them with dynamic values.
+5. Check that every message in "en.json" has a corresponding translation.
+
+The application uses English when a translation is missing or a requested language is unsupported. Adding a language to the translation catalogue does not require creating a separate set of page templates.
 ## Label languages
 
 Task cards show each Wikidata item's label in the interface language. The task
