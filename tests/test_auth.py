@@ -370,3 +370,46 @@ def test_preferences_are_not_stored_in_oauth_session(client, configured, monkeyp
         assert "access_token" not in str(session)
         assert "token-123" not in str(session)
         assert session.get("preferences") == {"locale": "en", "task_density": "comfortable"}
+
+def test_dev_login_is_hidden_without_debug_and_username(client, monkeypatch):
+    import app as flask_app
+
+    monkeypatch.delenv("SCOUT_DEV_LOGIN", raising=False)
+    monkeypatch.setattr(flask_app.app, "debug", True)
+    assert client.get("/auth/dev-login").status_code == 404
+
+    monkeypatch.setenv("SCOUT_DEV_LOGIN", "Trusted Editor")
+    monkeypatch.setattr(flask_app.app, "debug", False)
+    assert client.get("/auth/dev-login").status_code == 404
+
+
+def test_dev_sign_in_link_is_shown_only_when_enabled(client, monkeypatch):
+    import app as flask_app
+
+    monkeypatch.delenv("SCOUT_DEV_LOGIN", raising=False)
+    monkeypatch.setattr(flask_app.app, "debug", True)
+    assert b"Dev sign-in" not in client.get("/campaigns").data
+
+    monkeypatch.setenv("SCOUT_DEV_LOGIN", "Trusted Editor")
+    assert b"Dev sign-in" in client.get("/campaigns").data
+
+
+def test_dev_login_signs_in_a_local_maintainer(client, monkeypatch):
+    import app as flask_app
+
+    monkeypatch.setenv("CAMPAIGN_MAINTAINERS", "Trusted Editor")
+    monkeypatch.setenv("SCOUT_DEV_LOGIN", "Trusted Editor")
+    monkeypatch.setattr(flask_app.app, "debug", True)
+
+    response = client.get("/auth/dev-login?next=/campaigns/manage")
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/campaigns/manage")
+    with client.session_transaction() as session:
+        assert session["user"]["username"] == "Trusted Editor"
+        assert session["user"]["editcount_site"] == "wikidata"
+
+    dashboard = client.get("/campaigns/manage")
+    assert dashboard.status_code == 200
+    assert b"Create a new campaign" in dashboard.data
+    assert b"Dev sign-in" not in dashboard.data

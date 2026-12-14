@@ -24,5 +24,8 @@
 </div>
 {% else %}
 <a class="login-button" href="{{ url_for('auth.login', next=request.path) }}">Login</a>
+{% if dev_login_enabled %}
+<a class="account-link" href="{{ url_for('auth.dev_login', next=request.path) }}">Dev sign-in</a>
+{% endif %}
 {% endif %}
 <a href="{{ url_for('auth.oauth_help') }}">Why does Scout request Wikimedia access?</a>

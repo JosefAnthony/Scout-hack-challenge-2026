@@ -320,6 +320,13 @@ $env:CAMPAIGN_MAINTAINERS="YourWikimediaUsername"
 python app.py
 ```
 
+For local UI testing without Wikimedia OAuth, set `SCOUT_DEV_LOGIN` to a
+username and run Scout in debug mode (`python app.py`). A **Dev sign-in** link
+then appears in the header, or visit `/auth/dev-login` directly. This bypass is
+ignored unless `SCOUT_DEV_LOGIN` is set and Flask is in debug mode; never set it
+in production. Add the same username to `CAMPAIGN_MAINTAINERS` to see the
+campaign management tools.
+
 Maintainers use `/campaigns/manage` to:
 
 - create private drafts with a title, description, country or region,

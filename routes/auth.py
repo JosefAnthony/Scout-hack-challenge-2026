@@ -13,6 +13,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 from flask import (
     Blueprint,
+    abort,
     current_app,
     redirect,
     render_template,
@@ -110,6 +111,32 @@ def login():
         "state": state,
     }
     return redirect(f"{AUTHORIZE_URL}?{urlencode(params)}")
+
+
+@auth_routes.route("/auth/dev-login")
+def dev_login():
+    """Local-only sign-in for testing without Wikimedia OAuth.
+
+    Enabled only when Flask is in debug mode and ``SCOUT_DEV_LOGIN`` names the
+    username to use. Elsewhere the route behaves as if it does not exist.
+    """
+    username = os.environ.get("SCOUT_DEV_LOGIN", "").strip()
+    if not current_app.debug or not username:
+        abort(404)
+
+    current_app.logger.warning(
+        "Development sign-in used for %s. Do not set SCOUT_DEV_LOGIN in production.",
+        username,
+    )
+    session.clear()
+    session["user"] = {
+        "username": username,
+        "sub": "dev",
+        "editcount": 0,
+        "editcount_site": "wikidata",
+    }
+    session["preferences"] = {"locale": "en", "task_density": "comfortable"}
+    return redirect(safe_next(request.args.get("next")) or url_for("campaigns"))
 
 
 def _exchange_code(code):

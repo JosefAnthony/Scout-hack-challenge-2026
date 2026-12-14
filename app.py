@@ -134,6 +134,9 @@ def inject_current_user():
         "is_campaign_maintainer": bool(
             user and is_campaign_maintainer(user.get("username"))
         ),
+        "dev_login_enabled": bool(
+            app.debug and os.environ.get("SCOUT_DEV_LOGIN", "").strip()
+        ),
         "user_preferences": preferences,
     }
 
