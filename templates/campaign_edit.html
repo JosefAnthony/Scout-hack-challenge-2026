@@ -59,8 +59,11 @@
         </label>
         <label>Topic
             <select name="topic" required>
+                <option value="" disabled {% if not values.topic %}selected{% endif %}>Select a topic</option>
                 {% for value, label in topic_options %}
+                {% if value != "all" %}
                 <option value="{{ value }}"{% if values.topic == value %} selected{% endif %}>{{ label }}</option>
+                {% endif %}
                 {% endfor %}
             </select>
         </label>

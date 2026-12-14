@@ -8,7 +8,7 @@ from database.db import ensure_schema, get_connection
 from database.seed_campaigns import seed_campaigns
 from services.cache_service import count_pool_tasks, make_search_key
 from services.country_service import ALL_COUNTRIES, get_countries, resolve_country
-from services.property_catalog import campaign_task_types_are_valid
+from services.property_catalog import campaign_task_types_are_valid, get_topic
 from services.sparql_builder import supports_all_countries
 
 
@@ -149,6 +149,10 @@ def validate_campaign_update(values):
                 f"{max_length} characters or fewer."
             )
         cleaned[field] = value
+
+    # Validate topic against known topics
+    if not get_topic(cleaned["topic"]):
+        raise ValueError("Select a supported topic.")
 
     image_url = values.get("image_url", "")
     if image_url is None:
