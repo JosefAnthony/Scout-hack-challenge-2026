@@ -20,7 +20,7 @@
             <a href="/">{{ t('scout-nav-finder') }}</a>
             <a href="/campaigns" aria-current="page">{{ t('scout-nav-campaigns') }}</a>
             {% if is_campaign_maintainer %}
-            <a href="/campaigns/manage">Manage campaigns</a>
+            <a href="/campaigns/manage">{{ t('scout-nav-manage-campaigns') }}</a>
             {% endif %}
             {% include "_account.html" %}
             {% include "_language_selector.html" %}

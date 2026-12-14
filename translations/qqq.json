@@ -6,6 +6,7 @@
 	"scout-nav-label": "Accessible name (aria-label) of the header navigation.",
 	"scout-nav-finder": "Header link to the task finder on the home page.",
 	"scout-nav-campaigns": "Header link to the campaigns page.",
+	"scout-nav-manage-campaigns": "Header link to the campaign management page. Only shown to signed-in campaign maintainers.",
 	"scout-intro": "Tagline under the Scout heading on the home page.",
 	"scout-finder-heading": "Heading of the task finder form.",
 	"scout-finder-country": "Label of the country dropdown in the task finder.",

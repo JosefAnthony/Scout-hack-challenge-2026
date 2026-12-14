@@ -18,6 +18,11 @@
         <a class="brand" href="/">Scout</a>
         <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
             <a href="#finder">{{ t('scout-nav-finder') }}</a>
+            <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+            {% if is_campaign_maintainer %}
+            <a href="/campaigns/manage">{{ t('scout-nav-manage-campaigns') }}</a>
+            {% endif %}
+            {% include "_account.html" %}
             {% include "_language_selector.html" %}
         </nav>
     </div>

@@ -46,6 +46,45 @@ def test_campaign_management_requires_an_authorized_maintainer(client):
     assert client.get("/campaigns").status_code == 200
 
 
+def test_campaign_management_navigation_is_only_shown_to_maintainers(client):
+    public_paths = ["/", "/campaigns", "/campaigns/nigerian_musicians", "/auth/help"]
+
+    for path in public_paths:
+        response = client.get(path)
+        assert response.status_code == 200
+        assert b'href="/campaigns"' in response.data
+        assert b'href="/campaigns/manage"' not in response.data
+
+    sign_in(client, "Regular Editor")
+    for path in [*public_paths, "/contributions"]:
+        response = client.get(path)
+        assert response.status_code == 200
+        assert b'href="/campaigns"' in response.data
+        assert b'href="/campaigns/manage"' not in response.data
+
+    sign_in(client, "Trusted Editor")
+    for path in [*public_paths, "/contributions"]:
+        response = client.get(path)
+        assert response.status_code == 200
+        assert b'href="/campaigns"' in response.data
+        assert b'href="/campaigns/manage"' in response.data
+        assert b"Manage campaigns" in response.data
+
+
+def test_maintainer_tools_keep_public_campaign_browsing(client):
+    sign_in(client, "Trusted Editor")
+
+    for path in [
+        "/campaigns/manage",
+        "/campaigns/manage/new",
+        "/campaigns/manage/nigerian_musicians/edit",
+    ]:
+        response = client.get(path)
+        assert response.status_code == 200
+        assert b'href="/campaigns"' in response.data
+        assert b'href="/campaigns/manage"' in response.data
+
+
 def test_maintainer_can_unpublish_and_republish_without_losing_campaign_history(
     client, temp_db,
 ):
