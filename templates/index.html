@@ -123,6 +123,544 @@
 </footer>
 
 <script>
+
+    <!DOCTYPE html>
+<html lang="{{ ui_language.code }}" dir="{{ ui_language.dir }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Explore Wikidata items missing information, find tasks by topic or country, and get practical guidance to help improve the data.">
+    <title>{{ t('scout-page-title') }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=10">
+    <script src="/static/task-labels.js?v=1" data-fallback-title="{{ t('scout-label-fallback') }}"></script>
+</head>
+<body>
+
+<header class="site-header">
+    <div class="inner">
+        <a class="brand" href="/">Scout</a>
+        <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
+            <a href="#finder">{{ t('scout-nav-finder') }}</a>
+            {% include "_language_selector.html" %}
+        </nav>
+    </div>
+</header>
+
+<main>
+
+    {% set login_status = request.args.get('login') %}
+    {% if login_status %}
+    <div class="notice{% if login_status != 'denied' %} notice--error{% endif %}" role="alert">
+        {% if login_status == 'denied' %}
+        Sign-in was cancelled.
+        {% elif login_status == 'not-configured' %}
+        Sign-in is not configured on this server.
+        {% else %}
+        Sign-in did not complete. Please try again.
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="page-intro">
+        <h1>Scout</h1>
+        <p>{{ t('scout-intro') }}</p>
+    </div>
+
+    <!-- ================= TASK FINDER ================= -->
+    <section id="finder" aria-labelledby="finder-heading">
+        <h2 id="finder-heading">{{ t('scout-finder-heading') }}</h2>
+
+        <form id="taskForm">
+            <div>
+                <label for="country">{{ t('scout-finder-country') }}</label>
+                <select id="country" name="country">
+                    <option value="all" selected>All countries</option>
+                </select>
+            </div>
+            <div>
+                <label for="topic">{{ t('scout-finder-topic') }}</label>
+                <select id="topic" name="topic">
+                    {% for value, label in topic_options %}
+                    <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="type">{{ t('scout-finder-property') }}</label>
+                <select id="type" name="type">
+                    {% for value, label in property_options %}
+                    <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <button class="btn-primary" type="submit" id="findBtn">{{ t('scout-finder-submit') }}</button>
+            </div>
+        </form>
+    </section>
+
+    <!-- ================= RESULTS ================= -->
+    <section id="results" aria-labelledby="results-heading" aria-live="polite">
+        <div class="results-bar" id="resultsBar" hidden>
+            <h2 id="results-heading">Tasks</h2>
+            <span class="results-context" id="resultsContext"></span>
+            <span class="task-count" id="taskCount"></span>
+            <div class="toolbar-actions">
+                <button type="button" id="clearFiltersBtn" class="filter-group" aria-label="Clear all filters">Clear filters</button>
+            </div>
+        </div>
+
+        <ul class="task-list" id="taskList"></ul>
+
+        <nav class="pagination" id="pagination" aria-label="Task result pages" hidden>
+            <button type="button" id="previousPageBtn">Previous</button>
+            <span id="pageStatus" aria-live="polite"></span>
+            <button type="button" id="nextPageBtn">Next</button>
+        </nav>
+
+        <p class="results-note" id="resultsNote" hidden></p>
+
+        <div class="state" id="loadingState" role="status" aria-live="polite" hidden>
+            <p>Loading tasks…</p>
+        </div>
+
+        <div class="state" id="emptyState" hidden>
+            <p id="emptyMessage">No tasks found for these filters.</p>
+            <p>Scout checks Wikidata in the background, so a new combination
+               may take a few moments to appear.</p>
+        </div>
+
+        <div class="state" id="errorState" hidden>
+            <p id="errorMessage">Could not load tasks.</p>
+            <button type="button" id="retryBtn">Retry</button>
+        </div>
+    </section>
+
+</main>
+
+<footer class="site-footer">
+    <div class="inner">
+        {% set wdqs_link %}<a href="https://query.wikidata.org">{{ t('scout-footer-wdqs') }}</a>{% endset %}
+        <span>{{ t('scout-footer-data', wdqs_link) }}</span>
+    </div>
+</footer>
+
+<script>
+let currentTasks = [];
+let currentPage = 0;
+const PAGE_SIZE = 20;
+const BATCH_SIZE = 20;
+let lastRequest = null;
+let discoveryPollTimer = null;
+let discoveryPollCount = 0;
+let cursorHistory = [null];
+let paging = {
+    cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
+    capped: false, sampled: false, discovering: false
+};
+
+const FALLBACK_COUNTRIES = [
+    { qid: "Q1033", name: "Nigeria", iso2: null },
+    { qid: "Q117", name: "Ghana", iso2: null },
+    { qid: "Q114", name: "Kenya", iso2: null }
+];
+
+// ================= HELPERS =================
+function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+}
+
+function formatDate(iso) {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (isNaN(d)) return null;
+    return d.toLocaleDateString(document.documentElement.lang || undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function stripEmoji(name) {
+    return String(name).replace(/^[\p{Extended_Pictographic}\u200d\ufe0f]+\s*/u, "").trim() || name;
+}
+
+function selectedText(id) {
+    const select = document.getElementById(id);
+    const option = select.selectedOptions[0];
+    return option ? option.textContent : "";
+}
+
+function formContext() {
+    return [selectedText("country"), selectedText("topic"), selectedText("type")]
+        .filter(Boolean)
+        .join(" · ");
+}
+
+function setState(state) {
+    const loadingState = document.getElementById("loadingState");
+    loadingState.hidden = state !== "loading";
+    loadingState.setAttribute("aria-busy", String(state === "loading"));
+    document.getElementById("emptyState").hidden = state !== "empty";
+    document.getElementById("errorState").hidden = state !== "error";
+}
+
+function cancelDiscoveryPoll() {
+    if (discoveryPollTimer !== null) {
+        clearTimeout(discoveryPollTimer);
+        discoveryPollTimer = null;
+    }
+}
+
+function scheduleDiscoveryPoll() {
+    if (discoveryPollCount >= 10) return;
+    cancelDiscoveryPoll();
+    discoveryPollTimer = setTimeout(() => {
+        discoveryPollTimer = null;
+        fetchFormTasks(false, { auto: true });
+    }, 5000);
+}
+
+function showResultsBar() {
+    document.getElementById("resultsBar").hidden = false;
+}
+
+function hideResultsBar() {
+    document.getElementById("resultsBar").hidden = true;
+}
+
+// ================= COUNTRY DROPDOWN =================
+async function loadCountries() {
+    const select = document.getElementById("country");
+    let countries;
+
+    try {
+        const res = await fetch('/api/tasks/countries');
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data) || data.length === 0) throw new Error("bad response");
+        countries = data;
+    } catch (err) {
+        console.error("Country API failed, using fallback list", err);
+        countries = FALLBACK_COUNTRIES;
+    }
+
+    select.innerHTML = "";
+
+    const allOption = document.createElement("option");
+    allOption.value = "all";
+    allOption.textContent = "All countries";
+    allOption.selected = true;
+    select.appendChild(allOption);
+
+    countries.forEach(c => {
+        const option = document.createElement("option");
+        option.value = c.qid;
+        option.textContent = c.name;
+        select.appendChild(option);
+    });
+
+    if (select.options.length === 1) {
+        const option = document.createElement("option");
+        option.value = "Q1033";
+        option.textContent = "Nigeria";
+        select.appendChild(option);
+    }
+    select.value = "all";
+}
+
+// ================= FORM SUBMIT =================
+async function runWithButtonLoader(button, action, loadingLabel) {
+    if (button.disabled) return;
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.classList.add("is-loading");
+    button.textContent = loadingLabel;
+    try {
+        await action();
+    } finally {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        button.classList.remove("is-loading");
+        button.textContent = originalText;
+    }
+}
+
+document.getElementById("taskForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
+});
+
+document.getElementById("retryBtn").addEventListener("click", function () {
+    runWithButtonLoader(this, () => {
+        if (lastRequest) {
+            return fetchUrl(lastRequest.url, { live: lastRequest.live, mode: lastRequest.mode,
+                                               context: lastRequest.context });
+        }
+        return fetchFormTasks(false);
+    }, "Retrying");
+});
+
+document.getElementById("clearFiltersBtn").addEventListener("click", function () {
+    document.getElementById("country").value = "all";
+    document.getElementById("topic").value = "all";
+    document.getElementById("type").value = "any";
+    document.getElementById("topic").dispatchEvent(new Event("change"));
+    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
+});
+
+function fetchFormTasks(live, opts = {}) {
+    if (!opts.auto) discoveryPollCount = 0;
+    const country = document.getElementById("country").value;
+    const topic = document.getElementById("topic").value;
+    const type = document.getElementById("type").value;
+
+    const params = new URLSearchParams({
+        country, topic, type, meta: "1", limit: String(BATCH_SIZE),
+        lang: ScoutLabels.language()
+    });
+    if (live) params.set("live", "1");
+    rememberSearch({ country, topic, type });
+
+    return fetchUrl(`/api/tasks/?${params}`, {
+        live,
+        mode: "form",
+        context: formContext(),
+        scroll: !opts.auto
+    });
+}
+
+// ================= FETCH + RENDER =================
+async function fetchUrl(url, options = {}) {
+
+    cancelDiscoveryPoll();
+
+    lastRequest = {
+        url,
+        live: options.live || false,
+        mode: options.mode || "form",
+        context: options.context || ""
+    };
+
+    const list = document.getElementById("taskList");
+    list.innerHTML = "";
+    document.getElementById("pagination").hidden = true;
+    hideResultsBar();
+    setState("loading");
+    document.querySelector("#loadingState p").textContent = options.mode === "campaign"
+        ? "Loading campaign tasks…" : "Loading tasks…";
+    if (options.scroll !== false) {
+        document.getElementById("results").scrollIntoView({ block: "start" });
+    }
+
+    try {
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (!res.ok || data.error) {
+            setState("error");
+            document.getElementById("errorMessage").textContent =
+                data.error || `Request failed (${res.status}).`;
+            return;
+        }
+
+        let tasks;
+        if (Array.isArray(data)) {
+            tasks = data;
+            paging.total = data.length;
+            paging.cursor = null;
+            paging.nextCursor = null;
+            paging.capped = false;
+            paging.sampled = false;
+            paging.discovering = false;
+        } else {
+            tasks = data.tasks || [];
+            paging.total = data.total || tasks.length;
+            paging.cursor = data.cursor ?? null;
+            paging.nextCursor = data.nextCursor ?? null;
+            paging.capped = Boolean(data.capped);
+            paging.sampled = Boolean(data.sampled);
+            paging.discovering = Boolean(data.discovering);
+        }
+
+        currentTasks = tasks;
+        currentPage = 0;
+        cursorHistory = [null];
+
+        if (currentTasks.length === 0) {
+            const emptyMessage = document.getElementById("emptyMessage");
+            if (paging.discovering && lastRequest.mode === "form") {
+                discoveryPollCount += 1;
+                emptyMessage.textContent =
+                    `Scout is discovering tasks for these filters — `
+                    + `checking again shortly (${Math.min(discoveryPollCount, 10)}/10).`;
+                scheduleDiscoveryPoll();
+            } else {
+                discoveryPollCount = 0;
+                emptyMessage.textContent = "No tasks found for these filters.";
+            }
+            setState("empty");
+            return;
+        }
+
+        discoveryPollCount = 0;
+        setState("none");
+        showResultsBar();
+
+        document.getElementById("resultsContext").textContent = lastRequest.context;
+        renderTasks();
+
+    } catch (err) {
+        setState("error");
+        document.getElementById("errorMessage").textContent = "Could not load tasks.";
+        console.error(err);
+    }
+}
+
+function renderTasks() {
+    const list = document.getElementById("taskList");
+    list.innerHTML = "";
+
+    const filtered = currentTasks;
+    const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    currentPage = Math.min(currentPage, pageCount - 1);
+    const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+
+    const countEl = document.getElementById("taskCount");
+    countEl.textContent = paging.total > currentTasks.length
+        ? `${currentTasks.length} of ${paging.total} tasks`
+        : `${currentTasks.length} task${currentTasks.length === 1 ? "" : "s"}`;
+
+    visible.forEach(task => {
+        const li = document.createElement("li");
+
+        const checked = formatDate(task.fetchedAt);
+        const metaBits = [`<code>${esc(task.qid)}</code>`];
+        if (task.country) metaBits.push(esc(task.country));
+        if (task.topic) metaBits.push(esc(task.topic).replace(/_/g, " "));
+        if (checked) metaBits.push(`checked ${esc(checked)}`);
+
+        li.innerHTML = `
+            <div class="task-head">
+                <a class="task-title" href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener"${ScoutLabels.titleAttributes(task)}>${esc(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
+                <span class="badge badge-${esc(task.difficulty)}">${esc(task.difficulty)}</span>
+            </div>
+            <p class="task-meta">${metaBits.join(" · ")}</p>
+            <p class="task-missing"><span class="label">Missing: </span>${esc(task.property)}</p>
+            ${task.taskType === "missing_reference"
+                ? `<p class="task-message">${esc(task.message)}</p>` : ""}
+            <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
+            ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
+            <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+        `;
+
+        list.appendChild(li);
+    });
+
+    const pagination = document.getElementById("pagination");
+    pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
+    document.getElementById("previousPageBtn").disabled = cursorHistory.length <= 1;
+    document.getElementById("nextPageBtn").disabled = !paging.nextCursor;
+    document.getElementById("pageStatus").textContent = `Batch ${cursorHistory.length}`;
+
+    const note = document.getElementById("resultsNote");
+    if (paging.discovering) {
+        note.textContent = "Scout is discovering more tasks for these filters in the background. This page will update automatically.";
+        note.hidden = false;
+    } else if (paging.sampled && document.getElementById("country").value === "all") {
+        note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";
+        note.hidden = false;
+    } else {
+        note.hidden = true;
+    }
+}
+
+// ================= PAGINATION =================
+async function fetchPageAtCursor(cursor, pushHistory) {
+    if (!lastRequest || lastRequest.mode !== "form") return;
+    const url = new URL(lastRequest.url, window.location.origin);
+    if (cursor === null) {
+        url.searchParams.delete("cursor");
+    } else {
+        url.searchParams.set("cursor", String(cursor));
+    }
+    url.searchParams.delete("live");
+
+    const response = await fetch(url);
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || response.status);
+
+    currentTasks = data.tasks || [];
+    paging.total = data.total ?? currentTasks.length;
+    paging.cursor = data.cursor ?? null;
+    paging.nextCursor = data.nextCursor ?? null;
+    paging.capped = Boolean(data.capped);
+    paging.sampled = Boolean(data.sampled);
+    paging.discovering = Boolean(data.discovering);
+    currentPage = 0;
+    if (pushHistory) cursorHistory.push(cursor);
+    renderTasks();
+}
+
+document.getElementById("previousPageBtn").addEventListener("click", async () => {
+    if (cursorHistory.length <= 1) return;
+    cursorHistory.pop();
+    await fetchPageAtCursor(cursorHistory[cursorHistory.length - 1], false);
+});
+
+document.getElementById("nextPageBtn").addEventListener("click", async function () {
+    if (!paging.nextCursor) return;
+    const target = paging.nextCursor;
+
+    this.disabled = true;
+    this.setAttribute("aria-busy", "true");
+    this.classList.add("is-loading");
+    const original = this.textContent;
+    this.textContent = "Loading…";
+    try {
+        await fetchPageAtCursor(target, true);
+    } catch (error) {
+        console.error("Failed to load the next task batch", error);
+    } finally {
+        this.disabled = false;
+        this.removeAttribute("aria-busy");
+        this.classList.remove("is-loading");
+        this.textContent = original;
+    }
+});
+
+// ================= TOPIC-AWARE PROPERTY OPTIONS =================
+// Applicability comes from the central property catalog rendered by Flask.
+const PROPERTY_TOPICS = {{ property_topics_json | tojson }};
+
+function propertyAvailableForTopic(type, topic) {
+    const allowed = PROPERTY_TOPICS[type];
+    if (!allowed) return false;
+    if (topic === "all") return allowed.length > 0;
+    return allowed.includes("*") || allowed.includes(topic);
+}
+
+document.getElementById("topic").addEventListener("change", function () {
+    const typeSelect = document.getElementById("type");
+
+    Array.from(typeSelect.options).forEach(option => {
+        if (option.value === "any") return;
+        const available = propertyAvailableForTopic(option.value, this.value);
+        option.hidden = !available;
+        option.disabled = !available;
+    });
+
+    if (!propertyAvailableForTopic(typeSelect.value, this.value)) {
+        const fallback = Array.from(typeSelect.options)
+            .find(option => !option.disabled && !option.hidden);
+        typeSelect.value = fallback ? fallback.value : "any";
+    }
+});
+document.getElementById("topic").dispatchEvent(new Event("change"));
+
+// ================= SEARCH 
+    
 let currentTasks = [];
 let currentPage = 0;
 const PAGE_SIZE = 20;
