@@ -10,9 +10,7 @@ sys.path.insert(0, str(ROOT))
 
 from services.sparql_builder import build_query
 
-
-FIXTURE_FILE = ROOT / "tests" / "fixtures" / "query_benchmarks.json"
-
+FIXTURE_FILE = ROOT / "tests" / "query_benchmarks.json"
 
 def load_benchmarks():
     with FIXTURE_FILE.open(encoding="utf-8") as fixture:
