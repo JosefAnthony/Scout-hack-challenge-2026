@@ -813,6 +813,24 @@ button.campaign-action:hover {
 
 .campaign-action--primary:focus-visible { outline-offset: 4px; }
 
+button.campaign-action--secondary {
+    background: transparent;
+    border: 1px solid var(--accent);
+    color: var(--accent-dark);
+}
+
+button.campaign-action--secondary:hover {
+    background: var(--mid-bg);
+    border-color: var(--accent);
+    color: var(--accent-dark);
+}
+
+.campaign-edit-hint {
+    color: var(--muted);
+    font-size: 13px;
+    margin: 10px 0 0;
+}
+
 button.campaign-action:disabled { cursor: wait; }
 
 .campaign-results {

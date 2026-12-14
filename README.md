@@ -329,10 +329,12 @@ campaign management tools.
 
 Maintainers use `/campaigns/manage` to:
 
-- create private drafts with a title, description, country or region,
+- create a campaign with a title, description, country or region,
   geographic scope, topic, and one or more missing-property task types drawn
   from the central property catalog; the country field suggests supported
   countries and also accepts a Wikidata QID;
+- choose **Save as draft** to keep it private, or **Save and publish** to make
+  it public immediately and record the publication in the same step;
 - edit an existing campaign, with revision checks that prevent one editor from
   overwriting another editor's changes;
 - preview a campaign exactly as contributors will see it; and

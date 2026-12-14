@@ -248,10 +248,25 @@ def create_campaign_form():
         ), 400
 
     campaign_id = create_campaign(changes, creator=username)
-    flash(
-        f"Draft saved: {changes['name']}. It remains private until published.",
-        "success",
-    )
+    if request.form.get("action") == "publish":
+        try:
+            set_campaign_publication(campaign_id, True, username)
+        except ValueError as exc:
+            flash(
+                f"Draft saved: {changes['name']}, but it could not be published: {exc}",
+                "error",
+            )
+        else:
+            flash(
+                f"Campaign published: {changes['name']}. "
+                "It is now available on the public campaigns page.",
+                "success",
+            )
+    else:
+        flash(
+            f"Draft saved: {changes['name']}. It remains private until published.",
+            "success",
+        )
     return redirect(url_for("manage_campaigns", _anchor=f"campaign-{campaign_id}"))
 
 

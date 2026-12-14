@@ -80,6 +80,12 @@ def test_campaign_creation_form_exposes_required_configuration(client):
     ):
         assert f'name="{field}"'.encode() in form.data
 
+    # Both submission choices are offered.
+    assert b'name="action" value="draft"' in form.data
+    assert b'name="action" value="publish"' in form.data
+    assert b"Save as draft" in form.data
+    assert b"Save and publish" in form.data
+
     # Country suggestions come from the country catalog while still allowing
     # a Wikidata QID to be entered by hand.
     assert b'list="campaignCountryOptions"' in form.data
@@ -89,6 +95,127 @@ def test_campaign_creation_form_exposes_required_configuration(client):
     # Topic and task-type choices come from the shared property catalog.
     assert b'value="musicians"' in form.data
     assert b'value="missing_birthdate"' in form.data
+
+
+def campaign_form_data(client, name, **overrides):
+    """Valid creation payload with the current CSRF token."""
+    data = {
+        "csrf_token": csrf_token(client),
+        "name": name,
+        "description": "Configured by a maintainer through the web form.",
+        "country": "Nigeria",
+        "geographic_scope": "Nigeria",
+        "topic": "musicians",
+        "task_types": ["missing_genre"],
+    }
+    data.update(overrides)
+    return data
+
+
+def test_save_as_draft_keeps_campaign_private(client, temp_db):
+    sign_in(client, "Trusted Editor")
+    assert client.get("/campaigns/manage/new").status_code == 200
+
+    response = client.post(
+        "/campaigns/manage/new",
+        data=campaign_form_data(client, "Draft Only Campaign", action="draft"),
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Draft saved" in response.data
+    assert b"remains private" in response.data
+    assert b"Campaign published" not in response.data
+
+    conn = sqlite3.connect(temp_db)
+    saved = conn.execute(
+        "SELECT status, is_published FROM campaigns WHERE id = ?",
+        ("draft_only_campaign",),
+    ).fetchone()
+    history = conn.execute(
+        "SELECT count(*) FROM campaign_publication_history WHERE campaign_id = ?",
+        ("draft_only_campaign",),
+    ).fetchone()[0]
+    conn.close()
+
+    assert saved == ("draft", 0)
+    assert history == 0
+
+    public_ids = {
+        item["id"] for item in client.get("/api/tasks/campaigns").get_json()
+    }
+    assert "draft_only_campaign" not in public_ids
+    assert client.get("/campaigns/draft_only_campaign").status_code == 404
+    assert client.get("/api/tasks/campaign/draft_only_campaign").status_code == 404
+
+
+def test_save_and_publish_makes_campaign_public(client, temp_db):
+    sign_in(client, "Trusted Editor")
+    assert client.get("/campaigns/manage/new").status_code == 200
+    cache_task("Q810001", "missing_genre")
+
+    response = client.post(
+        "/campaigns/manage/new",
+        data=campaign_form_data(client, "Published On Save Campaign", action="publish"),
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"Campaign published" in response.data
+    assert b"public campaigns page" in response.data
+
+    conn = sqlite3.connect(temp_db)
+    rows = conn.execute(
+        "SELECT status, is_published FROM campaigns WHERE id = ?",
+        ("published_on_save_campaign",),
+    ).fetchall()
+    history = conn.execute(
+        "SELECT action, actor_username FROM campaign_publication_history "
+        "WHERE campaign_id = ?",
+        ("published_on_save_campaign",),
+    ).fetchall()
+    conn.close()
+
+    # One save creates exactly one campaign, published in place.
+    assert rows == [("published", 1)]
+    assert history == [("published", "Trusted Editor")]
+
+    public_ids = {
+        item["id"] for item in client.get("/api/tasks/campaigns").get_json()
+    }
+    assert "published_on_save_campaign" in public_ids
+    detail = client.get("/campaigns/published_on_save_campaign")
+    assert detail.status_code == 200
+    assert b"Published On Save Campaign" in detail.data
+
+    body = client.get(
+        "/api/tasks/campaign/published_on_save_campaign?limit=10"
+    ).get_json()
+    assert {task["taskType"] for task in body["tasks"]} == {"missing_genre"}
+    assert {task["qid"] for task in body["tasks"]} == {"Q810001"}
+
+
+def test_publish_action_still_rejects_invalid_configuration(client, temp_db):
+    sign_in(client, "Trusted Editor")
+    assert client.get("/campaigns/manage/new").status_code == 200
+
+    response = client.post(
+        "/campaigns/manage/new",
+        data=campaign_form_data(
+            client, "Invalid Publish Campaign", action="publish", topic=""
+        ),
+    )
+
+    assert response.status_code == 400
+    assert b"Campaign published" not in response.data
+
+    conn = sqlite3.connect(temp_db)
+    saved = conn.execute(
+        "SELECT count(*) FROM campaigns WHERE id = ?",
+        ("invalid_publish_campaign",),
+    ).fetchone()[0]
+    conn.close()
+    assert saved == 0
 
 
 def test_campaign_setup_button_is_visible_to_maintainers(client):

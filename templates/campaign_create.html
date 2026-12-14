@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Create a private Scout campaign draft.">
+    <meta name="description" content="Create a Scout campaign as a draft or publish it immediately.">
     <title>New campaign — Scout</title>
-    <link rel="stylesheet" href="/static/style.css?v=13">
+    <link rel="stylesheet" href="/static/style.css?v=14">
 </head>
 <body>
 <header class="site-header"><div class="inner">
@@ -24,7 +24,8 @@
     <div class="page-intro page-intro--left">
         <p class="eyebrow">Maintainer tools</p>
         <h1>Create campaign</h1>
-        <p>Save a private draft now. It will not appear on public pages until you publish it.</p>
+        <p>Save a private draft, or publish immediately so the campaign and its
+           task types are available to contributors.</p>
     </div>
     {% if error %}<p class="campaign-edit-error" role="alert">{{ error }}</p>{% endif %}
     <form class="campaign-edit-form" method="post">
@@ -76,9 +77,16 @@
             </div>
         </fieldset>
         <div class="campaign-edit-actions">
-            <button class="campaign-action" type="submit">Save as draft</button>
+            <button class="campaign-action campaign-action--secondary"
+                    type="submit" name="action" value="draft">Save as draft</button>
+            <button class="campaign-action" type="submit"
+                    name="action" value="publish">Save and publish</button>
             <a class="campaign-detail-link" href="{{ url_for('manage_campaigns') }}">Cancel</a>
         </div>
+        <p class="campaign-edit-hint">
+            Drafts stay private until published. Save and publish makes the
+            campaign public immediately and records the publication.
+        </p>
     </form>
 </main>
 <footer class="site-footer"><div class="inner">
