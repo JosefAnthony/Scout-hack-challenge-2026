@@ -5,7 +5,12 @@ There are no per-property query branches: adding a PropertyDef with an
 implemented rule is enough to make a new missing-property task discoverable.
 """
 
-from services.country_service import resolve_country
+from services.country_service import (
+    AFRICA,
+    get_region_countries,
+    resolve_country,
+    resolve_region,
+)
 from services.property_catalog import (
     TOPICS as TOPIC_DEFINITIONS,
     applicable_properties,
@@ -51,13 +56,30 @@ def _offset_clause(offset):
     return f"\nOFFSET {offset}" if offset else ""
 
 
+def supports_all_countries():
+    return True
+
+
 def _country_clause_for(resolved_country):
     if resolved_country["qid"] == "ALL":
         return ""
-    if resolved_country["qid"] == "Q15":
+    region = resolve_region(resolved_country["qid"])
+    if region and region["qid"] == AFRICA["qid"]:
         return (
             "  ?item wdt:P27 ?ctry.\n"
             "  ?ctry wdt:P30 wd:Q15."
+        )
+    if region:
+        members = get_region_countries(region["qid"])
+        if not members:
+            raise ValueError(
+                f"No cached country membership is available for {region['name']}. "
+                "Refresh the country cache and try again."
+            )
+        member_qids = " ".join(f"wd:{country['qid']}" for country in members)
+        return (
+            f"  VALUES ?ctry {{ {member_qids} }}\n"
+            "  ?item wdt:P27 ?ctry."
         )
     return f"  ?item wdt:P27 wd:{resolved_country['qid']}."
 
@@ -143,14 +165,14 @@ def _indent(text, spaces):
     return text.replace("\n", "\n" + pad)
 
 
-def _any_bind(properties, guarded):
+def _any_bind(properties, guarded, language=None):
     """Build the nested IF expression that assigns an `any` task type."""
     def expression(index, indent):
         if index >= len(properties):
             return '""'
 
         prop = properties[index]
-        condition = prop.generation.sparql_condition()
+        condition = prop.generation.sparql_condition(language)
 
         if guarded and prop.topics is not None:
             allowed = applicable_topics(prop.key)
@@ -171,7 +193,8 @@ def _any_bind(properties, guarded):
     return f"  BIND(\n    {expression(0, 4)} AS ?taskType\n  )"
 
 
-def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
+def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0,
+                language=None):
     try:
         limit = int(limit)
     except (TypeError, ValueError):
@@ -216,8 +239,9 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
     resolved = resolve_country(country)
     if not resolved:
         raise ValueError(
-            f"Unknown country: '{country}'. Use 'all', a country name or QID "
-            f"(e.g. 'nigeria', 'Q1033'), or 'africa' for the whole continent"
+            f"Unknown country or region: '{country}'. Use 'all', a country "
+            "name or QID (e.g. 'nigeria', 'Q1033'), or a cached region name "
+            "such as 'africa' or 'asia'."
         )
 
     country_clause = _country_clause_for(resolved)
@@ -237,7 +261,9 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
             )]
 
         candidates = "\nUNION\n".join(branches)
-        task_bind = _any_bind(applicable_properties(topic), guarded=all_topics)
+        task_bind = _any_bind(
+            applicable_properties(topic), guarded=all_topics, language=language
+        )
 
         return f"""SELECT ?item ?topicName ?taskType WHERE {{
   {{
@@ -255,7 +281,7 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
   {country_clause}
   {_all_topics_pattern()}
   {{
-    {gap_sparql(task_type)}
+            {gap_sparql(task_type, language)}
     {_topic_guard(task_type)}BIND("{task_type}" AS ?taskType)
   }}
 }}
@@ -272,7 +298,7 @@ def build_query(country, topic, task_type, limit=QUERY_LIMIT, offset=0):
     return f"""SELECT ?item ?topicName ?taskType WHERE {{
   {candidates}
   hint:Prior hint:runFirst true.
-  {gap_sparql(task_type)}
+        {gap_sparql(task_type, language)}
   BIND("{topic}" AS ?topicName)
   BIND("{task_type}" AS ?taskType)
 }}

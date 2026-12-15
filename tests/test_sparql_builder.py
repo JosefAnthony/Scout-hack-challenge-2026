@@ -1,5 +1,6 @@
 import pytest
 
+from database.db import ensure_schema, get_connection
 from services.property_catalog import (
     PROPERTIES,
     property_applies_to_topic,
@@ -29,6 +30,17 @@ def test_query_genre_filter():
     assert "FILTER NOT EXISTS { ?item wdt:P136 ?genre. }" in query
 
 
+def test_query_patterns_follow_every_catalog_topic():
+    from services.property_catalog import TOPICS
+
+    for topic in TOPICS.values():
+        query = build_query("nigeria", topic.key, "missing_birthdate")
+
+        assert topic.occupation in query
+        for pattern in topic.extra_patterns:
+            assert pattern in query
+
+
 def test_query_description_filter():
     query = build_query("kenya", "politicians", "missing_description")
     assert "schema:description" in query
@@ -50,6 +62,35 @@ def test_query_africa_wide():
     query = build_query("africa", "writers", "missing_birthdate")
     assert "wdt:P27 ?ctry" in query
     assert "wdt:P30 wd:Q15" in query
+
+
+def test_query_cached_region_uses_bounded_country_membership(temp_db):
+
+    ensure_schema()
+    conn = get_connection()
+    for qid, name in (("Q148", "China"), ("Q17", "Japan")):
+        conn.execute(
+            "INSERT INTO countries (qid, name, iso2) VALUES (?, ?, ?)",
+            (qid, name, None),
+        )
+        conn.execute(
+            "INSERT INTO country_regions (country_qid, region_qid) VALUES (?, ?)",
+            (qid, "Q48"),
+        )
+    conn.commit()
+    conn.close()
+
+    query = build_query("asia", "writers", "missing_birthdate")
+
+    assert "VALUES ?ctry { wd:Q148 wd:Q17 }" in query
+    assert "?item wdt:P27 ?ctry" in query
+    assert "wdt:P30 wd:Q15" not in query
+
+
+def test_query_uncached_region_raises(temp_db):
+
+    with pytest.raises(ValueError, match="No cached country membership"):
+        build_query("asia", "writers", "missing_birthdate")
 
 
 @pytest.mark.parametrize("country,topic,task_type", [

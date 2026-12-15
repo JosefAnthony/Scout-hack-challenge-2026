@@ -1,10 +1,14 @@
 (function () {
     function trackVisit(qid) {
         if (!document.body.dataset.trackVisits || !qid) return;
+        var payload = { qid: qid };
+        if (document.body.dataset.campaignId) {
+            payload.campaign_id = document.body.dataset.campaignId;
+        }
         fetch("/api/tasks/visits", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ qid: qid }),
+            body: JSON.stringify(payload),
             keepalive: true
         }).catch(function () {
             // Tracking is best-effort; never block the Wikidata link.

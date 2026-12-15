@@ -8,8 +8,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=10">
-    <script src="/static/task-labels.js?v=1" data-fallback-title="{{ t('scout-label-fallback') }}"></script>
+    <link rel="stylesheet" href="/static/style.css?v=13">
+    <script src="/static/task-labels.js?v=2" data-fallback-title="{{ t('scout-label-fallback') }}" data-gap-title="{{ t('scout-gap-language') }}"></script>
 </head>
 <body>
 
@@ -18,6 +18,11 @@
         <a class="brand" href="/">Scout</a>
         <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
             <a href="#finder">{{ t('scout-nav-finder') }}</a>
+            <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+            {% if is_campaign_maintainer %}
+            <a href="/campaigns/manage">{{ t('scout-nav-manage-campaigns') }}</a>
+            {% endif %}
+            {% include "_account.html" %}
             {% include "_language_selector.html" %}
         </nav>
     </div>
@@ -29,11 +34,11 @@
     {% if login_status %}
     <div class="notice{% if login_status != 'denied' %} notice--error{% endif %}" role="alert">
         {% if login_status == 'denied' %}
-        Sign-in was cancelled.
+        {{ t('scout-login-cancelled') }}
         {% elif login_status == 'not-configured' %}
-        Sign-in is not configured on this server.
+        {{ t('scout-login-not-configured') }}
         {% else %}
-        Sign-in did not complete. Please try again.
+        {{ t('scout-login-failed') }}
         {% endif %}
     </div>
     {% endif %}
@@ -51,16 +56,17 @@
             <div>
                 <label for="country">{{ t('scout-finder-country') }}</label>
                 <select id="country" name="country">
-                    <option value="all" selected>All countries</option>
+                    <option value="all" selected>{{ t('scout-finder-all-countries') }}</option>
                 </select>
             </div>
             <div>
                 <label for="topic">{{ t('scout-finder-topic') }}</label>
-                <select id="topic" name="topic">
+                <select id="topic" name="topic" aria-describedby="topicMetadata">
                     {% for value, label in topic_options %}
                     <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                 </select>
+                <p id="topicMetadata" class="topic-metadata" role="status" aria-live="polite"></p>
             </div>
             <div>
                 <label for="type">{{ t('scout-finder-property') }}</label>
@@ -68,6 +74,24 @@
                     {% for value, label in property_options %}
                     <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
                     {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="difficulty">{{ t('scout-finder-difficulty') }}</label>
+                <select id="difficulty" name="difficulty">
+                    <option value="">{{ t('scout-difficulty-any') }}</option>
+                    <option value="beginner">{{ t('scout-difficulty-beginner') }}</option>
+                    <option value="intermediate">{{ t('scout-difficulty-intermediate') }}</option>
+                    <option value="general">{{ t('scout-difficulty-general') }}</option>
+                </select>
+            </div>
+            <div>
+                <label for="sort">{{ t('scout-finder-sort') }}</label>
+                <select id="sort" name="sort">
+                    <option value="">{{ t('scout-sort-default') }}</option>
+                    <option value="title">{{ t('scout-sort-title') }}</option>
+                    <option value="difficulty">{{ t('scout-sort-difficulty') }}</option>
+                    <option value="freshness">{{ t('scout-sort-freshness') }}</option>
                 </select>
             </div>
             <div>
@@ -79,37 +103,37 @@
     <!-- ================= RESULTS ================= -->
     <section id="results" aria-labelledby="results-heading" aria-live="polite">
         <div class="results-bar" id="resultsBar" hidden>
-            <h2 id="results-heading">Tasks</h2>
+            <h2 id="results-heading">{{ t('scout-results-heading') }}</h2>
             <span class="results-context" id="resultsContext"></span>
             <span class="task-count" id="taskCount"></span>
             <div class="toolbar-actions">
-                <button type="button" id="clearFiltersBtn" class="filter-group" aria-label="Clear all filters">Clear filters</button>
+                <button type="button" id="clearFiltersBtn" class="filter-group" aria-label="{{ t('scout-results-clear') }}">{{ t('scout-results-clear') }}</button>
             </div>
         </div>
 
-        <ul class="task-list" id="taskList"></ul>
+        <ul class="task-list{% if user_preferences.task_density == 'compact' %} is-compact{% endif %}" id="taskList"></ul>
 
-        <nav class="pagination" id="pagination" aria-label="Task result pages" hidden>
-            <button type="button" id="previousPageBtn">Previous</button>
+        <nav class="pagination" id="pagination" aria-label="{{ t('scout-pagination-label') }}" hidden>
+            <button type="button" id="previousPageBtn">{{ t('scout-pagination-previous') }}</button>
             <span id="pageStatus" aria-live="polite"></span>
-            <button type="button" id="nextPageBtn">Next</button>
+            <button type="button" id="nextPageBtn">{{ t('scout-pagination-next') }}</button>
         </nav>
 
         <p class="results-note" id="resultsNote" hidden></p>
 
         <div class="state" id="loadingState" role="status" aria-live="polite" hidden>
-            <p>Loading tasks…</p>
+            <p>{{ t('scout-finder-loading') }}</p>
         </div>
 
         <div class="state" id="emptyState" hidden>
-            <p id="emptyMessage">No tasks found for these filters.</p>
-            <p>Scout checks Wikidata in the background, so a new combination
-               may take a few moments to appear.</p>
+            <img src="/static/empty-state.svg" alt="{{ t('scout-finder-empty-alt') }}" class="empty-state-illustration" width="160" height="100">
+            <p id="emptyMessage">{{ t('scout-finder-empty') }}</p>
+            <p>{{ t('scout-finder-empty-hint') }}</p>
         </div>
 
         <div class="state" id="errorState" hidden>
-            <p id="errorMessage">Could not load tasks.</p>
-            <button type="button" id="retryBtn">Retry</button>
+            <p id="errorMessage">{{ t('scout-finder-error') }}</p>
+            <button type="button" id="retryBtn">{{ t('scout-finder-retry') }}</button>
         </div>
     </section>
 
@@ -135,6 +159,44 @@ let paging = {
     cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
     capped: false, sampled: false, discovering: false
 };
+
+// Finder text comes from translations/en.json and its translations.
+const SCOUT_MESSAGES = {
+    allCountries: {{ t('scout-finder-all-countries') | tojson }},
+    allTopicsHelp: {{ t('scout-topic-all-help') | tojson }},
+    topicEntityTypes: {{ t('scout-topic-entity-types') | tojson }},
+    difficultyBeginner: {{ t('scout-difficulty-beginner') | tojson }},
+    difficultyIntermediate: {{ t('scout-difficulty-intermediate') | tojson }},
+    difficultyGeneral: {{ t('scout-difficulty-general') | tojson }},
+    loadingTasks: {{ t('scout-finder-loading') | tojson }},
+    loadingCampaignTasks: {{ t('scout-finder-loading-campaign') | tojson }},
+    findingTasks: {{ t('scout-finder-finding') | tojson }},
+    retrying: {{ t('scout-finder-retrying') | tojson }},
+    empty: {{ t('scout-finder-empty') | tojson }},
+    error: {{ t('scout-finder-error') | tojson }},
+    requestFailed: {{ t('scout-finder-request-failed') | tojson }},
+    discovering: {{ t('scout-finder-discovering') | tojson }},
+    countMany: {{ t('scout-results-count') | tojson }},
+    countOne: {{ t('scout-results-count-one') | tojson }},
+    countOf: {{ t('scout-results-count-of') | tojson }},
+    batch: {{ t('scout-pagination-batch') | tojson }},
+    loadingMore: {{ t('scout-loading-more') | tojson }},
+    resultsDiscovering: {{ t('scout-results-discovering') | tojson }},
+    resultsSampled: {{ t('scout-results-sampled') | tojson }},
+    checked: {{ t('scout-task-checked') | tojson }},
+    missing: {{ t('scout-task-missing') | tojson }},
+    action: {{ t('scout-task-action') | tojson }},
+    hint: {{ t('scout-task-hint') | tojson }},
+    openInWikidata: {{ t('scout-task-open') | tojson }}
+};
+
+function message(key, ...params) {
+    let text = SCOUT_MESSAGES[key] || key;
+    params.forEach((value, index) => {
+        text = text.replace(`$${index + 1}`, value);
+    });
+    return text;
+}
 
 const FALLBACK_COUNTRIES = [
     { qid: "Q1033", name: "Nigeria", iso2: null },
@@ -166,8 +228,34 @@ function selectedText(id) {
     return option ? option.textContent : "";
 }
 
+function taskDifficultyLabel(difficulty) {
+    return {
+        beginner: message("difficultyBeginner"),
+        intermediate: message("difficultyIntermediate"),
+        general: message("difficultyGeneral")
+    }[difficulty] || difficulty;
+}
+
+function taskDetailUrl(task) {
+    const params = new URLSearchParams();
+    if (task.label) params.set("label", task.label);
+    if (task.country) params.set("country", task.country);
+    if (task.topic) params.set("topic", task.topic);
+    const query = params.toString();
+    const path = `/tasks/${encodeURIComponent(task.qid)}/${encodeURIComponent(task.taskType)}`;
+    return query ? `${path}?${query}` : path;
+}
+
 function formContext() {
-    return [selectedText("country"), selectedText("topic"), selectedText("type")]
+    const difficulty = document.getElementById("difficulty").value;
+    const sort = document.getElementById("sort").value;
+    return [
+        selectedText("country"),
+        selectedText("topic"),
+        selectedText("type"),
+        ...(difficulty ? [selectedText("difficulty")] : []),
+        ...(sort ? [selectedText("sort")] : [])
+    ]
         .filter(Boolean)
         .join(" · ");
 }
@@ -223,7 +311,7 @@ async function loadCountries() {
 
     const allOption = document.createElement("option");
     allOption.value = "all";
-    allOption.textContent = "All countries";
+    allOption.textContent = message("allCountries");
     allOption.selected = true;
     select.appendChild(allOption);
 
@@ -263,7 +351,7 @@ async function runWithButtonLoader(button, action, loadingLabel) {
 
 document.getElementById("taskForm").addEventListener("submit", function (e) {
     e.preventDefault();
-    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
+    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), message("findingTasks"));
 });
 
 document.getElementById("retryBtn").addEventListener("click", function () {
@@ -273,15 +361,17 @@ document.getElementById("retryBtn").addEventListener("click", function () {
                                                context: lastRequest.context });
         }
         return fetchFormTasks(false);
-    }, "Retrying");
+    }, message("retrying"));
 });
 
 document.getElementById("clearFiltersBtn").addEventListener("click", function () {
     document.getElementById("country").value = "all";
     document.getElementById("topic").value = "all";
     document.getElementById("type").value = "any";
+    document.getElementById("difficulty").value = "";
+    document.getElementById("sort").value = "";
     document.getElementById("topic").dispatchEvent(new Event("change"));
-    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
+    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), message("findingTasks"));
 });
 
 function fetchFormTasks(live, opts = {}) {
@@ -289,13 +379,17 @@ function fetchFormTasks(live, opts = {}) {
     const country = document.getElementById("country").value;
     const topic = document.getElementById("topic").value;
     const type = document.getElementById("type").value;
+    const difficulty = document.getElementById("difficulty").value;
+    const sort = document.getElementById("sort").value;
 
     const params = new URLSearchParams({
         country, topic, type, meta: "1", limit: String(BATCH_SIZE),
         lang: ScoutLabels.language()
     });
+    if (difficulty) params.set("difficulty", difficulty);
+    if (sort) params.set("sort", sort);
     if (live) params.set("live", "1");
-    rememberSearch({ country, topic, type });
+    rememberSearch({ country, topic, type, difficulty, sort });
 
     return fetchUrl(`/api/tasks/?${params}`, {
         live,
@@ -323,7 +417,7 @@ async function fetchUrl(url, options = {}) {
     hideResultsBar();
     setState("loading");
     document.querySelector("#loadingState p").textContent = options.mode === "campaign"
-        ? "Loading campaign tasks…" : "Loading tasks…";
+        ? message("loadingCampaignTasks") : message("loadingTasks");
     if (options.scroll !== false) {
         document.getElementById("results").scrollIntoView({ block: "start" });
     }
@@ -335,7 +429,7 @@ async function fetchUrl(url, options = {}) {
         if (!res.ok || data.error) {
             setState("error");
             document.getElementById("errorMessage").textContent =
-                data.error || `Request failed (${res.status}).`;
+                data.error || message("requestFailed", res.status);
             return;
         }
 
@@ -367,12 +461,11 @@ async function fetchUrl(url, options = {}) {
             if (paging.discovering && lastRequest.mode === "form") {
                 discoveryPollCount += 1;
                 emptyMessage.textContent =
-                    `Scout is discovering tasks for these filters — `
-                    + `checking again shortly (${Math.min(discoveryPollCount, 10)}/10).`;
+                    message("discovering", Math.min(discoveryPollCount, 10));
                 scheduleDiscoveryPoll();
             } else {
                 discoveryPollCount = 0;
-                emptyMessage.textContent = "No tasks found for these filters.";
+                emptyMessage.textContent = message("empty");
             }
             setState("empty");
             return;
@@ -387,7 +480,7 @@ async function fetchUrl(url, options = {}) {
 
     } catch (err) {
         setState("error");
-        document.getElementById("errorMessage").textContent = "Could not load tasks.";
+        document.getElementById("errorMessage").textContent = message("error");
         console.error(err);
     }
 }
@@ -403,8 +496,10 @@ function renderTasks() {
 
     const countEl = document.getElementById("taskCount");
     countEl.textContent = paging.total > currentTasks.length
-        ? `${currentTasks.length} of ${paging.total} tasks`
-        : `${currentTasks.length} task${currentTasks.length === 1 ? "" : "s"}`;
+        ? message("countOf", currentTasks.length, paging.total)
+        : (currentTasks.length === 1
+            ? message("countOne", currentTasks.length)
+            : message("countMany", currentTasks.length));
 
     visible.forEach(task => {
         const li = document.createElement("li");
@@ -413,20 +508,20 @@ function renderTasks() {
         const metaBits = [`<code>${esc(task.qid)}</code>`];
         if (task.country) metaBits.push(esc(task.country));
         if (task.topic) metaBits.push(esc(task.topic).replace(/_/g, " "));
-        if (checked) metaBits.push(`checked ${esc(checked)}`);
+        if (checked) metaBits.push(esc(message("checked", checked)));
 
         li.innerHTML = `
             <div class="task-head">
-                <a class="task-title" href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener"${ScoutLabels.titleAttributes(task)}>${esc(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
-                <span class="badge badge-${esc(task.difficulty)}">${esc(task.difficulty)}</span>
+                <a class="task-title" href="${esc(taskDetailUrl(task))}" data-scout-qid="${esc(task.qid)}"${ScoutLabels.titleAttributes(task)}>${esc(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
+                <span class="badge badge-${esc(task.difficulty)}">${esc(taskDifficultyLabel(task.difficulty))}</span>
             </div>
             <p class="task-meta">${metaBits.join(" · ")}</p>
-            <p class="task-missing"><span class="label">Missing: </span>${esc(task.property)}</p>
+            <p class="task-missing"><span class="label">${esc(message("missing"))} </span>${esc(task.property)}${ScoutLabels.gapLanguage(task)}</p>
             ${task.taskType === "missing_reference"
                 ? `<p class="task-message">${esc(task.message)}</p>` : ""}
-            <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
-            ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
-            <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+            <p class="task-detail"><span class="label">${esc(message("action"))} </span><strong>${esc(task.action)}</strong></p>
+            ${task.hint ? `<p class="task-hint"><span class="label">${esc(message("hint"))} </span>${esc(task.hint)}</p>` : ""}
+            <p class="task-open"><a href="${esc(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">${esc(message("openInWikidata"))}</a></p>
         `;
 
         list.appendChild(li);
@@ -436,14 +531,14 @@ function renderTasks() {
     pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
     document.getElementById("previousPageBtn").disabled = cursorHistory.length <= 1;
     document.getElementById("nextPageBtn").disabled = !paging.nextCursor;
-    document.getElementById("pageStatus").textContent = `Batch ${cursorHistory.length}`;
+    document.getElementById("pageStatus").textContent = message("batch", cursorHistory.length);
 
     const note = document.getElementById("resultsNote");
     if (paging.discovering) {
-        note.textContent = "Scout is discovering more tasks for these filters in the background. This page will update automatically.";
+        note.textContent = message("resultsDiscovering");
         note.hidden = false;
     } else if (paging.sampled && document.getElementById("country").value === "all") {
-        note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";
+        note.textContent = message("resultsSampled");
         note.hidden = false;
     } else {
         note.hidden = true;
@@ -491,7 +586,7 @@ document.getElementById("nextPageBtn").addEventListener("click", async function 
     this.setAttribute("aria-busy", "true");
     this.classList.add("is-loading");
     const original = this.textContent;
-    this.textContent = "Loading…";
+    this.textContent = message("loadingMore");
     try {
         await fetchPageAtCursor(target, true);
     } catch (error) {
@@ -507,6 +602,22 @@ document.getElementById("nextPageBtn").addEventListener("click", async function 
 // ================= TOPIC-AWARE PROPERTY OPTIONS =================
 // Applicability comes from the central property catalog rendered by Flask.
 const PROPERTY_TOPICS = {{ property_topics_json | tojson }};
+const TOPIC_METADATA = {{ topic_metadata_json | tojson }};
+const TOPIC_METADATA_BY_KEY = Object.fromEntries(
+    TOPIC_METADATA.map(topic => [topic.key, topic])
+);
+
+function updateTopicMetadata(topicKey) {
+    const help = document.getElementById("topicMetadata");
+    const topic = TOPIC_METADATA_BY_KEY[topicKey];
+    if (!topic) {
+        help.textContent = message("allTopicsHelp");
+        return;
+    }
+
+    const entityTypes = topic.entity_types.map(type => type.label).join(", ");
+    help.textContent = `${topic.description} ${message("topicEntityTypes", entityTypes)}`;
+}
 
 function propertyAvailableForTopic(type, topic) {
     const allowed = PROPERTY_TOPICS[type];
@@ -517,6 +628,7 @@ function propertyAvailableForTopic(type, topic) {
 
 document.getElementById("topic").addEventListener("change", function () {
     const typeSelect = document.getElementById("type");
+    updateTopicMetadata(this.value);
 
     Array.from(typeSelect.options).forEach(option => {
         if (option.value === "any") return;
@@ -537,10 +649,15 @@ document.getElementById("topic").dispatchEvent(new Event("change"));
 // The current search lives in the address bar (?country=…&topic=…&type=…),
 // so a reload, a language switch or a shared link shows the same results.
 const SEARCH_FIELDS = ["country", "topic", "type"];
+const OPTIONAL_SEARCH_FIELDS = ["difficulty", "sort"];
 
 function rememberSearch(search) {
     const url = new URL(window.location.href);
     SEARCH_FIELDS.forEach(field => url.searchParams.set(field, search[field]));
+    OPTIONAL_SEARCH_FIELDS.forEach(field => {
+        if (search[field]) url.searchParams.set(field, search[field]);
+        else url.searchParams.delete(field);
+    });
     url.searchParams.delete("login");  // one-off sign-in notice
     url.hash = "";
     history.replaceState(history.state, "", url);
@@ -563,7 +680,10 @@ function restoreSearch() {
     if (!selectIfAvailable("topic", params.get("topic"))) return false;
     // The topic decides which properties are offered.
     document.getElementById("topic").dispatchEvent(new Event("change"));
-    return selectIfAvailable("type", params.get("type"));
+    if (!selectIfAvailable("type", params.get("type"))) return false;
+    selectIfAvailable("difficulty", params.get("difficulty"));
+    selectIfAvailable("sort", params.get("sort"));
+    return true;
 }
 
 // ================= INIT =================
@@ -571,7 +691,7 @@ async function init() {
     await loadCountries();
     if (restoreSearch()) {
         runWithButtonLoader(document.getElementById("findBtn"),
-                            () => fetchFormTasks(false), "Finding tasks");
+                            () => fetchFormTasks(false), message("findingTasks"));
     }
 }
 

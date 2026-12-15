@@ -8,9 +8,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=10">
+    <link rel="stylesheet" href="/static/style.css?v=14">
     <script src="/static/visit-tracking.js?v=1" defer></script>
-    <script src="/static/task-labels.js?v=1" data-fallback-title="{{ t('scout-label-fallback') }}"></script>
+    <script src="/static/task-labels.js?v=2" data-fallback-title="{{ t('scout-label-fallback') }}" data-gap-title="{{ t('scout-gap-language') }}"></script>
 </head>
 <body{% if current_user %} data-track-visits="true"{% endif %}>
 <header class="site-header">
@@ -19,6 +19,9 @@
         <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
             <a href="/">{{ t('scout-nav-finder') }}</a>
             <a href="/campaigns" aria-current="page">{{ t('scout-nav-campaigns') }}</a>
+            {% if is_campaign_maintainer %}
+            <a href="/campaigns/manage">{{ t('scout-nav-manage-campaigns') }}</a>
+            {% endif %}
             {% include "_account.html" %}
             {% include "_language_selector.html" %}
         </nav>
@@ -31,12 +34,34 @@
         <h1>Campaigns</h1>
         <p>Choose a focused set of tasks, then follow the trail to improve
            knowledge about people and communities across Africa.</p>
+        {% if current_user %}
+        <p>Your campaign activity matches your Scout-opened tasks with your recent Wikidata edits.</p>
+        {% else %}
+        <p>Sign in to see your personal campaign task activity.</p>
+        {% endif %}
     </div>
+
+    {% if is_campaign_maintainer %}
+    <div class="campaign-admin-bar">
+        <a class="campaign-action campaign-action--primary"
+           href="{{ url_for('create_campaign_form') }}">+ Create campaign</a>
+        <a class="campaign-detail-link" href="{{ url_for('manage_campaigns') }}">Manage campaigns</a>
+    </div>
+    {% endif %}
 
     <section aria-labelledby="campaigns-heading">
         <div class="section-heading-row">
             <h2 id="campaigns-heading" class="sr-only">All campaigns</h2>
             <div class="filter-group" role="group" aria-label="Filter campaigns by status">
+                <label class="campaign-search">
+                    <span class="sr-only">Search campaigns by title or description</span>
+                    <input id="campaignSearch" type="search"
+                           placeholder="Search campaigns"
+                           aria-label="Search campaigns by title or description"
+                           autocomplete="off">
+                    <button id="clearCampaignSearch" type="button"
+                            aria-label="Clear campaign search" hidden>×</button>
+                </label>
                 <label for="statusFilter" class="sr-only">Status</label>
                 <select id="statusFilter" aria-label="Filter by status">
                     <option value="all" selected>All statuses</option>
@@ -65,6 +90,8 @@
 const TASK_LABELS = {{ task_labels_json | tojson }};
 const CAMPAIGN_PAGE_SIZE = 10;
 let currentStatusFilter = "all";
+let currentCampaignSearch = "";
+let campaignSearchTimer = null;
 
 function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -72,13 +99,40 @@ function escapeHtml(value) {
     }[char]));
 }
 
+function renderCampaignActivity(activity) {
+    if (!activity) return "";
+    if (!activity.available) {
+        return `<section class="campaign-activity" aria-label="Your campaign activity">
+            <h3>Your activity</h3>
+            <p role="status">Personal activity is unavailable right now.</p>
+        </section>`;
+    }
+
+    const opened = activity.opened_tasks;
+    const completed = activity.completed_tasks;
+    const capNote = activity.truncated
+        ? "<p>Counts include the latest 500 Scout-opened items in this period.</p>"
+        : "";
+    return `<section class="campaign-activity" aria-label="Your campaign activity">
+        <h3>Your activity · Last ${escapeHtml(activity.window_days)} days</h3>
+        <p class="campaign-activity-period">${escapeHtml(activity.period_start)} to ${escapeHtml(activity.period_end)} UTC</p>
+        <dl>
+            <div><dt>Tasks opened</dt><dd>${escapeHtml(opened)}</dd></div>
+            <div><dt>Tasks completed</dt><dd>${escapeHtml(completed)}</dd></div>
+        </dl>
+        ${capNote}
+    </section>`;
+}
+
 async function showCampaigns() {
     const list = document.getElementById("campaignList");
     const status = document.getElementById("campaignsStatus");
     try {
-        const url = currentStatusFilter === "all"
-            ? "/api/tasks/campaigns"
-            : `/api/tasks/campaigns?status=${encodeURIComponent(currentStatusFilter)}`;
+        const params = new URLSearchParams();
+        if (currentStatusFilter !== "all") params.set("status", currentStatusFilter);
+        if (currentCampaignSearch) params.set("search", currentCampaignSearch);
+        const query = params.toString();
+        const url = query ? `/api/tasks/campaigns?${query}` : "/api/tasks/campaigns";
         const response = await fetch(url);
         if (!response.ok) throw new Error(`Request failed (${response.status})`);
         const campaigns = await response.json();
@@ -88,6 +142,7 @@ async function showCampaigns() {
             const taskTypes = (campaign.task_types || []).map(type =>
                 `<li>${escapeHtml(TASK_LABELS[type] || type.replace(/_/g, " "))}</li>`
             ).join("");
+            const activity = renderCampaignActivity(campaign.activity);
             const resultsId = `campaign-tasks-${campaign.id}`;
             const statusBadge = campaign.status
                 ? `<span class="badge badge-${escapeHtml(campaign.status)}">${escapeHtml(campaign.status)}</span>`
@@ -100,9 +155,11 @@ async function showCampaigns() {
                     </div>
                     <p class="campaign-description">${escapeHtml(campaign.description || "Explore this curated set of Wikidata tasks.")}</p>
                     <dl class="campaign-facts">
-                        <div><dt>Geographic scope</dt><dd>${escapeHtml(campaign.geographic_scope || campaign.country)}</dd></div>
+                        <div><dt>Country or region</dt><dd>${escapeHtml(campaign.country_label || campaign.country)}</dd></div>
+                        <div><dt>Geographic scope</dt><dd>${escapeHtml(campaign.geographic_scope)}</dd></div>
                         <div><dt>Topic</dt><dd>${escapeHtml(campaign.topic.replace(/_/g, " "))}</dd></div>
                     </dl>
+                    ${activity}
                     <div class="campaign-task-types">
                         <h3>Task types</h3>
                         <ul>${taskTypes}</ul>
@@ -131,6 +188,22 @@ document.getElementById("statusFilter").addEventListener("change", function () {
     showCampaigns();
 });
 
+const campaignSearch = document.getElementById("campaignSearch");
+const clearCampaignSearch = document.getElementById("clearCampaignSearch");
+campaignSearch.addEventListener("input", function () {
+    currentCampaignSearch = this.value.trim();
+    clearCampaignSearch.hidden = !currentCampaignSearch;
+    clearTimeout(campaignSearchTimer);
+    campaignSearchTimer = setTimeout(showCampaigns, 200);
+});
+clearCampaignSearch.addEventListener("click", function () {
+    campaignSearch.value = "";
+    currentCampaignSearch = "";
+    clearCampaignSearch.hidden = true;
+    showCampaigns();
+    campaignSearch.focus();
+});
+
 function renderTask(task) {
     const checked = formatTaskDate(task.fetchedAt);
     const meta = [`<code>${escapeHtml(task.qid)}</code>`];
@@ -144,15 +217,15 @@ function renderTask(task) {
         ? `<p class="task-message">${escapeHtml(task.message)}</p>` : "";
     return `<li>
         <div class="task-head">
-            <a class="task-title" href="${escapeHtml(task.wikidataUrl)}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener"${ScoutLabels.titleAttributes(task)}>${escapeHtml(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
+            <a class="task-title" href="${escapeHtml(taskDetailUrl(task))}" data-scout-qid="${escapeHtml(task.qid)}"${ScoutLabels.titleAttributes(task)}>${escapeHtml(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
             <span class="badge badge-${escapeHtml(task.difficulty)}">${escapeHtml(task.difficulty)}</span>
         </div>
         <p class="task-meta">${meta.join(" · ")}</p>
-        <p class="task-missing"><span class="label">Missing: </span>${escapeHtml(task.property)}</p>
+        <p class="task-missing"><span class="label">Missing: </span>${escapeHtml(task.property)}${ScoutLabels.gapLanguage(task)}</p>
         ${referenceMessage}
         <p class="task-detail"><span class="label">What to do: </span><strong>${escapeHtml(task.action)}</strong></p>
         ${hint}
-        <p class="task-open"><a href="${escapeHtml(task.wikidataUrl)}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+        <p class="task-open"><a href="${escapeHtml(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
     </li>`;
 }
 
@@ -163,6 +236,31 @@ function formatTaskDate(value) {
     return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
+function taskDetailUrl(task) {
+    const params = new URLSearchParams();
+    if (task.label) params.set("label", task.label);
+    if (task.country) params.set("country", task.country);
+    if (task.topic) params.set("topic", task.topic);
+    const query = params.toString();
+    const path = `/tasks/${encodeURIComponent(task.qid)}/${encodeURIComponent(task.taskType)}`;
+    return query ? `${path}?${query}` : path;
+}
+
+function formatRelativeTime(value) {
+    if (!value) return "never";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "never";
+    const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+    if (diffSec < 60) return "just now";
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function latestFetchedAt(tasks) {
+    return tasks.map(task => task.fetchedAt).filter(Boolean).sort().pop() || null;
+}
+
 function renderCampaignTaskPage(results, tasks, page) {
     const pageCount = Math.max(1, Math.ceil(tasks.length / CAMPAIGN_PAGE_SIZE));
     const currentPage = Math.min(Math.max(page, 0), pageCount - 1);
@@ -170,7 +268,14 @@ function renderCampaignTaskPage(results, tasks, page) {
     const pageTasks = tasks.slice(start, start + CAMPAIGN_PAGE_SIZE);
     results.dataset.page = String(currentPage);
 
-    results.innerHTML = `<p class="campaign-task-count" role="status">${tasks.length} tasks</p>
+    const latest = latestFetchedAt(tasks);
+    results.innerHTML = `<div class="campaign-task-toolbar">
+            <p class="campaign-task-count" role="status">${tasks.length} tasks</p>
+            <button type="button" class="campaign-refresh" aria-label="Refresh campaign tasks">
+                Refresh from Wikidata
+            </button>
+        </div>
+        <p class="campaign-freshness" role="status">${latest ? `Last updated ${formatRelativeTime(latest)}` : "Never fetched"}</p>
         <ul class="task-list">${pageTasks.map(renderTask).join("")}</ul>` +
         (pageCount > 1 ? `<nav class="campaign-pagination" aria-label="Campaign task pages">
             <button type="button" data-page="previous" ${currentPage === 0 ? "disabled" : ""}>Previous</button>
@@ -182,6 +287,36 @@ function renderCampaignTaskPage(results, tasks, page) {
         renderCampaignTaskPage(results, tasks, currentPage - 1));
     results.querySelector('[data-page="next"]')?.addEventListener("click", () =>
         renderCampaignTaskPage(results, tasks, currentPage + 1));
+    results.querySelector(".campaign-refresh")?.addEventListener("click", event =>
+        refreshCampaign(event.currentTarget, results));
+}
+
+async function refreshCampaign(button, results) {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    const originalText = button.textContent;
+    button.textContent = "Refreshing…";
+    try {
+        const campaignId = results.id.replace("campaign-tasks-", "");
+        const response = await fetch(
+            `/api/tasks/campaign/${encodeURIComponent(campaignId)}/refresh`,
+            { method: "POST" }
+        );
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+        button.textContent = "Refresh queued";
+        const queued = data.refreshes.filter(item => item.status === "queued").length;
+        results.querySelector(".campaign-freshness").textContent =
+            `${queued} refresh request${queued === 1 ? "" : "s"} queued; current results shown`;
+    } catch (error) {
+        button.textContent = "Refresh failed";
+        console.error("Failed to refresh campaign tasks", error);
+    } finally {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        setTimeout(() => { button.textContent = originalText; }, 2500);
+    }
 }
 
 async function exploreCampaign(button) {

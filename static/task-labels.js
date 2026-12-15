@@ -3,6 +3,7 @@
 window.ScoutLabels = (() => {
     const script = document.currentScript;
     const fallbackTitle = (script && script.dataset.fallbackTitle) || "";
+    const gapTitle = (script && script.dataset.gapTitle) || "$1";
 
     function escapeAttr(value) {
         return String(value ?? "").replace(/[&<>"']/g, ch => ({
@@ -39,5 +40,33 @@ window.ScoutLabels = (() => {
             + ` title="${escapeAttr(fallbackTitle)}">${escapeAttr(code.toUpperCase())}</span>`;
     }
 
-    return { language, withLanguage, titleAttributes, fallbackBadge };
+    function languageName(code) {
+        try {
+            const names = new Intl.DisplayNames([language(), "en"], { type: "language" });
+            const name = names.of(code);
+            if (name && name.toLowerCase() !== code.toLowerCase()) return name;
+        } catch (error) {}
+        return code.toUpperCase();
+    }
+
+    function gapLanguage(task) {
+        const code = task.gapLanguage;
+        if (!code) return "";
+        const name = languageName(code);
+        return ` <span class="gap-language" lang="${escapeAttr(language())}"`
+            + ` title="${escapeAttr(gapTitle.replace("$1", name))}">· ${escapeAttr(name)}</span>`;
+    }
+
+    function wikidataUrl(task) {
+        const code = task.gapLanguage;
+        if (code && /^Q[0-9]+$/.test(task.qid || "")) {
+            return `https://www.wikidata.org/wiki/${task.qid}?uselang=${encodeURIComponent(code)}`;
+        }
+        return task.wikidataUrl;
+    }
+
+    return {
+        language, withLanguage, titleAttributes, fallbackBadge,
+        languageName, gapLanguage, wikidataUrl,
+    };
 })();

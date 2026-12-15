@@ -1,14 +1,22 @@
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from routes import tasks as tasks_routes
 import utils.fetcher as fetcher
 from services.cache_service import (
+    SEARCH_TTL_SECONDS,
     count_refresh_requests,
+    get_cached_search,
     get_task_ids,
     link_combo_tasks,
+    make_direct_search_key,
     make_search_key,
+    save_search,
     save_tasks,
 )
+from services.property_catalog import resolve_label_language
 from services.visit_service import get_visit_map
 from utils.fetcher import FetchError
 
@@ -76,6 +84,72 @@ def test_countries_returns_seed_with_africa_first(client, monkeypatch):
     assert any(c["qid"] == "Q1033" and c["iso2"] == "NG" for c in body)
 
 
+def test_countries_endpoint_exposes_cached_regions(client, temp_db):
+
+    from database.db import ensure_schema
+
+    ensure_schema()
+    conn = sqlite3.connect(temp_db)
+    conn.execute(
+        "INSERT INTO countries (qid, name, iso2) VALUES ('Q148', 'China', 'CN')"
+    )
+    conn.execute(
+        "INSERT INTO country_regions (country_qid, region_qid) VALUES ('Q148', 'Q48')"
+    )
+    conn.commit()
+    conn.close()
+
+    response = client.get("/api/tasks/countries")
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body[0] == {"qid": "Q15", "name": "Africa", "iso2": None, "kind": "region"}
+    assert {
+        "qid": "Q48",
+        "name": "Asia",
+        "iso2": None,
+        "kind": "region",
+    } in body
+    assert {"qid": "Q148", "name": "China", "iso2": "CN"} in body
+
+
+def test_tasks_region_filter_reads_the_cached_pool(client, temp_db, monkeypatch):
+
+    seed_pool(
+        [make_task(qid="Q301", country="Asia")],
+        country="Asia",
+        topic="musicians",
+        task_type="missing_birthdate",
+    )
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+
+    response = client.get(
+        "/api/tasks/?country=asia&topic=musicians&type=missing_birthdate&meta=1"
+    )
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert [task["qid"] for task in body["tasks"]] == ["Q301"]
+
+
+def test_topics_endpoint_exposes_catalog_metadata(client):
+    from services.property_catalog import TOPICS, topic_metadata
+
+    response = client.get("/api/tasks/topics")
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body == topic_metadata()
+    assert {topic["key"] for topic in body} == set(TOPICS)
+    assert all(topic["description"] and topic["entity_types"] for topic in body)
+    musician = next(topic for topic in body if topic["key"] == "musicians")
+    assert musician["entity_types"] == [{"key": "person", "label": "Person"}]
+
+
 def test_all_filter_defaults_serve_the_pool(client, monkeypatch):
     tasks = [{
         "qid": "Q77",
@@ -118,6 +192,109 @@ def test_tasks_response_is_paged(client, temp_db):
     assert "fetchedAt" in body["tasks"][0]
 
 
+def test_direct_search_reuses_successful_result_cache(client, monkeypatch):
+    tasks = [
+        make_task(qid="Q2", label="Zulu"),
+        make_task(qid="Q1", label="Alpha"),
+    ]
+    calls = []
+
+    def direct_query(resolved, topic, task_type, limit, language):
+        calls.append(
+            (resolved["name"], topic, task_type, limit, language)
+        )
+        return tasks
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", direct_query)
+    url = (
+        "/api/tasks/?country=nigeria&topic=musicians"
+        "&type=missing_birthdate&sort=title"
+    )
+
+    first = client.get(url)
+    second = client.get(url)
+
+    assert first.status_code == second.status_code == 200
+    assert calls == [(
+        "Nigeria",
+        "musicians",
+        "missing_birthdate",
+        20,
+        resolve_label_language(None),
+    )]
+    assert second.headers["X-Scout-Cache"] == "hit"
+    assert [task["qid"] for task in second.get_json()["tasks"]] == ["Q1", "Q2"]
+
+
+def test_direct_search_cache_separates_label_languages(client, monkeypatch):
+    calls = []
+
+    def direct_query(resolved, topic, task_type, limit, language):
+        calls.append(language)
+        return [make_task(qid="Q1", label=language)]
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", direct_query)
+    base = (
+        "/api/tasks/?country=nigeria&topic=musicians"
+        "&type=missing_birthdate"
+    )
+
+    yo = client.get(base + "&lang=yo")
+    sw = client.get(base + "&lang=sw")
+    yo_again = client.get(base + "&lang=yo")
+
+    assert calls == ["yo", "sw"]
+    assert yo.get_json()["labelLanguage"] == "yo"
+    assert sw.get_json()["labelLanguage"] == "sw"
+    assert yo_again.get_json()["tasks"][0]["label"] == "yo"
+
+
+def test_stale_direct_result_is_refreshed_without_overwriting_on_failure(
+    client,
+    monkeypatch,
+):
+    language = resolve_label_language(None)
+    key = make_direct_search_key(
+        "Nigeria",
+        "musicians",
+        "missing_birthdate",
+        None,
+        20,
+        language,
+    )
+    stale_tasks = [make_task(qid="Q-old")]
+    stale_time = (
+        datetime.now(timezone.utc)
+        - timedelta(seconds=SEARCH_TTL_SECONDS + 60)
+    ).isoformat()
+    save_search(key, stale_tasks, fetched_at=stale_time)
+    calls = []
+
+    def fail_then_succeed(resolved, topic, task_type, limit, language):
+        calls.append(True)
+        if len(calls) == 1:
+            raise FetchError("WDQS temporarily unavailable")
+        return [make_task(qid="Q-new")]
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", fail_then_succeed)
+    url = (
+        "/api/tasks/?country=nigeria&topic=musicians"
+        "&type=missing_birthdate"
+    )
+
+    failed_refresh = client.get(url)
+    assert failed_refresh.status_code == 200
+    assert get_cached_search(key, max_age_seconds=None) == stale_tasks
+
+    refreshed = client.get(url)
+    assert refreshed.status_code == 200
+    assert [task["qid"] for task in refreshed.get_json()["tasks"]] == ["Q-new"]
+    assert get_cached_search(key, max_age_seconds=None) == [
+        make_task(qid="Q-new")
+    ]
+    assert len(calls) == 2
+
+
 def test_tasks_meta_response(client, temp_db):
 
     seed_pool([make_task(qid=f"Q{i}") for i in range(25)])
@@ -154,21 +331,346 @@ def test_tasks_keyset_pagination(client, temp_db):
                 {t["qid"] for t in second["tasks"]})
 
 
-def test_tasks_difficulty_filter(client, temp_db):
-
+@pytest.mark.parametrize(
+    ("difficulty", "expected_qid"),
+    [
+        ("beginner", "Q1"),
+        ("intermediate", "Q2"),
+        ("general", "Q3"),
+    ],
+)
+def test_tasks_difficulty_filter(
+    client,
+    temp_db,
+    monkeypatch,
+    difficulty,
+    expected_qid,
+):
     seed_pool([
         make_task(qid="Q1", difficulty="beginner"),
         make_task(qid="Q2", difficulty="intermediate"),
+        make_task(qid="Q3", difficulty="general"),
     ])
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
 
     res = client.get(
         "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
-        "&difficulty=beginner"
+        f"&difficulty={difficulty}&meta=1"
     )
     body = res.get_json()
 
-    assert len(body["tasks"]) == 1
-    assert body["tasks"][0]["difficulty"] == "beginner"
+    assert [task["qid"] for task in body["tasks"]] == [expected_qid]
+    assert body["total"] == 1
+
+
+def test_tasks_difficulty_filter_paginates_matching_results(
+    client,
+    temp_db,
+    monkeypatch,
+):
+    tasks = [
+        make_task(
+            qid=f"Q{100 + index}",
+            difficulty="general" if index < 6 else "beginner",
+        )
+        for index in range(12)
+    ]
+    seed_pool(tasks)
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+    base = (
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&difficulty=general&meta=1&limit=3"
+    )
+
+    first = client.get(base).get_json()
+    second = client.get(f"{base}&cursor={first['nextCursor']}").get_json()
+
+    assert len(first["tasks"]) == 3
+    assert len(second["tasks"]) == 3
+    assert first["total"] == second["total"] == 6
+    assert all(
+        task["difficulty"] == "general"
+        for task in first["tasks"] + second["tasks"]
+    )
+    assert not (
+        {task["qid"] for task in first["tasks"]}
+        & {task["qid"] for task in second["tasks"]}
+    )
+
+
+def test_tasks_difficulty_filter_combines_with_country(
+    client,
+    temp_db,
+    monkeypatch,
+):
+    seed_pool([make_task(qid="Q201", difficulty="beginner")])
+    seed_pool(
+        [make_task(qid="Q202", difficulty="beginner", country="Ghana")],
+        country="Ghana",
+    )
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+
+    body = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&difficulty=beginner&meta=1"
+    ).get_json()
+
+    assert [task["qid"] for task in body["tasks"]] == ["Q201"]
+
+
+def test_task_finder_exposes_difficulty_filter(client):
+    html = client.get("/").get_data(as_text=True)
+
+    assert '<label for="difficulty">Difficulty</label>' in html
+    assert '<option value="general">Difficult</option>' in html
+    assert 'if (difficulty) params.set("difficulty", difficulty);' in html
+    assert "taskDifficultyLabel(task.difficulty)" in html
+
+
+def test_tasks_sort_by_title_uses_stable_qid_fallback(
+    client,
+    temp_db,
+    monkeypatch,
+):
+    seed_pool([
+        make_task(qid="Q10", label="Zulu", difficulty="general"),
+        make_task(qid="Q2", label="Alpha", difficulty="general"),
+        make_task(qid="Q6", label=None, difficulty="general"),
+        make_task(qid="Q5", label="", difficulty="general"),
+        make_task(qid="Q1", label="Aardvark", difficulty="beginner"),
+    ])
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+
+    response = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&difficulty=general&sort=title"
+    )
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["total"] == 4
+    assert [task["qid"] for task in body["tasks"]] == [
+        "Q2",
+        "Q10",
+        "Q5",
+        "Q6",
+    ]
+
+
+def test_tasks_sort_by_difficulty_and_freshness(client, temp_db, monkeypatch):
+    seed_pool([
+        make_task(qid="Q4", difficulty=None),
+        make_task(qid="Q3", difficulty="intermediate"),
+        make_task(qid="Q2", difficulty="general"),
+        make_task(qid="Q1", difficulty="beginner"),
+    ])
+    conn = sqlite3.connect(temp_db)
+    conn.executemany(
+        "UPDATE tasks SET fetched_at = ? WHERE qid = ?",
+        [
+            ("2026-01-01T00:00:00+00:00", "Q1"),
+            ("2026-02-01T00:00:00+00:00", "Q2"),
+            ("2026-02-01T00:00:00+00:00", "Q3"),
+            (None, "Q4"),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+    base = (
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+    )
+
+    by_difficulty = client.get(f"{base}&sort=difficulty").get_json()
+    by_freshness = client.get(f"{base}&sort=freshness").get_json()
+
+    assert [task["qid"] for task in by_difficulty["tasks"]] == [
+        "Q1",
+        "Q3",
+        "Q2",
+        "Q4",
+    ]
+    assert [task["qid"] for task in by_freshness["tasks"]] == [
+        "Q2",
+        "Q3",
+        "Q1",
+        "Q4",
+    ]
+
+
+def test_tasks_sort_paginates_in_order_across_pages(
+    client,
+    temp_db,
+    monkeypatch,
+):
+    labels = [
+        "Charlie", "Alpha", "Echo", "Bravo", "Delta", "Foxtrot", "Golf"
+    ]
+    seed_pool([
+        make_task(qid=f"Q{index + 1}", label=label)
+        for index, label in enumerate(labels)
+    ])
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+    base = (
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&sort=title&limit=3"
+    )
+
+    first = client.get(base).get_json()
+    second = client.get(f"{base}&cursor={first['nextCursor']}").get_json()
+    third = client.get(f"{base}&cursor={second['nextCursor']}").get_json()
+
+    assert first["total"] == second["total"] == third["total"] == 7
+    assert [task["qid"] for task in first["tasks"]] == ["Q2", "Q4", "Q1"]
+    assert [task["qid"] for task in second["tasks"]] == ["Q5", "Q3", "Q6"]
+    assert [task["qid"] for task in third["tasks"]] == ["Q7"]
+    assert third["nextCursor"] is None
+
+
+def test_tasks_sort_combines_with_difficulty_filter(
+    client,
+    temp_db,
+    monkeypatch,
+):
+    seed_pool([
+        make_task(qid="Q3", label="Zulu", difficulty="beginner"),
+        make_task(qid="Q1", label="Alpha", difficulty="general"),
+        make_task(qid="Q2", label="Bravo", difficulty="beginner"),
+    ])
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+
+    body = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&difficulty=beginner&sort=title"
+    ).get_json()
+
+    assert [task["qid"] for task in body["tasks"]] == ["Q2", "Q3"]
+
+
+def test_tasks_sorted_pagination_skips_resolved_tasks(
+    client,
+    temp_db,
+    monkeypatch,
+):
+    labels = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]
+    seed_pool([
+        make_task(qid=f"Q{index + 1}", label=label)
+        for index, label in enumerate(labels)
+    ])
+
+    def unavailable(*args, **kwargs):
+        raise FetchError("WDQS unavailable")
+
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", unavailable)
+    calls = {"count": 0}
+
+    def resolve_once(tasks, memoized=False, language=None):
+        if calls["count"] == 0:
+            calls["count"] += 1
+            return (
+                [task for task in tasks if task["qid"] != "Q2"],
+                {("Q2", "missing_birthdate")},
+            )
+        return (list(tasks), [])
+
+    monkeypatch.setattr(tasks_routes, "filter_open_tasks", resolve_once)
+    base = (
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        "&sort=title&limit=3"
+    )
+
+    first = client.get(base).get_json()
+    second = client.get(f"{base}&cursor={first['nextCursor']}").get_json()
+
+    assert [task["qid"] for task in first["tasks"]] == ["Q1", "Q3"]
+    assert first["nextCursor"] == 2
+    assert [task["qid"] for task in second["tasks"]] == ["Q4", "Q5", "Q6"]
+    assert second["nextCursor"] is None
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        ("title", ["Q1", "Q2", "Q3"]),
+        ("difficulty", ["Q1", "Q2", "Q3"]),
+        ("freshness", ["Q2", "Q1", "Q3"]),
+    ],
+)
+def test_tasks_sort_applies_to_direct_wikidata_results(
+    client,
+    monkeypatch,
+    sort,
+    expected,
+):
+    tasks = [
+        make_task(
+            qid="Q2",
+            label="Bravo",
+            difficulty="intermediate",
+            fetchedAt="2026-02-01T00:00:00+00:00",
+        ),
+        make_task(
+            qid="Q1",
+            label="Alpha",
+            difficulty="beginner",
+            fetchedAt="2026-01-01T00:00:00+00:00",
+        ),
+        make_task(
+            qid="Q3",
+            label="Charlie",
+            difficulty="general",
+            fetchedAt=None,
+        ),
+    ]
+    monkeypatch.setattr(tasks_routes, "_query_wikidata", lambda *a, **k: tasks)
+
+    body = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+        f"&sort={sort}"
+    ).get_json()
+
+    assert [task["qid"] for task in body["tasks"]] == expected
+
+
+def test_task_finder_exposes_sort_options(client):
+    html = client.get("/").get_data(as_text=True)
+
+    assert '<label for="sort">Sort by</label>' in html
+    assert '<option value="">Default order</option>' in html
+    assert '<option value="title">Task title (A–Z)</option>' in html
+    assert '<option value="difficulty">Difficulty (easiest first)</option>' in html
+    assert '<option value="freshness">Freshness (newest first)</option>' in html
+    assert 'if (sort) params.set("sort", sort);' in html
+    assert 'OPTIONAL_SEARCH_FIELDS = ["difficulty", "sort"]' in html
+    assert 'selectIfAvailable("sort", params.get("sort"))' in html
 
 
 # ================= TASKS ENDPOINT — ERRORS =================
@@ -195,6 +697,14 @@ def test_tasks_invalid_difficulty_is_400(client):
     assert res.status_code == 400
 
 
+def test_tasks_invalid_sort_is_400(client):
+
+    res = client.get("/api/tasks/?sort=unrecognized")
+
+    assert res.status_code == 400
+    assert "Unknown sort" in res.get_json()["error"]
+
+
 def test_tasks_invalid_limit_is_400(client):
 
     res = client.get("/api/tasks/?limit=9999")
@@ -207,6 +717,7 @@ def test_tasks_unknown_topic_is_400(client):
     res = client.get("/api/tasks/?topic=chefs")
 
     assert res.status_code == 400
+    assert "Unknown topic" in res.get_json()["error"]
 
 
 def test_tasks_rejects_a_property_outside_its_topic(client):
@@ -377,6 +888,39 @@ def test_campaigns_list(client):
     assert all(c["description"] and c["geographic_scope"] for c in body)
 
 
+def test_campaign_directory_is_read_only_and_does_not_query_wdqs(
+    client,
+    monkeypatch,
+):
+    def fail_wdqs(*args, **kwargs):
+        raise AssertionError("Campaign listings must not query WDQS")
+
+    monkeypatch.setattr(tasks_routes, "run_query", fail_wdqs)
+    monkeypatch.setattr("services.contributions.requests.get", fail_wdqs)
+
+    page_response = client.get("/campaigns")
+    api_response = client.get("/api/tasks/campaigns")
+
+    assert page_response.status_code == 200
+    assert b"<h1>Campaigns</h1>" in page_response.data
+    assert api_response.status_code == 200
+    assert api_response.get_json()
+    assert client.post("/campaigns").status_code == 405
+    assert client.post("/api/tasks/campaigns").status_code == 405
+
+
+def test_campaign_directory_handles_empty_public_campaigns(client, monkeypatch):
+    monkeypatch.setattr(tasks_routes, "get_campaigns", lambda **kwargs: [])
+
+    response = client.get("/api/tasks/campaigns")
+    page = client.get("/campaigns")
+
+    assert response.status_code == 200
+    assert response.get_json() == []
+    assert page.status_code == 200
+    assert b"No campaigns are available right now." in page.data
+
+
 def test_campaigns_list_can_filter_by_status(client):
     response = client.get("/api/tasks/campaigns?status=draft")
 
@@ -385,6 +929,43 @@ def test_campaigns_list_can_filter_by_status(client):
         "politicians_cleanup"
     ]
     assert response.get_json()[0]["status"] == "draft"
+
+
+def test_campaigns_list_can_search_name_and_description(client):
+    response = client.get("/api/tasks/campaigns?search=AFRICAN")
+
+    assert response.status_code == 200
+    assert {campaign["id"] for campaign in response.get_json()} == {
+        "african_writers",
+        "politicians_cleanup",
+        "women_in_science",
+    }
+
+    response = client.get(
+        "/api/tasks/campaigns?search=people&status=published"
+    )
+    assert response.status_code == 200
+    assert response.get_json() == []
+
+
+def test_campaign_tasks_can_queue_an_idempotent_refresh(client):
+    first = client.post("/api/tasks/campaign/nigerian_musicians/refresh")
+    second = client.post("/api/tasks/campaign/nigerian_musicians/refresh")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.get_json()["status"] == "queued"
+    assert all(
+        item["status"] == "queued"
+        for item in first.get_json()["refreshes"]
+    )
+    assert count_refresh_requests() == 2
+
+
+def test_campaign_refresh_rejects_unknown_campaign(client):
+    response = client.post("/api/tasks/campaign/unknown/refresh")
+
+    assert response.status_code == 404
 
 
 def test_campaigns_page_serves_full_campaign_listing(client):
@@ -405,6 +986,8 @@ def test_campaigns_page_serves_full_campaign_listing(client):
     assert b"class=\"task-open\"" in res.data
     assert b'id="statusFilter"' in res.data
     assert b"All statuses" in res.data
+    assert b'id="campaignSearch"' in res.data
+    assert b"Refresh from Wikidata" in res.data
 
 
 def test_published_campaigns_have_stable_detail_pages(client):
@@ -453,6 +1036,20 @@ def test_home_page_links_to_campaigns_and_features_subset(client):
     assert b"function propertyAvailableForTopic" in res.data
 
 
+def test_home_page_exposes_catalog_topic_metadata(client):
+    res = client.get("/")
+    body = res.get_data(as_text=True)
+
+    assert res.status_code == 200
+    assert 'id="topicMetadata"' in body
+    assert 'aria-describedby="topicMetadata"' in body
+    assert "const TOPIC_METADATA =" in body
+    assert "function updateTopicMetadata" in body
+    assert "People whose occupation is musician (Q639669)." in body
+    assert "Search tasks across all supported topics." in body
+    assert "Entity type: $1." in body
+
+
 def test_campaign_unknown_is_404(client):
 
     res = client.get("/api/tasks/campaign/nonexistent")
@@ -482,8 +1079,8 @@ def test_campaign_run_merges_task_types_and_dedupes(client, monkeypatch):
     body = res.get_json()
 
     assert res.status_code == 200
-    qids = [t["qid"] for t in body]
-    q1_tasks = [t for t in body if t["qid"] == "Q1"]
+    qids = [t["qid"] for t in body["tasks"]]
+    q1_tasks = [t for t in body["tasks"] if t["qid"] == "Q1"]
 
     # Same item may appear once per gap type (item + property + task type dedup)
     assert len(q1_tasks) == 2
@@ -501,7 +1098,32 @@ def test_campaign_never_calls_wdqs(client, monkeypatch):
     res = client.get("/api/tasks/campaign/nigerian_musicians")
 
     assert res.status_code == 200
-    assert res.get_json() == []
+    assert res.get_json()["tasks"] == []
+    assert res.get_json()["discovering"] is True
+
+
+def test_campaign_tasks_support_cursor_pagination(client):
+    seed_pool(
+        [make_task(qid="Q10", task_type="missing_birthdate"),
+         make_task(qid="Q11", task_type="missing_birthdate")],
+        topic="musicians", task_type="missing_birthdate",
+    )
+
+    first = client.get(
+        "/api/tasks/campaign/nigerian_musicians?limit=1"
+    )
+    first_body = first.get_json()
+    assert first.status_code == 200
+    assert len(first_body["tasks"]) == 1
+    assert first_body["hasMore"] is True
+
+    second = client.get(
+        "/api/tasks/campaign/nigerian_musicians"
+        f"?limit=1&cursor={first_body['nextCursor']}"
+    )
+    assert second.status_code == 200
+    assert len(second.get_json()["tasks"]) == 1
+    assert second.get_json()["tasks"][0]["qid"] != first_body["tasks"][0]["qid"]
 
 
 # ================= HOME PAGE =================

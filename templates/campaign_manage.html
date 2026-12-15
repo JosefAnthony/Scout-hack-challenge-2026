@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="{{ ui_language.code }}" dir="{{ ui_language.dir }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Manage Scout campaign publication status.">
+    <title>Manage campaigns — Scout</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=13">
+</head>
+<body>
+<header class="site-header">
+    <div class="inner">
+        <a class="brand" href="/">Scout</a>
+        <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
+            <a href="/">{{ t('scout-nav-finder') }}</a>
+            <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+            {% if is_campaign_maintainer %}
+            <a href="/campaigns/manage" aria-current="page">{{ t('scout-nav-manage-campaigns') }}</a>
+            {% endif %}
+            {% include "_account.html" %}
+            {% include "_language_selector.html" %}
+        </nav>
+    </div>
+</header>
+
+<main>
+    <div class="page-intro page-intro--left">
+        <p class="eyebrow">Maintainer tools</p>
+        <h1>Manage campaigns</h1>
+        <p>Create private drafts, edit campaign settings, or change public visibility. Unpublishing hides a campaign without deleting its details or tasks.</p>
+    </div>
+    <p class="campaign-admin-bar">
+        <a class="campaign-action campaign-action--primary"
+           href="{{ url_for('create_campaign_form') }}">+ Create a new campaign</a>
+        <a class="campaign-detail-link"
+           href="{{ url_for('export_campaign_analytics') }}">Export 90-day CSV</a>
+    </p>
+    <p class="section-desc">Export includes campaign-level counts only; usernames, task IDs, and OAuth secrets are excluded.</p>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="campaign-notices" role="status">
+        {% for category, message in messages %}
+        <p class="notice notice--{{ category }}">{{ message }} <a href="{{ url_for('manage_campaigns') }}">Campaign dashboard</a></p>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
+
+    <section aria-labelledby="managed-campaigns-heading">
+        <h2 id="managed-campaigns-heading" class="sr-only">All campaigns</h2>
+        <ul class="campaign-list campaign-list-full">
+            {% for campaign in campaigns %}
+            <li class="campaign-entry">
+                <article id="campaign-{{ campaign.id }}">
+                    <div class="campaign-detail-heading">
+                        <h2 class="campaign-name">{{ campaign.name }}</h2>
+                        <span class="campaign-status{% if campaign.status == 'draft' %} campaign-status--draft{% elif campaign.status == 'unpublished' %} campaign-status--unpublished{% endif %}">
+                            {{ campaign.status | capitalize }}
+                        </span>
+                    </div>
+                    <p class="campaign-description">{{ campaign.description }}</p>
+                    <dl class="campaign-facts">
+                        <div><dt>Country or region</dt><dd>{{ campaign_country_label(campaign.country) }}</dd></div>
+                        <div><dt>Geographic scope</dt><dd>{{ campaign.geographic_scope }}</dd></div>
+                        <div><dt>Topic</dt><dd>{{ campaign.topic | replace("_", " ") | title }}</dd></div>
+                        <div><dt>Stable ID</dt><dd><code>{{ campaign.id }}</code></dd></div>
+                        <div><dt>Last updated</dt><dd>
+                            {% if campaign.updated_at %}{{ campaign.updated_at }} by {{ campaign.updated_by }}{% else %}Not edited{% endif %}
+                        </dd></div>
+                        <div>
+                            <dt>Estimated available tasks</dt>
+                            <dd class="campaign-task-estimate">
+                                {% if campaign.estimated_task_count is not none %}
+                                About {{ campaign.estimated_task_count }} available task{% if campaign.estimated_task_count != 1 %}s{% endif %}
+                                (cached estimate; counts may change as Scout refreshes Wikidata).
+                                {% else %}
+                                Unavailable — no matching tasks are cached yet.
+                                {% endif %}
+                            </dd>
+                        </div>
+                    </dl>
+                    <div class="campaign-task-types">
+                        <h3>Task types</h3>
+                        <ul>
+                            {% for task_type in campaign.task_types %}
+                            <li>{{ task_labels_json.get(task_type, task_type | replace("_", " ") | title) }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    <div class="campaign-admin-actions">
+                        <a class="campaign-detail-link"
+                           href="{{ url_for('edit_campaign', campaign_id=campaign.id) }}">Edit campaign</a>
+                        <a class="campaign-detail-link"
+                           href="{{ url_for('preview_campaign', campaign_id=campaign.id) }}">Preview appearance</a>
+                        {% if campaign.is_published %}
+                        <a class="campaign-detail-link" href="/campaigns/{{ campaign.id }}">View public page</a>
+                        {% endif %}
+                        <form method="post"
+                              action="{{ url_for('change_campaign_publication', campaign_id=campaign.id) }}"
+                              data-confirm="{{ 'Unpublish' if campaign.is_published else 'Republish' }} {{ campaign.name }}?"
+                              onsubmit="return confirm(this.dataset.confirm)">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <input type="hidden" name="published" value="{{ 0 if campaign.is_published else 1 }}">
+                            <button class="campaign-action" type="submit">
+                                {% if campaign.is_published %}Unpublish{% elif campaign.status == "draft" %}Publish{% else %}Republish{% endif %}
+                            </button>
+                        </form>
+                    </div>
+                </article>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+
+    <section class="campaign-history-section" aria-labelledby="campaign-history-heading">
+        <h2 id="campaign-history-heading">Publication history</h2>
+        {% if publication_history %}
+        <ol class="campaign-history">
+            {% for event in publication_history %}
+            <li>
+                <strong>{{ event.campaign_name }}</strong> was {{ event.action }}
+                by {{ event.actor_username }}
+                <time datetime="{{ event.changed_at }}">{{ event.changed_at }}</time>
+            </li>
+            {% endfor %}
+        </ol>
+        {% else %}
+        <p class="section-desc">No publication changes recorded.</p>
+        {% endif %}
+    </section>
+</main>
+
+<footer class="site-footer">
+    <div class="inner">
+        <span><a href="/campaigns">Public campaigns</a></span>
+    </div>
+</footer>
+<script src="/static/language-selector.js?v=3"></script>
+</body>
+</html>

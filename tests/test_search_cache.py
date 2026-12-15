@@ -12,6 +12,23 @@ def test_search_keys_are_stable_and_distinguish_difficulties():
     )
 
 
+def test_direct_search_keys_distinguish_limits_filters_and_languages():
+    key = cache_service.make_direct_search_key(
+        "Nigeria", "musicians", "missing_birthdate", None, 20, "en"
+    )
+
+    assert key.startswith("direct|")
+    assert key != cache_service.make_direct_search_key(
+        "Nigeria", "musicians", "missing_birthdate", None, 10, "en"
+    )
+    assert key != cache_service.make_direct_search_key(
+        "Nigeria", "musicians", "missing_birthdate", "beginner", 20, "en"
+    )
+    assert key != cache_service.make_direct_search_key(
+        "Nigeria", "musicians", "missing_birthdate", None, 20, "fr"
+    )
+
+
 def test_saved_search_is_returned_until_it_expires(temp_db):
     key = cache_service.make_search_key("Africa", "all", "any")
     payload = {"tasks": [{"qid": "Q1"}], "total": 1, "capped": False,

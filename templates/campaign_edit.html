@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="{{ ui_language.code }}" dir="{{ ui_language.dir }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Edit a Scout campaign.">
+    <title>Edit {{ campaign.name }} — Scout</title>
+    <link rel="stylesheet" href="/static/style.css?v=13">
+</head>
+<body>
+<header class="site-header">
+    <div class="inner">
+        <a class="brand" href="/">Scout</a>
+        <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
+            <a href="/">{{ t('scout-nav-finder') }}</a>
+            <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+            {% if is_campaign_maintainer %}
+            <a href="/campaigns/manage" aria-current="page">{{ t('scout-nav-manage-campaigns') }}</a>
+            {% endif %}
+            {% include "_account.html" %}
+            {% include "_language_selector.html" %}
+        </nav>
+    </div>
+</header>
+<main>
+    <div class="page-intro page-intro--left">
+        <p class="eyebrow">Maintainer tools</p>
+        <h1>Edit campaign</h1>
+        <p>Changes are saved to the campaign and reflected on public pages.</p>
+    </div>
+    {% if error %}<p class="campaign-edit-error" role="alert">{{ error }}</p>{% endif %}
+    <form class="campaign-edit-form" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="revision" value="{{ campaign.revision }}">
+        <label>Campaign name
+            <input name="name" type="text" maxlength="120" required value="{{ values.name }}">
+        </label>
+        <label>Description
+            <textarea name="description" rows="4" maxlength="1000" required>{{ values.description }}</textarea>
+        </label>
+        <div class="campaign-edit-grid">
+            <label>Country or region
+                <select name="country" required>
+                    <option value="" disabled {% if not values.country %}selected{% endif %}>Select a country or region</option>
+                    {% for country in country_options %}
+                    <option value="{{ country.qid }}"{% if country.selected %} selected{% endif %}>{{ country.name }}</option>
+                    {% endfor %}
+                </select>
+                <small>Choose a supported country or region. Stable Wikidata identifiers are saved.</small>
+            </label>
+            <label>Geographic scope
+                <input name="geographic_scope" type="text" maxlength="120" required value="{{ values.geographic_scope }}">
+            </label>
+        </div>
+        <label>Campaign banner image URL (optional)
+            <input name="image_url" type="url" maxlength="2048" value="{{ values.image_url or '' }}"
+                   placeholder="https://upload.wikimedia.org/..." aria-describedby="campaign-image-help">
+            <small id="campaign-image-help">Direct HTTPS JPG, PNG, or WebP image hosted on upload.wikimedia.org. Recommended: 1200 x 400 px (3:1). Leave blank for Scout's fallback artwork.</small>
+        </label>
+        <label>Topic
+            <select name="topic" required>
+                <option value="" disabled {% if not values.topic %}selected{% endif %}>Select a topic</option>
+                {% for value, label in topic_options %}
+                {% if value != "all" %}
+                <option value="{{ value }}"{% if values.topic == value %} selected{% endif %}>{{ label }}</option>
+                {% endif %}
+                {% endfor %}
+            </select>
+        </label>
+        <fieldset>
+            <legend>Task types</legend>
+            <p>Select one or more types that apply to the selected topic.</p>
+            <div class="campaign-edit-checkboxes" id="campaignTaskTypes">
+                {% for value, label in property_options %}
+                {% if value != "any" %}
+                <label data-applicable-topics="{{ property_topics_json.get(value, ['*']) | join(',') }}">
+                    <input type="checkbox" name="task_types" value="{{ value }}"
+                        {% if value in values.task_types %}checked{% endif %}>
+                    <span><strong>{{ label }}</strong><small>{{ property_descriptions.get(value, '') }}</small></span>
+                </label>
+                {% endif %}
+                {% endfor %}
+            </div>
+        </fieldset>
+        <div class="campaign-edit-actions">
+            <button class="campaign-action" type="submit">Save changes</button>
+            <button type="submit"
+                    formaction="{{ url_for('preview_campaign', campaign_id=campaign.id) }}"
+                    formmethod="post" formtarget="_blank">Preview appearance</button>
+            <a class="campaign-detail-link" href="{{ url_for('manage_campaigns') }}">Cancel</a>
+        </div>
+    </form>
+</main>
+<footer class="site-footer"><div class="inner"><a href="/campaigns">Public campaigns</a></div></footer>
+<script>
+const campaignTopic = document.querySelector('select[name="topic"]');
+const taskTypeOptions = document.querySelectorAll("#campaignTaskTypes [data-applicable-topics]");
+function updateTaskTypeOptions() {
+    const topic = campaignTopic.value;
+    taskTypeOptions.forEach(option => {
+        const topics = option.dataset.applicableTopics.split(",");
+        const visible = topics.includes("*") || topics.includes(topic);
+        option.hidden = !visible;
+        if (!visible) option.querySelector("input").checked = false;
+    });
+}
+campaignTopic.addEventListener("change", updateTaskTypeOptions);
+updateTaskTypeOptions();
+</script>
+</body>
+</html>

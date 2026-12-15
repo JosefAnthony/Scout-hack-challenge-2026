@@ -33,7 +33,7 @@ from services.cache_service import (
 from services.campaigns import get_campaigns
 from services.country_service import refresh_countries, resolve_country
 from services.property_catalog import (
-    LABEL_FALLBACK_LANGUAGE,
+    POOL_LANGUAGE,
     TOPICS,
     property_applies_to_topic,
     property_task_types,
@@ -153,7 +153,7 @@ def refresh_combo(combo_key):
     try:
         query = build_query(
             resolved["qid"], state["topic"], state["task_type"],
-            limit=QUERY_LIMIT, offset=state["cursor"],
+            limit=QUERY_LIMIT, offset=state["cursor"], language=POOL_LANGUAGE,
         )
     except ValueError as e:
         logger.warning("Skipping %s: %s", combo_key, e)
@@ -167,12 +167,14 @@ def refresh_combo(combo_key):
         set_combo_cursor(combo_key, state["cursor"], success=False)
         return False
 
-    tasks = build_tasks(data, resolved, state["topic"], state["task_type"])
+    tasks = build_tasks(
+        data, resolved, state["topic"], state["task_type"], language=POOL_LANGUAGE
+    )
 
     # The pool is shared by every visitor, so it always stores the English
     # label (or "mul"); other languages are hydrated per request.
     open_tasks, resolved_keys = filter_open_tasks(
-        tasks, language=LABEL_FALLBACK_LANGUAGE
+        tasks, language=POOL_LANGUAGE
     )
     if resolved_keys:
         mark_resolved(resolved_keys)

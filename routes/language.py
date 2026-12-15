@@ -2,7 +2,7 @@
 
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from flask import Blueprint, g, redirect, request, url_for
+from flask import Blueprint, g, redirect, request, session, url_for
 
 from routes.auth import safe_next
 from services.i18n import (
@@ -52,6 +52,19 @@ def set_language():
             httponly=True,
             samesite="Lax",
         )
+        user = session.get("user")
+        username = user.get("username") if isinstance(user, dict) else None
+        if username:
+            try:
+                from services.preferences_service import get_preferences, save_preferences
+
+                prefs = get_preferences(username)
+                if prefs.get("locale") != code:
+                    prefs["locale"] = code
+                    save_preferences(username, prefs)
+                session["preferences"] = prefs
+            except Exception:
+                pass
     # An unsupported choice leaves the current preference untouched.
     return response
 

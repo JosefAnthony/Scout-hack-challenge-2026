@@ -3,6 +3,7 @@ from services.property_catalog import (
     CATALOG_VERSION,
     CATEGORY_DESCRIPTION,
     CATEGORY_REFERENCE,
+    ENTITY_TYPES,
     PROPERTIES,
     TOPICS,
     gap_sparql,
@@ -12,6 +13,7 @@ from services.property_catalog import (
     property_options,
     property_task_types,
     task_labels,
+    topic_metadata,
     topic_options,
     validate_selection,
 )
@@ -71,6 +73,34 @@ def test_validate_selection_rejects_an_irrelevant_property():
         assert "does not apply" in str(error)
     else:
         raise AssertionError("genre should not apply to writers")
+
+
+def test_topic_metadata_exposes_catalog_descriptions_and_entity_types():
+    metadata = {topic["key"]: topic for topic in topic_metadata()}
+
+    assert set(metadata) == set(TOPICS)
+    for key, definition in TOPICS.items():
+        assert metadata[key] == {
+            "key": key,
+            "label": definition.label,
+            "description": definition.description,
+            "entity_types": [
+                {
+                    "key": entity_type,
+                    "label": ENTITY_TYPES[entity_type]["label"],
+                }
+                for entity_type in definition.entity_types
+            ],
+        }
+
+
+def test_validate_selection_rejects_an_unsupported_topic():
+    try:
+        validate_selection("chefs", "any")
+    except ValueError as error:
+        assert "Unknown topic" in str(error)
+    else:
+        raise AssertionError("unsupported topics must be rejected")
 
 
 def test_gap_sparql_is_generated_from_rules():
