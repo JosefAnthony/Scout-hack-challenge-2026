@@ -41,9 +41,16 @@ Open <http://127.0.0.1:5000> in your browser.
 
 The current homepage searches for **Nigerian musicians missing dates of birth**. Scout queries Wikidata directly when you click **Find tasks**.
 
+
 ## Run tests
 
-With the virtual environment activated:
+With the virtual environment activated, install the Chromium browser required by the accessibility tests:
+
+```bash
+python -m playwright install chromium
+```
+
+Run the complete test suite, including accessibility regression tests:
 
 ```bash
 python -m pytest
