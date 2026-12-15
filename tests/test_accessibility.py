@@ -104,10 +104,28 @@ def test_task_links_have_accessible_names(page):
     assert title_link.count() == 1
     assert wikidata_link.count() == 1
 
-
 def test_task_results_are_reachable_with_keyboard(page):
     add_sample_task(page)
 
+    title_link = page.locator(".task-title")
+    assert title_link.count() == 1
+
+    page.locator("#findBtn").focus()
+
+    reached_result = False
+
+    for _ in range(20):
+        page.keyboard.press("Tab")
+
+        if title_link.evaluate(
+            "(element) => element === document.activeElement"
+        ):
+            reached_result = True
+            break
+
+    assert reached_result, (
+        "Task result link should be reachable using Tab"
+    )
     # Start at the search button and use Tab to reach the results.
     page.locator("#findBtn").focus()
     page.keyboard.press("Tab")
