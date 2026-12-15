@@ -1,9 +1,17 @@
+import json
 import logging
 import pytest
 import requests
 
 from utils import fetcher
 from utils.fetcher import FetchError, run_query, _classify_status, _classify_exception
+
+FIXTURE_DIR = __file__ and __file__.replace("test_fetcher.py", "fixtures/wdqs/")
+
+
+def load_fixture(name):
+    with open(f"{FIXTURE_DIR}{name}", "r") as f:
+        return f.read()
 
 
 class FakeResponse:
@@ -23,24 +31,28 @@ def wdqs_result(bindings):
 
 
 def test_run_query_success(monkeypatch):
+    fixture = json.loads(load_fixture("successful_query.json"))
 
     monkeypatch.setattr(fetcher.requests, "get",
-                        lambda *a, **k: FakeResponse(json_data=wdqs_result([{"item": {"value": "x"}}])))
+                        lambda *a, **k: FakeResponse(json_data=fixture))
 
-    assert run_query("SELECT 1") == [{"item": {"value": "x"}}]
+    assert run_query("SELECT 1") == fixture["results"]["bindings"]
 
 
 def test_run_query_empty_result_is_valid(monkeypatch):
+    fixture = json.loads(load_fixture("empty_query.json"))
 
     monkeypatch.setattr(fetcher.requests, "get",
-                        lambda *a, **k: FakeResponse(json_data=wdqs_result([])))
+                        lambda *a, **k: FakeResponse(json_data=fixture))
 
     assert run_query("SELECT 1") == []
 
 
 def test_run_query_malformed_json_raises(monkeypatch):
+    fixture = load_fixture("malformed_response.json")
 
-    monkeypatch.setattr(fetcher.requests, "get", lambda *a, **k: FakeResponse())
+    monkeypatch.setattr(fetcher.requests, "get",
+                        lambda *a, **k: FakeResponse(text=fixture))
 
     with pytest.raises(FetchError, match="Malformed JSON"):
         run_query("SELECT 1")

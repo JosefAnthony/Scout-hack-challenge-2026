@@ -1,0 +1,16 @@
+{
+  "results": {
+    "bindings": [
+      {
+        "item": { "type": "uri", "value": "http://www.wikidata.org/entity/Q12345" },
+        "itemLabel": { "type": "literal", "value": "Example Person", "xml:lang": "en" },
+        "birthDate": { "type": "literal", "value": "1980-01-15T00:00:00Z" }
+      },
+      {
+        "item": { "type": "uri", "value": "http://www.wikidata.org/entity/Q67890" },
+        "itemLabel": { "type": "literal", "value": "Another Person", "xml:lang": "en" },
+        "birthDate": { "type": "literal", "value": "1995-06-22T00:00:00Z" }
+      }
+    ]
+  }
+}
