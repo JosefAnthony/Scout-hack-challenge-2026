@@ -1,0 +1,29 @@
+.task-edit { margin-top: 0.75rem; }
+
+.task-editor {
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+
+.task-editor h3 { margin: 0 0 0.5rem; }
+
+.task-editor-language { font-weight: 600; margin: 0 0 0.5rem; }
+
+.task-editor-guidance { margin: 0 0 0.4rem; font-size: 0.9rem; }
+
+.task-editor-field label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+
+.task-editor-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.5rem;
+}
+
+.task-editor-counter { margin: 0.25rem 0 0; font-size: 0.85rem; text-align: right; }
+
+.task-editor-error { margin: 0.5rem 0 0; font-weight: 600; }
+
+.task-editor-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
