@@ -82,4 +82,18 @@
 	"scout-task-detail-back": "Link returning to the task finder from the task detail page.",
 	"scout-task-detail-footer": "Footer note explaining where task guidance comes from.",
 	"scout-task-detail-browse": "Footer link to the campaigns page."
+	"scout-editor-open": "Button on a task card that opens the inline editing form for that task, so the user can write the missing information without leaving the page.",
+	"scout-editor-description-title": "Heading of the inline form for adding a short Wikidata description to an item that has none.",
+	"scout-editor-language": "Line at the top of the description form saying which language the description must be written in.\n\nParameters:\n* $1 - name of the language, written in the interface language (e.g. French)\n* $2 - language code (e.g. fr)",
+	"scout-editor-description-guidance-phrase": "First guidance line in the description form. A Wikidata description is a short phrase that tells similar items apart, not a full sentence.",
+	"scout-editor-description-guidance-case": "Second guidance line in the description form, following Wikidata's style for descriptions: no capital at the start unless the first word is a proper noun, and no full stop at the end. Adapt the advice to the conventions of the target language if they differ.",
+	"scout-editor-description-guidance-verify": "Third guidance line in the description form. Reminds the editor to write only facts that can be checked.",
+	"scout-editor-description-label": "Label of the text box where the user types the Wikidata description.",
+	"scout-editor-counter": "Live character counter shown under the description text box.\n\nParameters:\n* $1 - number of characters typed so far\n* $2 - maximum number of characters allowed",
+	"scout-editor-description-submit": "Button that checks the typed description. It does not save anything to Wikidata.",
+	"scout-editor-cancel": "Button that closes the inline editing form without doing anything.",
+	"scout-editor-description-empty": "Error shown when the user submits the description form with nothing typed, or with only spaces.",
+	"scout-editor-description-too-long": "Error shown when the typed description is longer than allowed.\n\nParameters:\n* $1 - maximum number of characters allowed",
+	"scout-editor-description-done": "Message shown after the description passes the checks. Scout cannot yet save edits to Wikidata itself, so the user is asked to add it on the Wikidata item page, which is linked below the message as {{msg-scout|scout-editor-open-wikidata}}.",
+	"scout-editor-open-wikidata": "Link text in the confirmation message of the inline form. Opens the item on Wikidata in a new tab. The arrow at the end indicates an external link."
 }

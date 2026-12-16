@@ -85,4 +85,18 @@
 	"scout-task-detail-back": "Laghachi na nchọta ọrụ",
 	"scout-task-detail-footer": "Ntuziaka ọrụ dabere na katalọgụ ngwaahịa Scout.",
 	"scout-task-detail-browse": "Lelee mkpọsa"
+	"scout-editor-open": "Dezie ebe a",
+	"scout-editor-description-title": "Tinye nkọwa",
+	"scout-editor-language": "Asụsụ: $1 ($2)",
+	"scout-editor-description-guidance-phrase": "Dee obere nkebiokwu, ọ bụghị ahịrịokwu zuru ezu.",
+	"scout-editor-description-guidance-case": "Bido na obere mkpụrụedemede ma ọ bụrụ na okwu mbụ abụghị aha pụrụ iche, ọ bụkwa ekwesịghị ịkwụsị na ntụpọ.",: "Bido na obere mkpụrụedemede ma ọ bụrụ na okwu mbụ abụghị aha pụrụ iche, ọ bụkwa na ọ ga-ejedebe na ntụpọ.",
+	"scout-editor-description-guidance-verify": "Were naanị eziokwu ị nwere ike ịchọpụta.",
+	"scout-editor-description-label": "Nkọwa",
+	"scout-editor-counter": "$1 / $2",
+	"scout-editor-description-submit": "Lee nkọwa",
+	"scout-editor-cancel": "Kagbuo",
+	"scout-editor-description-empty": "Biko dee nkọwa. Ọ nweghị ike ịbụ ihe efu ma ọ bụ naanị oghere.",
+	"scout-editor-description-too-long": "Nkọwa ahụ toro ogologo. Oke bụ mkpụrụedemede $1.",
+	"scout-editor-description-done": "Nkọwa gị dị mma. Scout enweghị ike ịchekwa mgbanwe na Wikidata ugbu a, ya mere biko tinye ya na ibe ihe ahụ.",
+	"scout-editor-open-wikidata": "Mepee na Wikidata ↗"
 }

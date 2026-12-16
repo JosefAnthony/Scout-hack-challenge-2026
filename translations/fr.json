@@ -85,4 +85,18 @@
 	"scout-task-detail-back": "Retour à la recherche de tâches",
 	"scout-task-detail-footer": "Les conseils de tâche s’appuient sur le catalogue de propriétés de Scout.",
 	"scout-task-detail-browse": "Parcourir les campagnes"
+	"scout-editor-open": "Modifier ici",
+	"scout-editor-description-title": "Ajouter une description",
+	"scout-editor-language": "Langue : $1 ($2)",
+	"scout-editor-description-guidance-phrase": "Rédigez une courte expression, pas une phrase complète.",
+	"scout-editor-description-guidance-case": "Commencez par une minuscule, sauf si le premier mot est un nom propre, et ne terminez pas par un point.",
+	"scout-editor-description-guidance-verify": "Appuyez-vous uniquement sur des faits que vous pouvez vérifier.",
+	"scout-editor-description-label": "Description",
+	"scout-editor-counter": "$1 / $2",
+	"scout-editor-description-submit": "Vérifier la description",
+	"scout-editor-cancel": "Annuler",
+	"scout-editor-description-empty": "Veuillez saisir une description. Elle ne peut pas être vide ni ne contenir que des espaces.",
+	"scout-editor-description-too-long": "La description est trop longue. La limite est de $1 caractères.",
+	"scout-editor-description-done": "Votre description semble correcte. Scout ne peut pas encore enregistrer de modifications sur Wikidata ; ajoutez-la donc sur la page de l’élément.",
+	"scout-editor-open-wikidata": "Ouvrir dans Wikidata ↗"
 }

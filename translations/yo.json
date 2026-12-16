@@ -85,4 +85,18 @@
 	"scout-task-detail-back": "Padà sí olùwá iṣẹ́",
 	"scout-task-detail-footer": "Ìtọ́sọ́nà iṣẹ́ dá lórí kátálọ́gù àwọn ohun-ìní Scout.",
 	"scout-task-detail-browse": "Wo àwọn ìpolongo"
+	"scout-editor-open": "Ṣàtúnṣe níbí",
+	"scout-editor-description-title": "Fi àpèjúwe kún",
+	"scout-editor-language": "Èdè: $1 ($2)",
+	"scout-editor-description-guidance-phrase": "Kọ ọ̀rọ̀ kúkúrú kan, kì í ṣe odindi gbólóhùn.",
+	"scout-editor-description-guidance-case": "Bẹ̀rẹ̀ pẹ̀lú lẹ́tà kékeré àyàfi tí ọ̀rọ̀ àkọ́kọ́ bá jẹ́ orúkọ pàtó, kí o má sì fi àmì ìdúró parí rẹ̀.",
+	"scout-editor-description-guidance-verify": "Gbé e kalẹ̀ lórí àwọn òótọ́ tí o lè fìdí rẹ̀ múlẹ̀ nìkan.",
+	"scout-editor-description-label": "Àpèjúwe",
+	"scout-editor-counter": "$1 / $2",
+	"scout-editor-description-submit": "Ṣàyẹ̀wò àpèjúwe",
+	"scout-editor-cancel": "Fagilé",
+	"scout-editor-description-empty": "Jọ̀wọ́ kọ àpèjúwe. Kò lè ṣófo tàbí jẹ́ àyè nìkan.",
+	"scout-editor-description-too-long": "Àpèjúwe náà gùn jù. Ààlà ni ohun kíkọ $1.",
+	"scout-editor-description-done": "Àpèjúwe rẹ dára. Scout kò tíì lè fi àtúnṣe pamọ́ sórí Wikidata, nítorí náà jọ̀wọ́ fi kún un lórí ojú-ìwé ohun náà.",
+	"scout-editor-open-wikidata": "Ṣí i lórí Wikidata ↗"
 }
