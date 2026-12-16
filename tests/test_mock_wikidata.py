@@ -251,3 +251,70 @@ def test_endpoint_helpers_keep_public_defaults(monkeypatch):
     assert fetcher.get_wdqs_url() == "https://query.wikidata.org/sparql"
     assert wikidata_api.get_api_url() == wikidata_api.API_URL
     assert wikidata_api.get_api_url() == "https://www.wikidata.org/w/api.php"
+
+
+def test_fetch_entity_returns_normalized_entity(mock_wikidata, network_guard):
+    entity = wikidata_api.fetch_entity("Q1001")
+
+    assert entity is not None
+    assert entity.qid == "Q1001"
+    assert "en" in entity.labels
+    assert entity.labels["en"].value == "Ada Example"
+    assert "en" in entity.descriptions
+    assert entity.descriptions["en"].value == "Nigerian musician"
+    assert "P27" in entity.claims
+    assert len(entity.claims["P27"]) == 1
+    claim = entity.claims["P27"][0]
+    assert claim.property_id == "P27"
+    assert claim.mainsnak.get("property") == "P27"
+    assert claim.rank == "normal"
+    assert entity.revision is not None
+    assert entity.last_rev_id is None  # Not in mock fixture
+    assert entity.modified is None  # Not in mock fixture
+
+
+def test_fetch_entity_returns_none_for_missing_entity(mock_wikidata, network_guard):
+    entity = wikidata_api.fetch_entity("Q9999")
+
+    assert entity is None
+
+
+def test_fetch_entity_returns_none_for_invalid_qid(mock_wikidata, network_guard):
+    entity = wikidata_api.fetch_entity("not-a-qid")
+
+    assert entity is None
+
+
+def test_fetch_entity_handles_malformed_response(monkeypatch, mock_wikidata, network_guard):
+    from utils.wikidata_api import WikidataApiError
+
+    def failing(qids, props, languages):
+        raise WikidataApiError("Malformed response")
+
+    monkeypatch.setattr("utils.wikidata_api._fetch_batch", failing)
+
+    with pytest.raises(WikidataApiError):
+        wikidata_api.fetch_entity("Q1001")
+
+
+def test_fetch_entity_handles_timeout(monkeypatch, mock_wikidata, network_guard):
+    from utils.wikidata_api import WikidataApiError
+
+    def timeout_fetch(qids, props, languages):
+        raise wikidata_api.WikidataApiError("Wikidata API unavailable after 3 attempts")
+
+    monkeypatch.setattr("utils.wikidata_api._fetch_batch", timeout_fetch)
+
+    with pytest.raises(WikidataApiError):
+        wikidata_api.fetch_entity("Q1001")
+
+
+def test_fetch_entity_normalizes_claims_with_references(mock_wikidata, network_guard):
+    entity = wikidata_api.fetch_entity("Q1002")
+
+    assert entity is not None
+    assert "P27" in entity.claims
+    claim = entity.claims["P27"][0]
+    assert claim.property_id == "P27"
+    # Q1002 has references on P27
+    assert isinstance(claim.references, list)
