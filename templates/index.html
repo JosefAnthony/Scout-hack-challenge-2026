@@ -160,6 +160,8 @@ let paging = {
     cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
     capped: false, sampled: false, discovering: false
 };
+// Track if user navigated away to edit a task, so we can refresh on return
+let editNavigationPending = false;
 
 // Finder text comes from translations/en.json and its translations.
 const SCOUT_MESSAGES = {
@@ -582,6 +584,8 @@ document.getElementById("taskList").addEventListener("click", function (event) {
         item.taskType === trigger.dataset.taskType
     );
     if (!task) return;
+    // Mark that user is navigating to edit a task, so we can refresh on return
+    editNavigationPending = true;
     trigger.dispatchEvent(new CustomEvent("scout:edit-task", {
         bubbles: true,
         detail: { task, trigger }
@@ -737,6 +741,15 @@ async function init() {
                             () => fetchFormTasks(false), message("findingTasks"));
     }
     updateTypeIcon();
+
+    // Refresh current page when user returns from editing a task
+    window.addEventListener("focus", function () {
+        if (editNavigationPending && lastRequest && lastRequest.mode === "form") {
+            editNavigationPending = false;
+            // Re-fetch current page to get updated results (skips resolved tasks, fills with new ones)
+            await fetchPageAtCursor(paging.cursor, false);
+        }
+    });
 }
 
 init();
