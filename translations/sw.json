@@ -22,5 +22,19 @@
 	"scout-account-contributions": "Michango",
 	"scout-language-label": "Lugha ya kiolesura",
 	"scout-footer-report-issue": "Ripoti tatizo",
-	"scout-label-fallback": "Bado hakuna lebo katika lugha yako"
+	"scout-label-fallback": "Bado hakuna lebo katika lugha yako",
+	"scout-editor-open": "Hariri hapa",
+	"scout-editor-description-title": "Ongeza maelezo",
+	"scout-editor-language": "Lugha: $1 ($2)",
+	"scout-editor-description-guidance-phrase": "Andika kifungu kifupi, si sentensi kamili.",
+	"scout-editor-description-guidance-case": "Anza kwa herufi ndogo isipokuwa neno la kwanza likiwa jina maalum, na usimalize kwa nukta.",
+	"scout-editor-description-guidance-verify": "Tegemea tu ukweli unaoweza kuthibitisha.",
+	"scout-editor-description-label": "Maelezo",
+	"scout-editor-counter": "$1 / $2",
+	"scout-editor-description-submit": "Kagua maelezo",
+	"scout-editor-cancel": "Ghairi",
+	"scout-editor-description-empty": "Tafadhali andika maelezo. Hayawezi kuwa tupu au kuwa na nafasi tu.",
+	"scout-editor-description-too-long": "Maelezo ni marefu mno. Kikomo ni herufi $1.",
+	"scout-editor-description-done": "Maelezo yako yanaonekana kuwa sawa. Scout bado haiwezi kuhifadhi mabadiliko kwenye Wikidata, kwa hiyo tafadhali yaongeze kwenye ukurasa wa kipengee.",
+	"scout-editor-open-wikidata": "Fungua kwenye Wikidata ↗"
 }
