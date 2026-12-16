@@ -1,0 +1,164 @@
+(function () {
+  "use strict";
+
+  // Wikidata's documented description limit. Change here if Scout configures another.
+  var DESCRIPTION_MAX_LENGTH = 250;
+
+  // ---- Registry: task type -> editor definition ----
+  var editors = {};
+
+  function registerEditor(taskType, definition) {
+    editors[taskType] = definition;
+  }
+
+  function hasEditor(taskType) {
+    return Object.prototype.hasOwnProperty.call(editors, taskType);
+  }
+
+  // ---- Small helpers ----
+  function el(tag, attrs, text) {
+    var node = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (key) {
+      node.setAttribute(key, attrs[key]);
+    });
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function languageName(code) {
+    try {
+      var names = new Intl.DisplayNames([document.documentElement.lang || "en"], { type: "language" });
+      return names.of(code) || code;
+    } catch (err) {
+      return code;
+    }
+  }
+
+  // ---- Shared form scaffold ----
+  function openEditor(task, container, ctx) {
+    var editor = editors[task.taskType];
+    if (!editor) return false;
+
+    ctx = ctx || {};
+    var language = ctx.language || document.documentElement.lang || "en";
+    var part = editor.build(task, { language: language });
+
+    container.replaceChildren();
+
+    var form = el("form", { "class": "task-editor", novalidate: "" });
+    form.appendChild(el("h3", {}, editor.title));
+
+    form.appendChild(
+      el("p", { "class": "task-editor-language" },
+        "Language: " + languageName(language) + " (" + language + ")")
+    );
+
+    editor.guidance.forEach(function (line) {
+      form.appendChild(el("p", { "class": "task-editor-guidance" }, line));
+    });
+
+    form.appendChild(part.field);
+
+    var error = el("p", { "class": "task-editor-error", role: "alert" });
+    error.hidden = true;
+    form.appendChild(error);
+
+    var actions = el("div", { "class": "task-editor-actions" });
+    var submit = el("button", { type: "submit", "class": "btn-primary" }, "Check description");
+    var cancel = el("button", { type: "button" }, "Cancel");
+    actions.appendChild(submit);
+    actions.appendChild(cancel);
+    form.appendChild(actions);
+
+    cancel.addEventListener("click", function () {
+      container.replaceChildren();
+      if (ctx.onClose) ctx.onClose();
+    });
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var message = part.validate();
+      if (message) {
+        error.textContent = message;
+        error.hidden = false;
+        part.focus();
+        return;
+      }
+      error.hidden = true;
+      showDone(container, task);
+    });
+
+    container.appendChild(form);
+    part.focus();
+    return true;
+  }
+
+  function showDone(container, task) {
+    container.replaceChildren();
+    var box = el("div", { "class": "task-editor task-editor-done", role: "status" });
+    box.appendChild(el("p", {},
+      "Your description looks good. Scout cannot save edits to Wikidata yet, " +
+      "so please add it on the item page."));
+    if (typeof task.wikidataUrl === "string" && task.wikidataUrl.indexOf("https://") === 0) {
+      var link = el("a", { href: task.wikidataUrl, target: "_blank", rel: "noopener" },
+        "Open in Wikidata \u2197");
+      box.appendChild(link);
+    }
+    container.appendChild(box);
+  }
+
+  // ---- missing_description editor ----
+  registerEditor("missing_description", {
+    title: "Add a description",
+    guidance: [
+      "Write a short phrase, not a full sentence.",
+      "Start with a lowercase letter unless the first word is a proper noun, and do not end with a full stop.",
+      "Base it only on facts you can verify."
+    ],
+    build: function (task, ctx) {
+      var id = "description-" + String(task.qid).replace(/[^A-Za-z0-9_-]/g, "");
+      var wrapper = el("div", { "class": "task-editor-field" });
+
+      var label = el("label", { "for": id }, "Description");
+      var textarea = el("textarea", {
+        id: id,
+        rows: "2",
+        maxlength: String(DESCRIPTION_MAX_LENGTH),
+        lang: ctx.language,
+        "aria-describedby": id + "-counter"
+      });
+      var counter = el("p", { id: id + "-counter", "class": "task-editor-counter" },
+        "0 / " + DESCRIPTION_MAX_LENGTH);
+
+      textarea.addEventListener("input", function () {
+        counter.textContent = textarea.value.length + " / " + DESCRIPTION_MAX_LENGTH;
+      });
+
+      wrapper.appendChild(label);
+      wrapper.appendChild(textarea);
+      wrapper.appendChild(counter);
+
+      return {
+        field: wrapper,
+        focus: function () { textarea.focus(); },
+        validate: function () {
+          var value = textarea.value;
+          if (value.trim() === "") {
+            return "Please enter a description. It cannot be empty or only spaces.";
+          }
+          if (value.length > DESCRIPTION_MAX_LENGTH) {
+            return "The description is too long. The limit is " + DESCRIPTION_MAX_LENGTH + " characters.";
+          }
+          return null;
+        }
+      };
+    }
+  });
+
+  window.ScoutTaskEditors = {
+    has: hasEditor,
+    open: openEditor,
+    register: registerEditor,
+    DESCRIPTION_MAX_LENGTH: DESCRIPTION_MAX_LENGTH
+  };
+})();

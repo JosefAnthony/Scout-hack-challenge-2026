@@ -9,6 +9,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=10">
+    <link rel="stylesheet" href="/static/task-editors.css?v=1">
+    <script src="/static/task-labels.js?v=1" data-fallback-title="{{ t('scout-label-fallback') }}"></script>
     <link rel="stylesheet" href="/static/style.css?v=22">
     <script src="/static/task-labels.js?v=2" data-fallback-title="{{ t('scout-label-fallback') }}" data-gap-title="{{ t('scout-gap-language') }}"></script>
 </head>
@@ -809,7 +812,6 @@ async function fetchUrl(url, options = {}) {
         console.error(err);
     }
 }
-
 function renderTasks() {
     const list = document.getElementById("taskList");
     list.innerHTML = "";
@@ -857,12 +859,29 @@ function renderTasks() {
             <p class="task-missing">${taskIconSvg(task.taskType)}<span class="label">${esc(message("missing"))} </span>${esc(task.property)}${ScoutLabels.gapLanguage(task)}</p>
             ${task.taskType === "missing_reference"
                 ? `<p class="task-message">${esc(task.message)}</p>` : ""}
+            <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
+            ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
+            <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+            ${window.ScoutTaskEditors && ScoutTaskEditors.has(task.taskType)
+                ? `<div class="task-edit"><button type="button" class="task-edit-btn">Edit inline</button><div class="task-editor-slot"></div></div>` : ""}
             <p class="task-detail"><span class="label">${esc(message("action"))} </span><strong>${esc(task.action)}</strong></p>
             ${task.hint ? `<p class="task-hint"><span class="label">${esc(message("hint"))} </span>${esc(task.hint)}</p>` : ""}
             <p class="task-open"><a href="${esc(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">${esc(message("openInWikidata"))}</a></p>
             ${editorMarkup}
             <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
         `;
+
+        const editBtn = li.querySelector(".task-edit-btn");
+        if (editBtn) {
+            const slot = li.querySelector(".task-editor-slot");
+            editBtn.addEventListener("click", () => {
+                editBtn.hidden = true;
+                ScoutTaskEditors.open(task, slot, {
+                    language: ScoutLabels.language(),
+                    onClose: () => { editBtn.hidden = false; }
+                });
+            });
+        }
 
         list.appendChild(li);
     });
@@ -879,6 +898,24 @@ function renderTasks() {
         note.hidden = false;
     } else if (paging.sampled && document.getElementById("country").value === "all") {
         note.textContent = message("resultsSampled");
+        note.hidden = false;
+    } else {
+        note.hidden = true;
+    }
+        });
+
+    const pagination = document.getElementById("pagination");
+    pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
+    document.getElementById("previousPageBtn").disabled = cursorHistory.length <= 1;
+    document.getElementById("nextPageBtn").disabled = !paging.nextCursor;
+    document.getElementById("pageStatus").textContent = `Batch ${cursorHistory.length}`;
+
+    const note = document.getElementById("resultsNote");
+    if (paging.discovering) {
+        note.textContent = "Scout is discovering more tasks for these filters in the background. This page will update automatically.";
+        note.hidden = false;
+    } else if (paging.sampled && document.getElementById("country").value === "all") {
+        note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";
         note.hidden = false;
     } else {
         note.hidden = true;
@@ -1518,7 +1555,7 @@ async function init() {
 
 init();
 </script>
-
+<script src="/static/task-editors.js?v=1"></script>
 <script src="/static/language-selector.js?v=3"></script>
 </body>
 </html>
