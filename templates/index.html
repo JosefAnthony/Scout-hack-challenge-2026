@@ -185,6 +185,40 @@
 
 </main>
 
+<!-- ================= EDIT TASK MODAL ================= -->
+<div class="modal-overlay" id="editModal" hidden role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal" id="editModalContent">
+        <header class="modal-header">
+            <h2 id="editModalTitle">{{ t('scout-edit-modal-title') }}</h2>
+            <button type="button" class="modal-close" id="editModalClose" aria-label="{{ t('scout-edit-modal-close') }}">&times;</button>
+        </header>
+        <div class="modal-body" id="editModalBody">
+            <div class="edit-loading" id="editLoading" hidden>
+                <p>{{ t('scout-edit-loading') }}</p>
+            </div>
+            <div class="edit-form" id="editForm" hidden>
+                <input type="hidden" id="editQid">
+                <input type="hidden" id="editTaskType">
+                <input type="hidden" id="editBaseRevision">
+                <div class="form-group">
+                    <label for="editValue">{{ t('scout-edit-value-label') }}</label>
+                    <input type="text" id="editValue" aria-describedby="editHint">
+                    <p class="form-hint" id="editHint"></p>
+                </div>
+                <div class="form-group">
+                    <label for="editReference">{{ t('scout-edit-reference-label') }}</label>
+                    <input type="url" id="editReference" placeholder="{{ t('scout-edit-reference-placeholder') }}">
+                </div>
+                <div class="edit-error" id="editError" hidden role="alert"></div>
+            </div>
+        </div>
+        <footer class="modal-footer">
+            <button type="button" class="btn-secondary" id="editCancel">{{ t('scout-edit-cancel') }}</button>
+            <button type="button" class="btn-primary" id="editSubmit" disabled>{{ t('scout-edit-submit') }}</button>
+        </footer>
+    </div>
+</div>
+
 <footer class="site-footer">
     <div class="inner">
         {% set wdqs_link %}<a href="https://query.wikidata.org">{{ t('scout-footer-wdqs') }}</a>{% endset %}
@@ -1426,6 +1460,155 @@ document.getElementById("topic").addEventListener("change", function () {
     setSelectedTaskTypes(valid.length ? valid : ["any"]);
 });
 document.getElementById("topic").dispatchEvent(new Event("change"));
+
+// ================= EDIT TASK MODAL =================
+const editModal = document.getElementById("editModal");
+const editModalContent = document.getElementById("editModalContent");
+const editModalClose = document.getElementById("editModalClose");
+const editCancel = document.getElementById("editCancel");
+const editSubmit = document.getElementById("editSubmit");
+const editLoading = document.getElementById("editLoading");
+const editForm = document.getElementById("editForm");
+const editError = document.getElementById("editError");
+const editQid = document.getElementById("editQid");
+const editTaskType = document.getElementById("editTaskType");
+const editBaseRevision = document.getElementById("editBaseRevision");
+const editValue = document.getElementById("editValue");
+const editReference = document.getElementById("editReference");
+const editHint = document.getElementById("editHint");
+let currentEditTask = null;
+
+function closeEditModal() {
+    editModal.hidden = true;
+    editModalContent.hidden = true;
+    editForm.hidden = true;
+    editLoading.hidden = false;
+    editError.hidden = true;
+    editValue.value = "";
+    editReference.value = "";
+    currentEditTask = null;
+}
+
+function showEditError(msg) {
+    editError.textContent = msg;
+    editError.hidden = false;
+}
+
+function openEditModal(task) {
+    currentEditTask = task;
+    editModal.hidden = false;
+    editModalContent.hidden = false;
+    editLoading.hidden = false;
+    editForm.hidden = true;
+    editError.hidden = true;
+
+    // Fetch base revision from Wikidata
+    fetch(`/api/tasks/entity/${encodeURIComponent(task.qid)}`)
+        .then(res => res.json())
+        .then(data => {
+            if (data.error) {
+                showEditError(data.error);
+                return;
+            }
+            editQid.value = task.qid;
+            editTaskType.value = task.taskType;
+            editBaseRevision.value = data.lastrevid || "";
+            editLoading.hidden = true;
+            editForm.hidden = false;
+
+            // Populate hint based on task type
+            const prop = TASK_DEFINITIONS[task.taskType];
+            if (prop) {
+                editHint.textContent = prop.hint || "";
+            }
+
+            // Enable submit if value is provided
+            editValue.focus();
+            updateSubmitState();
+        })
+        .catch(err => {
+            console.error("Failed to fetch entity revision:", err);
+            showEditError(message("scout-edit-fetch-error"));
+        });
+}
+
+function updateSubmitState() {
+    const hasValue = editValue.value.trim().length > 0;
+    editSubmit.disabled = !hasValue;
+}
+
+editValue.addEventListener("input", updateSubmitState);
+editModalClose.addEventListener("click", closeEditModal);
+editCancel.addEventListener("click", closeEditModal);
+editSubmit.addEventListener("click", async () => {
+    if (!currentEditTask) return;
+    const value = editValue.value.trim();
+    if (!value) return;
+
+    editSubmit.disabled = true;
+    editSubmit.textContent = message("scout-edit-submitting");
+
+    const payload = {
+        qid: currentEditTask.qid,
+        taskType: currentEditTask.taskType,
+        value: value,
+        reference: editReference.value.trim() || null,
+        baseRevision: editBaseRevision.value || null,
+    };
+
+    try {
+        const res = await fetch("/api/tasks/edit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            showEditError(data.error || message("scout-edit-failed"));
+            return;
+        }
+        closeEditModal();
+        // Optionally show success message or refresh
+    } catch (err) {
+        console.error("Edit failed:", err);
+        showEditError(message("scout-edit-failed"));
+    } finally {
+        editSubmit.disabled = false;
+        editSubmit.textContent = message("scout-edit-submit");
+    }
+});
+
+// Handle edit task event from task cards
+document.addEventListener("scout:edit-task", function (event) {
+    const { task } = event.detail;
+    if (task) {
+        openEditModal(task);
+    }
+});
+
+// Close modal on Escape key
+document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !editModal.hidden) {
+        closeEditModal();
+    }
+});
+
+// Close modal on overlay click
+editModal.addEventListener("click", function (event) {
+    if (event.target === editModal) {
+        closeEditModal();
+    }
+});
+
+// Task type definitions for hints (mirrored from server)
+const TASK_DEFINITIONS = {
+    missing_birthdate: { hint: "{{ t('scout-hint-birthdate') | tojson }}" },
+    missing_genre: { hint: "{{ t('scout-hint-genre') | tojson }}" },
+    missing_description: { hint: "{{ t('scout-hint-description') | tojson }}" },
+    missing_reference: { hint: "{{ t('scout-hint-reference') | tojson }}" },
+    missing_official_website: { hint: "{{ t('scout-hint-website') | tojson }}" },
+    missing_place_of_birth: { hint: "{{ t('scout-hint-place_of_birth') | tojson }}" },
+};
 
 // ================= SEARCH IN THE URL =================
 // The current search lives in the address bar (?country=…&topic=…&type=…),

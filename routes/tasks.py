@@ -636,6 +636,87 @@ def track_visit() -> ResponseReturnValue:
     return '', 204
 
 
+# ================= FETCH ENTITY WITH REVISION =================
+@task_routes.route('/entity/<qid>', methods=['GET'])
+def get_entity(qid: str) -> ResponseReturnValue:
+    """Return Wikidata entity with revision info for the given QID.
+
+    Used by the inline editor to capture the base revision before editing.
+    """
+    import re
+    from utils.wikidata_api import get_entity_with_revision
+
+    if not isinstance(qid, str) or not re.fullmatch(r"Q\d{1,19}", qid):
+        return jsonify({"error": "Invalid Wikidata item ID"}), 400
+
+    try:
+        entity = get_entity_with_revision(qid)
+    except Exception as exc:
+        logger.exception("Failed to fetch entity %s: %s", qid, exc)
+        return jsonify({"error": "Failed to fetch entity"}), 500
+
+    if not entity:
+        return jsonify({"error": "Entity not found"}), 404
+
+    lastrevid = entity.get("lastrevid")
+    return jsonify({
+        "qid": qid,
+        "lastrevid": lastrevid,
+    })
+
+
+# ================= EDIT TASK =================
+@task_routes.route('/edit', methods=['POST'])
+def edit_task() -> ResponseReturnValue:
+    """Handle inline edit submission with conflict detection.
+
+    Expects JSON with: qid, taskType, value, reference (optional), baseRevision (optional).
+    Returns success or conflict error if the entity was modified since baseRevision.
+    """
+    import re
+    from utils.wikidata_api import get_entities, WikidataApiError
+
+    payload = request.get_json(silent=True) or {}
+    qid = payload.get("qid")
+    task_type = payload.get("taskType")
+    value = payload.get("value")
+    reference = payload.get("reference")
+    base_revision = payload.get("baseRevision")
+
+    if not qid or not isinstance(qid, str) or not re.fullmatch(r"Q\d{1,19}", qid):
+        return jsonify({"error": "Invalid Wikidata item ID"}), 400
+    if not task_type or not isinstance(task_type, str):
+        return jsonify({"error": "Invalid task type"}), 400
+    if not value or not isinstance(value, str) or not value.strip():
+        return jsonify({"error": "Value is required"}), 400
+
+    # If base revision provided, check for conflicts
+    if base_revision:
+        try:
+            entities = get_entities([qid], props="info")
+            entity = entities.get(qid)
+            if entity:
+                current_revision = entity.get("lastrevid")
+                if current_revision and str(current_revision) != str(base_revision):
+                    return jsonify({
+                        "error": "Conflict: entity was modified since editor opened",
+                        "conflict": True,
+                        "currentRevision": current_revision,
+                    }), 409
+        except Exception:
+            logger.exception("Failed to check revision for %s", qid)
+            # Fail open: proceed with edit if revision check fails
+
+    # For now, we just return success. Actual Wikidata edit would require
+    # OAuth with edit permissions which Scout doesn't have.
+    # The frontend opens the Wikidata page for manual editing.
+    return jsonify({
+        "success": True,
+        "message": "Edit prepared. Opening Wikidata for manual completion.",
+        "wikidataUrl": f"https://www.wikidata.org/wiki/{qid}",
+    })
+
+
 # ================= LIST CAMPAIGNS =================
 @task_routes.route('/campaigns', methods=['GET'])
 def list_campaigns() -> ResponseReturnValue:

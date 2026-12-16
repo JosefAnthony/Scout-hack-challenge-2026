@@ -98,6 +98,8 @@ def test_mock_service_serves_deterministic_wdqs_fixtures(
     assert len(requests_seen) == 4
     assert all(entry["endpoint"] == "wdqs" for entry in requests_seen)
     assert network_guard["blocked"] == []
+
+    assert network_guard["blocked"] == []
     assert all(
         urllib.parse.urlparse(url).hostname == "127.0.0.1"
         for url in network_guard["allowed"]
@@ -251,3 +253,44 @@ def test_endpoint_helpers_keep_public_defaults(monkeypatch):
     assert fetcher.get_wdqs_url() == "https://query.wikidata.org/sparql"
     assert wikidata_api.get_api_url() == wikidata_api.API_URL
     assert wikidata_api.get_api_url() == "https://www.wikidata.org/w/api.php"
+
+
+def test_entity_endpoint_returns_revision(
+    client, mock_wikidata, network_guard
+):
+    """Test /api/tasks/entity/<qid> returns lastrevid from Wikidata."""
+    response = client.get("/api/tasks/entity/Q1001")
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["qid"] == "Q1001"
+    assert "lastrevid" in body
+    assert isinstance(body["lastrevid"], int)
+
+    # Check that wbgetentities was called with info prop
+    entity_requests = [
+        entry for entry in mock_wikidata.requests
+        if entry["endpoint"] == "wbgetentities"
+    ]
+    assert len(entity_requests) >= 1
+    assert "info" in entity_requests[-1].get("props", "")
+
+
+def test_entity_endpoint_handles_missing_entity(
+    client, mock_wikidata, network_guard
+):
+    """Test /api/tasks/entity/<qid> returns 404 for unknown QIDs."""
+    response = client.get("/api/tasks/entity/Q999999")
+
+    assert response.status_code == 404
+    body = response.get_json()
+    assert "error" in body
+
+
+def test_entity_endpoint_validates_qid_format(client):
+    """Test /api/tasks/entity/<qid> rejects invalid QID format."""
+    response = client.get("/api/tasks/entity/not-a-qid")
+
+    assert response.status_code == 400
+    body = response.get_json()
+    assert "error" in body

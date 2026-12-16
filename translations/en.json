@@ -84,5 +84,22 @@
 	"scout-task-detail-guidance-heading": "How to improve this item",
 	"scout-task-detail-back": "Back to task finder",
 	"scout-task-detail-footer": "Task guidance is based on Scout's property catalog.",
-	"scout-task-detail-browse": "Browse campaigns"
+	"scout-task-detail-browse": "Browse campaigns",
+	"scout-edit-modal-title": "Edit task",
+	"scout-edit-modal-close": "Close",
+	"scout-edit-value-label": "Value",
+	"scout-edit-reference-label": "Reference (URL)",
+	"scout-edit-reference-placeholder": "https://example.com/source",
+	"scout-edit-cancel": "Cancel",
+	"scout-edit-submit": "Open in Wikidata",
+	"scout-edit-submitting": "Opening…",
+	"scout-edit-loading": "Loading entity data…",
+	"scout-edit-fetch-error": "Could not load entity data. Please try again.",
+	"scout-edit-failed": "Edit failed. Please try again.",
+	"scout-hint-birthdate": "Try the person's Wikipedia article, obituaries, interviews, or official biographies. Cite the source when you add the date.",
+	"scout-hint-genre": "Check album liner notes, streaming service profiles, or music journalism about the artist.",
+	"scout-hint-description": "A one-line summary like 'Ghanaian highlife guitarist' helps tell items apart. Base it only on verifiable facts in the item.",
+	"scout-hint-reference": "Look for news articles, interviews, or databases like MusicBrainz and WorldCat. Always verify the source before citing it.",
+	"scout-hint-website": "Check the person's official site, a verified profile, or a reliable biography. Only add a site that is clearly official.",
+	"scout-hint-place_of_birth": "Check the person's Wikipedia article, obituaries, interviews, or official biographies. Use the specific city or town and cite the source."
 }

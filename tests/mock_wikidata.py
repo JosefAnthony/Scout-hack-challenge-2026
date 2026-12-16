@@ -82,7 +82,8 @@ class _MockWikidataHandler(BaseHTTPRequestHandler):
                 for qid in (params.get("ids") or [""])[0].split("|")
                 if qid
             ]
-            service.record({"endpoint": "wbgetentities", "ids": ids})
+            props = (params.get("props") or [""])[0]
+            service.record({"endpoint": "wbgetentities", "ids": ids, "props": props})
             self._send_json(200, {"entities": service.entities_for(ids)})
             return
 
