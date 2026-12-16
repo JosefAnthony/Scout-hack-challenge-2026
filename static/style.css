@@ -1765,7 +1765,8 @@ button.campaign-action:disabled { cursor: wait; }
 
 .task-editor-field-error[hidden] { display: none; }
 
-.task-editor-validation {
+.task-editor-validation,
+.task-editor-form-error {
     background: var(--accent-soft);
     border: 1px solid var(--accent);
     border-radius: 6px;
@@ -1773,7 +1774,8 @@ button.campaign-action:disabled { cursor: wait; }
     padding: 10px 12px;
 }
 
-.task-editor-validation[hidden] { display: none; }
+.task-editor-validation[hidden],
+.task-editor-form-error[hidden] { display: none; }
 
 .task-editor-validation p { margin: 0 0 6px; }
 

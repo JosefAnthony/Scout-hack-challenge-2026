@@ -18,6 +18,8 @@ from services.campaign_analytics import record_campaign_task_open
 from services.country_service import get_countries, resolve_country
 from services.edit_analytics import EditAnalyticsError, record_edit_event
 from services.task_edit_service import (
+    InlineEditError,
+    apply_inline_edit,
     inline_edit_write_error,
     validate_inline_edit_csrf_token,
     validate_inline_edit_request,
@@ -415,14 +417,26 @@ def submit_task_edit() -> ResponseReturnValue:
 
     try:
         edit = validate_inline_edit_request(payload)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        result = apply_inline_edit(
+            edit,
+            expected_label=edit.get("expectedLabel"),
+        )
+    except InlineEditError as exc:
+        body = {
+            "error": exc.message,
+            "code": exc.code,
+        }
+        if exc.field_errors:
+            body["fieldErrors"] = exc.field_errors
+        return jsonify(body), exc.status_code
+    except Exception:
+        logger.exception("Inline task edit failed")
+        return jsonify({
+            "error": "Could not save changes right now. Please try again.",
+            "code": "upstream_failure",
+        }), 502
 
-    return jsonify({
-        "status": "saved",
-        "qid": edit["qid"],
-        "taskType": edit["taskType"],
-    }), 200
+    return jsonify(result), 200
 
 
 # ================= EDIT FUNNEL ANALYTICS =================

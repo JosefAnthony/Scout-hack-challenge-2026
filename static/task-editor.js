@@ -533,6 +533,7 @@
         const fields = formFieldsForTask(task);
         return `
                 <form class="task-editor-form" data-task-editor-form data-submitting="false" novalidate${requiresPrerequisite ? " hidden" : ""}>
+                    <div class="task-editor-form-error" data-task-editor-form-error role="alert" aria-live="assertive" tabindex="-1" hidden></div>
                     <div class="task-editor-validation" data-task-editor-validation role="alert" aria-live="assertive" tabindex="-1" hidden></div>
                     ${fields.map(field => renderFormField(field, editorAttrId)).join("")}
                     <div class="task-editor-actions">
@@ -692,7 +693,30 @@
         });
     }
 
+    function clearEditorFormAlert(editor) {
+        const alert = editor ? editor.querySelector(
+            "[data-task-editor-form-error]"
+        ) : null;
+        if (!alert) return;
+        alert.hidden = true;
+        alert.textContent = "";
+    }
+
+    function showEditorFormAlert(editor, message) {
+        const alert = editor ? editor.querySelector(
+            "[data-task-editor-form-error]"
+        ) : null;
+        if (!alert) return;
+        const text = typeof message === "string" ? message.trim() : "";
+        alert.textContent = text;
+        alert.hidden = !text;
+        if (text && typeof alert.focus === "function") {
+            alert.focus({ preventScroll: true });
+        }
+    }
+
     function clearEditorValidation(editor) {
+        clearEditorFormAlert(editor);
         const summary = editor ? editor.querySelector(
             "[data-task-editor-validation]"
         ) : null;
@@ -713,6 +737,28 @@
             const control = field.querySelector("input, textarea, select");
             if (control) control.removeAttribute("aria-invalid");
         });
+    }
+
+    function showValidationSummary(editor, messages, introText) {
+        const summary = editor ? editor.querySelector(
+            "[data-task-editor-validation]"
+        ) : null;
+        if (!summary) return;
+        summary.replaceChildren();
+        const intro = document.createElement("p");
+        intro.textContent = (
+            introText || "Please fix the following before saving:"
+        );
+        summary.appendChild(intro);
+        const list = document.createElement("ul");
+        messages.forEach(message => {
+            const item = document.createElement("li");
+            item.textContent = message;
+            list.appendChild(item);
+        });
+        summary.appendChild(list);
+        summary.hidden = false;
+        summary.focus({ preventScroll: true });
     }
 
     function setFieldValidationError(editor, field, message) {
@@ -751,22 +797,7 @@
             }
         });
         if (!messages.length) return true;
-        const summary = editor.querySelector("[data-task-editor-validation]");
-        if (summary) {
-            summary.replaceChildren();
-            const intro = document.createElement("p");
-            intro.textContent = "Please fix the following before saving:";
-            summary.appendChild(intro);
-            const list = document.createElement("ul");
-            messages.forEach(message => {
-                const item = document.createElement("li");
-                item.textContent = message;
-                list.appendChild(item);
-            });
-            summary.appendChild(list);
-            summary.hidden = false;
-            summary.focus({ preventScroll: true });
-        }
+        showValidationSummary(editor, messages);
         return false;
     }
 
@@ -1117,29 +1148,169 @@
     }
 
     function sendEditRequest(task, values) {
-        if (!task || typeof global.fetch !== "function") return null;
+        if (!task || typeof global.fetch !== "function") {
+            return Promise.resolve({ ok: true, status: 0, data: null });
+        }
+        const headers = { "Content-Type": "application/json" };
+        const token = csrfToken();
+        if (token) headers["X-CSRF-Token"] = token;
+        const changes = {
+            ...(values && typeof values === "object" ? values : {})
+        };
+        if (
+            task.taskType === "missing_description" &&
+            !Object.prototype.hasOwnProperty.call(changes, "language")
+        ) {
+            changes.language = (
+                typeof task.language === "string" && task.language.trim()
+                    ? task.language.trim()
+                    : null
+            );
+        }
+        let request;
         try {
-            const token = csrfToken();
-            const headers = { "Content-Type": "application/json" };
-            if (token) headers["X-CSRF-Token"] = token;
-            const request = global.fetch("/api/tasks/edits", {
+            request = global.fetch("/api/tasks/edits", {
                 method: "POST",
                 headers: headers,
                 body: JSON.stringify({
                     qid: task.qid,
                     taskType: task.taskType,
-                    changes: values && typeof values === "object" ? values : {}
+                    expectedLabel: task.label || "",
+                    changes: changes
                 }),
                 credentials: "same-origin",
                 keepalive: true
             });
-            if (request && typeof request.catch === "function") {
-                request.catch(function () {});
-            }
-            return request;
         } catch (error) {
-            return null;
+            return Promise.resolve({
+                ok: false,
+                status: 0,
+                data: null,
+                networkError: true
+            });
         }
+        return Promise.resolve(request).then(async response => {
+            let data = null;
+            if (response && typeof response.json === "function") {
+                try {
+                    data = await response.json();
+                } catch (error) {
+                    data = null;
+                }
+            }
+            if (!response) {
+                return {
+                    ok: false,
+                    status: 0,
+                    data: data,
+                    networkError: true
+                };
+            }
+            return {
+                ok: Boolean(response.ok),
+                status: response.status,
+                data: data
+            };
+        }).catch(error => ({
+            ok: false,
+            status: 0,
+            data: null,
+            networkError: true
+        }));
+    }
+
+    function serverFailureMessage(status) {
+        if (status === 409) {
+            return (
+                "This task changed before your edit could be saved. " +
+                "Review the latest values and try again."
+            );
+        }
+        if (status === 502 || status === 503) {
+            return (
+                "Could not save changes because an upstream service is " +
+                "unavailable. Please try again."
+            );
+        }
+        if (!status) {
+            return (
+                "Could not reach Scout to save your changes. Check your " +
+                "connection and try again."
+            );
+        }
+        return "Could not save changes. Please try again.";
+    }
+
+    function applyServerError(editor, task, status, payload) {
+        clearEditorValidation(editor);
+        const body = (
+            payload &&
+            typeof payload === "object" &&
+            !Array.isArray(payload)
+                ? payload
+                : {}
+        );
+        const fieldErrors = (
+            body.fieldErrors &&
+            typeof body.fieldErrors === "object" &&
+            !Array.isArray(body.fieldErrors)
+                ? body.fieldErrors
+                : {}
+        );
+        const fields = formFieldsForTask(task || {
+            taskType: editor ? editor.dataset.taskType || "" : ""
+        });
+        const messages = [];
+        const mappedFieldErrors = {};
+        Object.keys(fieldErrors).forEach(name => {
+            const message = (
+                typeof fieldErrors[name] === "string"
+                    ? fieldErrors[name].trim()
+                    : ""
+            );
+            if (!message) return;
+            mappedFieldErrors[name] = message;
+            const field = fields.find(item => item.name === name) || {
+                name: name,
+                label: name
+            };
+            const wrapper = Array.from(
+                editor.querySelectorAll("[data-task-editor-field]")
+            ).find(item => (
+                item.getAttribute("data-task-editor-field") === name
+            ));
+            const control = wrapper
+                ? wrapper.querySelector("input, textarea, select")
+                : null;
+            if (wrapper && control) {
+                setFieldValidationError(editor, field, message);
+            }
+            messages.push(message);
+        });
+        const errorText = (
+            typeof body.error === "string" ? body.error.trim() : ""
+        );
+        const generalMessage = errorText || serverFailureMessage(status);
+        if (messages.length) {
+            showValidationSummary(editor, messages);
+        } else {
+            showEditorFormAlert(editor, generalMessage);
+        }
+        const code = typeof body.code === "string" ? body.code : "";
+        if (code === "already_resolved") {
+            recordEditorOutcome(task, "already_resolved");
+        } else if (status === 409 || code === "conflict") {
+            recordEditorOutcome(task, "conflict");
+        } else {
+            recordEditorOutcome(task, "failed");
+        }
+        return {
+            code: code,
+            fieldErrors: mappedFieldErrors,
+            generalMessage: generalMessage,
+            messages: messages,
+            status: status
+        };
     }
 
     const EDIT_OUTCOME_EVENTS = {
@@ -1158,7 +1329,7 @@
         return recordEditorEvent(eventName, task);
     }
 
-    function commitEditorForm(editor, task) {
+    async function commitEditorForm(editor, task) {
         if (!editor || !task) return false;
         if (editor.dataset.submitting === "true") return false;
         if (editor.dataset.prerequisiteState !== "ready") return false;
@@ -1172,12 +1343,31 @@
             return false;
         }
         recordEditorEvent("editor_submitted", task);
+        let values;
+        let payload;
         try {
-            const values = readEditorValues(form);
-            const payload = (
+            values = readEditorValues(form);
+            payload = (
                 registration.buildPayload(task, values) ||
                 createTaskPayloadBuilder(task.taskType)(task, values)
             );
+        } catch (error) {
+            setEditorSubmitting(editor, false);
+            recordEditorEvent("editor_failed", task);
+            return false;
+        }
+        const response = await sendEditRequest(task, values);
+        if (!response || !response.ok) {
+            setEditorSubmitting(editor, false);
+            applyServerError(
+                editor,
+                task,
+                response ? response.status : 0,
+                response ? response.data : null
+            );
+            return false;
+        }
+        try {
             if (payload && typeof payload === "object") {
                 Object.assign(task, payload);
             }
@@ -1190,7 +1380,6 @@
                 editor.dataset.lastSuccessMessage = message;
                 showEditorStatus(message);
             }
-            sendEditRequest(task, values);
             recordEditorEvent("editor_succeeded", task);
             return true;
         } catch (error) {
@@ -1349,11 +1538,11 @@
             clearFieldError(event.target);
         });
 
-        container.addEventListener("submit", function (event) {
+        container.addEventListener("submit", async function (event) {
             const form = event.target.closest("[data-task-editor-form]");
             if (!form) return;
             event.preventDefault();
-            if (!commitEditorForm(editor, task)) return;
+            if (!(await commitEditorForm(editor, task))) return;
             syncAccessibleLabels(editor, trigger, task);
             if (options.onSave) options.onSave(task, editor);
             finishClose({ source: "saved" });
@@ -1412,6 +1601,9 @@
         readEditorValues,
         csrfToken,
         sendEditRequest,
+        applyServerError,
+        showEditorFormAlert,
+        clearEditorFormAlert,
         recordEditorEvent,
         recordEditorOutcome,
         commitEditorForm,
