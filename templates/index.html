@@ -391,7 +391,6 @@ async function fetchUrl(url, options = {}) {
         console.error(err);
     }
 }
-
 function renderTasks() {
     const list = document.getElementById("taskList");
     list.innerHTML = "";
@@ -427,10 +426,42 @@ function renderTasks() {
             <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
             ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
             <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+            ${window.ScoutTaskEditors && ScoutTaskEditors.has(task.taskType)
+                ? `<div class="task-edit"><button type="button" class="task-edit-btn">Edit inline</button><div class="task-editor-slot"></div></div>` : ""}
         `;
+
+        const editBtn = li.querySelector(".task-edit-btn");
+        if (editBtn) {
+            const slot = li.querySelector(".task-editor-slot");
+            editBtn.addEventListener("click", () => {
+                editBtn.hidden = true;
+                ScoutTaskEditors.open(task, slot, {
+                    language: ScoutLabels.language(),
+                    onClose: () => { editBtn.hidden = false; }
+                });
+            });
+        }
 
         list.appendChild(li);
     });
+
+    const pagination = document.getElementById("pagination");
+    pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
+    document.getElementById("previousPageBtn").disabled = cursorHistory.length <= 1;
+    document.getElementById("nextPageBtn").disabled = !paging.nextCursor;
+    document.getElementById("pageStatus").textContent = `Batch ${cursorHistory.length}`;
+
+    const note = document.getElementById("resultsNote");
+    if (paging.discovering) {
+        note.textContent = "Scout is discovering more tasks for these filters in the background. This page will update automatically.";
+        note.hidden = false;
+    } else if (paging.sampled && document.getElementById("country").value === "all") {
+        note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";
+        note.hidden = false;
+    } else {
+        note.hidden = true;
+    }
+        });
 
     const pagination = document.getElementById("pagination");
     pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
@@ -577,7 +608,7 @@ async function init() {
 
 init();
 </script>
-
+<script src="/static/task-editors.js?v=1"></script>
 <script src="/static/language-selector.js?v=3"></script>
 </body>
 </html>
