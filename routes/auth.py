@@ -6,6 +6,7 @@ The access token is used once to fetch the profile and is not stored in the
 session - only the public fields needed by the header are kept.
 """
 
+import functools
 import os
 import secrets
 from urllib.parse import urlencode, urlsplit
@@ -15,12 +16,18 @@ from flask import (
     Blueprint,
     current_app,
     redirect,
+    render_template,
     request,
     session,
     url_for,
 )
 
 auth_routes = Blueprint("auth", __name__)
+
+
+@auth_routes.route("/auth/help")
+def oauth_help():
+    return render_template("oauth_help.html")
 
 AUTHORIZE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/authorize"
 TOKEN_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/access_token"
@@ -65,6 +72,25 @@ def safe_next(value):
     if not value.startswith("/") or value.startswith("//") or "\\" in value:
         return None
     return value
+
+
+def current_path():
+    """Return the current request path with query string for re-login preservation."""
+    return request.full_path.rstrip("?")
+
+
+def require_login(view_func):
+    """Decorator that redirects to login with current path as next if no user session.
+
+    Expired or missing sessions never expose protected data. The original
+    destination is preserved so the user returns after re-authentication.
+    """
+    @functools.wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if not session.get("user"):
+            return redirect(url_for("auth.login", next=current_path()))
+        return view_func(*args, **kwargs)
+    return wrapped
 
 
 def post_login_target(next_path):
@@ -214,6 +240,12 @@ def callback():
         "editcount": editcount,
         "editcount_site": "wikidata",
     }
+    try:
+        from services.preferences_service import get_preferences
+
+        session["preferences"] = get_preferences(username)
+    except Exception:
+        session.pop("preferences", None)
     return redirect(post_login_target(session.pop("oauth_next", None)))
 
 

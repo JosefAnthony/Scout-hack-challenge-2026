@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="{{ ui_language.code }}" dir="{{ ui_language.dir }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow, noarchive">
+    <meta name="description" content="Private preview of a Scout campaign.">
+    <title>Preview {{ campaign.name }} — Scout</title>
+    <link rel="stylesheet" href="/static/style.css?v=13">
+</head>
+<body>
+<header class="site-header"><div class="inner">
+    <a class="brand" href="/">Scout</a>
+    <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
+        <a href="/">{{ t('scout-nav-finder') }}</a>
+        <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+        {% if is_campaign_maintainer %}
+        <a href="/campaigns/manage" aria-current="page">{{ t('scout-nav-manage-campaigns') }}</a>
+        {% endif %}
+        {% include "_account.html" %}
+        {% include "_language_selector.html" %}
+    </nav>
+</div></header>
+<main>
+    <nav class="campaign-breadcrumb" aria-label="Breadcrumb">
+        <a href="/campaigns/manage">Manage campaigns</a> /
+        <a href="{{ url_for('edit_campaign', campaign_id=campaign.id) }}">Edit campaign</a> /
+        <span>Preview</span>
+    </nav>
+    <p class="campaign-preview-notice" role="status">
+        Preview only — this campaign is not being published by viewing this page.
+        Only authorized maintainers can view this preview.
+    </p>
+    {% if error %}<p class="campaign-edit-error" role="alert">{{ error }}</p>{% endif %}
+    <section class="campaign-detail" aria-labelledby="campaign-title">
+        <div class="campaign-image-frame">
+            <div class="campaign-image-fallback" role="img" aria-label="Scout campaign artwork" data-campaign-image-fallback{% if campaign.image_url %} hidden{% endif %}>
+                <span class="campaign-image-mark" aria-hidden="true">S</span>
+                <span>Scout campaign</span>
+            </div>
+            {% if campaign.image_url %}
+            <img class="campaign-image" src="{{ campaign.image_url }}" alt="Campaign banner for {{ campaign.name }}"
+                 data-campaign-image loading="lazy" decoding="async" referrerpolicy="no-referrer">
+            {% endif %}
+        </div>
+        <p class="eyebrow">Curated Wikidata campaign</p>
+        <div class="campaign-detail-heading">
+            <h1 id="campaign-title">{{ campaign.name }}</h1>
+            <span class="campaign-status campaign-status--preview">Preview only</span>
+        </div>
+        <p class="campaign-description">{{ campaign.description }}</p>
+        <dl class="campaign-facts">
+            <div><dt>Country or region</dt><dd>{{ campaign_country_label(campaign.country) }}</dd></div>
+            <div><dt>Geographic scope</dt><dd>{{ campaign.geographic_scope }}</dd></div>
+            <div><dt>Topic</dt><dd>{{ campaign.topic | replace("_", " ") | title }}</dd></div>
+            <div><dt>Task types</dt><dd>{{ campaign.task_types | join(", ") }}</dd></div>
+        </dl>
+    </section>
+    <section class="campaign-task-section" aria-labelledby="sample-heading">
+        <h2 id="sample-heading">Campaign tasks</h2>
+        <p class="campaign-sample-label">Illustrative sample — not a live Wikidata task</p>
+        <ul class="task-list" aria-label="Illustrative campaign task"><li>
+            <div class="task-head">
+                <span class="task-title">{{ sample_task.label }}</span>
+                <span class="badge badge-{{ sample_task.difficulty }}">{{ sample_task.difficulty }}</span>
+            </div>
+            <p class="task-meta">{{ sample_task.country }} · {{ sample_task.topic }}</p>
+            <p class="task-missing"><span class="label">Missing: </span>{{ sample_task.property }}</p>
+            <p class="task-detail"><span class="label">What to do: </span><strong>{{ sample_task.action }}</strong></p>
+            {% if sample_task.hint %}<p class="task-hint"><span class="label">Where to look: </span>{{ sample_task.hint }}</p>{% endif %}
+        </li></ul>
+    </section>
+    <p class="campaign-preview-actions">
+        <a class="campaign-detail-link" href="{{ url_for('edit_campaign', campaign_id=campaign.id) }}">Back to editing</a>
+        <a class="campaign-detail-link" href="{{ url_for('manage_campaigns') }}">Manage campaigns</a>
+    </p>
+</main>
+<script src="/static/campaign-image.js?v=1"></script>
+</body>
+</html>

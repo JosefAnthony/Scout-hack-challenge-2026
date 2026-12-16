@@ -128,9 +128,27 @@ def _from_accept_language(header_values: Iterable[str]) -> Optional[str]:
 
 def resolve_language(request) -> str:
     """Pick the interface language code for a Flask request."""
+    stored = None
+    try:
+        from flask import session
+
+        prefs = session.get("preferences") or {}
+        stored = prefs.get("locale")
+        if not stored:
+            user = session.get("user") or {}
+            username = user.get("username")
+            if username:
+                # Lazy import avoids a circular dependency during app startup.
+                from services.preferences_service import get_preferences
+
+                stored = get_preferences(username).get("locale")
+    except Exception:
+        stored = None
+
     return (
         normalize_language(request.args.get(QUERY_PARAM))
         or normalize_language(request.cookies.get(COOKIE_NAME))
+        or normalize_language(stored)
         or _from_accept_language(request.accept_languages.values())
         or DEFAULT_LANGUAGE
     )

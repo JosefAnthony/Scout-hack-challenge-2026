@@ -9,31 +9,42 @@ tasks from SQLite. The "Refresh from Wikidata" button queues a combo here.
 """
 
 import argparse
+import json
 import logging
+import os
 import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 from database.db import ensure_schema
 from services.cache_service import (
     FOLLOWUP_REQUEST_PRIORITY,
+    check_task_pool_integrity,
+    count_orphaned_tasks,
+    delete_orphaned_tasks,
+    count_refresh_requests,
     ensure_combo_state,
     filter_unseen,
     get_combo_state,
+    get_discovery_metrics,
     get_due_combo_keys,
+    get_sampling_offset,
     get_task_ids,
     link_combo_tasks,
     make_search_key,
     mark_resolved,
     pop_refresh_request_items,
+    record_discovery_metrics,
     record_seen,
     retry_refresh,
     save_tasks,
     set_combo_cursor,
+    set_sampling_offset,
 )
 from services.campaigns import get_campaigns
 from services.country_service import refresh_countries, resolve_country
 from services.property_catalog import (
-    LABEL_FALLBACK_LANGUAGE,
+    POOL_LANGUAGE,
     TOPICS,
     property_applies_to_topic,
     property_task_types,
@@ -58,9 +69,113 @@ WORKER_SWEEP_QUERIES = 10
 RETRY_DELAY_SECONDS = 300
 DEFER_DELAY_SECONDS = 5
 
+# Broad-request sampling controls. The worldwide sample bounds concrete combos
+# selected for an all-countries request; the budget bounds any broad request.
+WORLDWIDE_SAMPLE_SIZE = 10
+CONCRETE_COMBO_BUDGET = 20
+WORLDWIDE_SAMPLE_SIZE_ENV = "SCOUT_WORLDWIDE_SAMPLE_SIZE"
+CONCRETE_COMBO_BUDGET_ENV = "SCOUT_CONCRETE_COMBO_BUDGET"
+
+_SAMPLING_CONTROLS = ContextVar("discovery_sampling_controls", default=None)
+
+
+def _positive_int_setting(value, label):
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a positive integer.")
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a positive integer.") from exc
+    if number < 1:
+        raise ValueError(f"{label} must be a positive integer.")
+    return number
+
+
+def get_worldwide_sample_size(explicit=None):
+    if explicit is not None:
+        return _positive_int_setting(explicit, "Worldwide sample size")
+    raw = os.environ.get(WORLDWIDE_SAMPLE_SIZE_ENV)
+    if raw is not None and str(raw).strip():
+        return _positive_int_setting(raw.strip(), "Worldwide sample size")
+    return _positive_int_setting(WORLDWIDE_SAMPLE_SIZE, "Worldwide sample size")
+
+
+def get_concrete_combo_budget(explicit=None):
+    if explicit is not None:
+        return _positive_int_setting(explicit, "Concrete combo budget")
+    raw = os.environ.get(CONCRETE_COMBO_BUDGET_ENV)
+    if raw is not None and str(raw).strip():
+        return _positive_int_setting(raw.strip(), "Concrete combo budget")
+    return _positive_int_setting(CONCRETE_COMBO_BUDGET, "Concrete combo budget")
+
+
+def _sampling_controls(args):
+    return {
+        "worldwide_sample_size": get_worldwide_sample_size(
+            getattr(args, "worldwide_sample_size", None)
+        ),
+        "concrete_combo_budget": get_concrete_combo_budget(
+            getattr(args, "concrete_combo_budget", None)
+        ),
+    }
+
 
 def _now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+_CYCLE_METRICS = ContextVar("discovery_cycle_metrics", default=None)
+
+
+def _new_cycle_stats():
+    return {"query_duration_ms": 0.0, "tasks_saved": 0}
+
+
+def _record_query_duration(started_at):
+    stats = _CYCLE_METRICS.get()
+    if stats is not None:
+        stats["query_duration_ms"] += (time.perf_counter() - started_at) * 1000
+
+
+def _record_tasks_saved(count):
+    stats = _CYCLE_METRICS.get()
+    if stats is not None:
+        stats["tasks_saved"] += count
+
+
+def _record_cycle_metrics(
+    *,
+    mode,
+    started_at,
+    started,
+    queued_requests,
+    stats,
+    attempted,
+    successes,
+    routine_attempted=0,
+    routine_successes=0,
+):
+    query_count = attempted + routine_attempted
+    success_count = successes + routine_successes
+    metrics = {
+        "mode": mode,
+        "started_at": started_at,
+        "finished_at": _now_iso(),
+        "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+        "query_count": query_count,
+        "query_duration_ms": round(stats["query_duration_ms"], 3),
+        "successes": success_count,
+        "failures": max(0, query_count - success_count),
+        "queued_requests": queued_requests,
+        "queued_requests_remaining": count_refresh_requests(),
+        "tasks_saved": stats["tasks_saved"],
+    }
+    recorded = record_discovery_metrics(metrics)
+    logger.info(
+        "discovery_cycle_metrics %s",
+        json.dumps(recorded, sort_keys=True),
+    )
+    return recorded
 
 
 def next_cursor(current, batch_size):
@@ -105,8 +220,20 @@ def default_combos():
     return combos
 
 
-def expand_request_key(combo_key):
-    """Turn a requested filter key into concrete, cursor-tracked combos."""
+def expand_request_key(
+    combo_key,
+    *,
+    concrete_combo_budget=None,
+    worldwide_sample_size=None,
+):
+    """Turn a requested filter key into a fair, bounded concrete-combo slice.
+
+    All concrete combos keep their existing ``combo_state`` rows (including
+    cursors). Broad expansions are capped by the concrete-combo budget, and
+    worldwide requests are additionally capped by the worldwide sample size.
+    Selection rotates fairly from a persisted offset so repeated broad requests
+    eventually cover every concrete combo without resetting per-combo state.
+    """
     parts = str(combo_key).split("|")
     if len(parts) < 3:
         return []
@@ -117,12 +244,38 @@ def expand_request_key(combo_key):
         logger.warning("Queued combo has unknown country: %s", country)
         return []
 
-    keys = []
+    candidates = []
     for concrete_topic, concrete_type in concrete_pairs(topic, task_type):
         key = make_search_key(resolved["name"], concrete_topic, concrete_type)
         ensure_combo_state(key, country, concrete_topic, concrete_type)
-        keys.append(key)
-    return keys
+        candidates.append(key)
+
+    if not candidates:
+        return []
+
+    controls = _SAMPLING_CONTROLS.get() or {}
+    if concrete_combo_budget is None:
+        concrete_combo_budget = controls.get("concrete_combo_budget")
+    if worldwide_sample_size is None:
+        worldwide_sample_size = controls.get("worldwide_sample_size")
+    budget = get_concrete_combo_budget(concrete_combo_budget)
+    sample_size = get_worldwide_sample_size(worldwide_sample_size)
+
+    limit = min(len(candidates), budget)
+    if resolved["qid"] == "ALL":
+        limit = min(limit, sample_size)
+    if limit >= len(candidates):
+        return candidates
+
+    scope_key = make_search_key(resolved["name"], topic, task_type)
+    offset = get_sampling_offset(scope_key)
+    start = offset % len(candidates)
+    selected = [
+        candidates[(start + index) % len(candidates)]
+        for index in range(limit)
+    ]
+    set_sampling_offset(scope_key, (start + limit) % len(candidates))
+    return selected
 
 
 def seed_combos():
@@ -153,7 +306,7 @@ def refresh_combo(combo_key):
     try:
         query = build_query(
             resolved["qid"], state["topic"], state["task_type"],
-            limit=QUERY_LIMIT, offset=state["cursor"],
+            limit=QUERY_LIMIT, offset=state["cursor"], language=POOL_LANGUAGE,
         )
     except ValueError as e:
         logger.warning("Skipping %s: %s", combo_key, e)
@@ -167,19 +320,23 @@ def refresh_combo(combo_key):
         set_combo_cursor(combo_key, state["cursor"], success=False)
         return False
 
-    tasks = build_tasks(data, resolved, state["topic"], state["task_type"])
+    tasks = build_tasks(
+        data, resolved, state["topic"], state["task_type"], language=POOL_LANGUAGE
+    )
 
     # The pool is shared by every visitor, so it always stores the English
     # label (or "mul"); other languages are hydrated per request.
     open_tasks, resolved_keys = filter_open_tasks(
-        tasks, language=LABEL_FALLBACK_LANGUAGE
+        tasks, language=POOL_LANGUAGE
     )
     if resolved_keys:
         mark_resolved(resolved_keys)
 
     new_tasks = filter_unseen(combo_key, open_tasks)
     if new_tasks:
-        save_tasks(new_tasks)
+        saved = save_tasks(new_tasks)
+        saved_count = saved if isinstance(saved, int) else len(new_tasks)
+        _record_tasks_saved(saved_count)
         task_ids = get_task_ids(new_tasks)
         discovered_at = _now_iso()
         for alias in combo_aliases(
@@ -237,7 +394,12 @@ def _drain_queue(refreshed, max_requests, max_queries, sleep_seconds):
                 continue
             refreshed.add(key)
             attempted += 1
-            if refresh_combo(key):
+            started = time.perf_counter()
+            try:
+                success = refresh_combo(key)
+            finally:
+                _record_query_duration(started)
+            if success:
                 ok += 1
             else:
                 # WDQS failures are retried later, not in a tight loop.
@@ -259,24 +421,31 @@ def _sweep_due(refreshed, interval, max_queries, sleep_seconds):
             break
         refreshed.add(key)
         attempted += 1
-        if refresh_combo(key):
+        started = time.perf_counter()
+        try:
+            success = refresh_combo(key)
+        finally:
+            _record_query_duration(started)
+        if success:
             ok += 1
         time.sleep(sleep_seconds)
 
     return ok, attempted
 
 
-def run_worker(args):
-    """Keep draining filter requests with a small, rate-friendly WDQS load."""
-    logger.info(
-        "Worker started: poll=%ss, queued queries per cycle=%s",
-        args.poll, args.worker_max_queries,
-    )
-    # The first sweep is an hour away; on startup all capacity goes to filter
-    # selections that users are actually waiting for.
-    last_routine = time.time()
+def run_worker_cycle(args, last_routine):
+    """Run and record one structured worker cycle.
 
-    while True:
+    Returns ``(metrics, updated_last_routine)``. The caller remains responsible
+    for any idle poll sleep after an empty cycle.
+    """
+    started_at = _now_iso()
+    started = time.perf_counter()
+    queued_requests = count_refresh_requests()
+    stats = _new_cycle_stats()
+    sampling_token = _SAMPLING_CONTROLS.set(_sampling_controls(args))
+    metrics_token = _CYCLE_METRICS.set(stats)
+    try:
         refreshed = set()
         ok, attempted = _drain_queue(
             refreshed, args.max_requests,
@@ -294,8 +463,71 @@ def run_worker(args):
                 "Routine sweep: %s/%s batches refreshed",
                 routine_ok, routine_attempted,
             )
+    finally:
+        _CYCLE_METRICS.reset(metrics_token)
+        _SAMPLING_CONTROLS.reset(sampling_token)
 
-        if not attempted and not routine_attempted:
+    metrics = _record_cycle_metrics(
+        mode="worker",
+        started_at=started_at,
+        started=started,
+        queued_requests=queued_requests,
+        stats=stats,
+        attempted=attempted,
+        successes=ok,
+        routine_attempted=routine_attempted,
+        routine_successes=routine_ok,
+    )
+    return metrics, last_routine
+
+
+def run_single_cycle(args):
+    """Run one non-worker CLI pass and record the same structured metrics."""
+    started_at = _now_iso()
+    started = time.perf_counter()
+    queued_requests = count_refresh_requests()
+    stats = _new_cycle_stats()
+    sampling_token = _SAMPLING_CONTROLS.set(_sampling_controls(args))
+    metrics_token = _CYCLE_METRICS.set(stats)
+    try:
+        refreshed = set()
+        ok, attempted = _drain_queue(
+            refreshed, args.max_requests, None, args.sleep,
+        )
+        sweep_ok, sweep_attempted = _sweep_due(
+            refreshed, args.interval, None, args.sleep,
+        )
+    finally:
+        _CYCLE_METRICS.reset(metrics_token)
+        _SAMPLING_CONTROLS.reset(sampling_token)
+
+    metrics = _record_cycle_metrics(
+        mode="single_run",
+        started_at=started_at,
+        started=started,
+        queued_requests=queued_requests,
+        stats=stats,
+        attempted=attempted,
+        successes=ok,
+        routine_attempted=sweep_attempted,
+        routine_successes=sweep_ok,
+    )
+    return metrics, ok, attempted, sweep_ok, sweep_attempted
+
+
+def run_worker(args):
+    """Keep draining filter requests with a small, rate-friendly WDQS load."""
+    logger.info(
+        "Worker started: poll=%ss, queued queries per cycle=%s",
+        args.poll, args.worker_max_queries,
+    )
+    # The first sweep is an hour away; on startup all capacity goes to filter
+    # selections that users are actually waiting for.
+    last_routine = time.time()
+
+    while True:
+        metrics, last_routine = run_worker_cycle(args, last_routine)
+        if metrics["query_count"] == 0:
             time.sleep(args.poll)
 
 
@@ -318,7 +550,86 @@ def main():
     parser.add_argument("--worker-sweep-queries", type=int,
                         default=WORKER_SWEEP_QUERIES,
                         help="Routine sweeps per worker hour")
+    parser.add_argument(
+        "--cleanup-orphaned",
+        action="store_true",
+        help="Clean up orphaned task rows and exit",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Apply orphaned task cleanup (requires --cleanup-orphaned)",
+    )
+    parser.add_argument(
+        "--worldwide-sample-size",
+        type=int,
+        default=None,
+        help=(
+            "Concrete combos sampled per broad worldwide request "
+            f"(default {WORLDWIDE_SAMPLE_SIZE}; env "
+            f"{WORLDWIDE_SAMPLE_SIZE_ENV})"
+        ),
+    )
+    parser.add_argument(
+        "--concrete-combo-budget",
+        type=int,
+        default=None,
+        help=(
+            "Maximum concrete combos expanded per broad request "
+            f"(default {CONCRETE_COMBO_BUDGET}; env "
+            f"{CONCRETE_COMBO_BUDGET_ENV})"
+        ),
+    )
+    parser.add_argument("--show-metrics", action="store_true",
+                        help="Print recent discovery cycle metrics as JSON and exit")
+    parser.add_argument(
+        "--check-integrity",
+        "--integrity-check",
+        dest="check_integrity",
+        action="store_true",
+        help=(
+            "Run read-only SQLite integrity and foreign-key checks for the "
+            "task pool, print a JSON report, and exit"
+        ),
+    )
+    parser.add_argument("--metrics-limit", type=int, default=50,
+                        help="Number of recent metrics rows to show")
     args = parser.parse_args()
+
+    if args.check_integrity:
+        report = check_task_pool_integrity()
+        print(json.dumps(report, indent=2, sort_keys=True))
+        if not report["ok"]:
+            raise SystemExit(1)
+        return
+
+    if args.apply and not args.cleanup_orphaned:
+        parser.error("--apply requires --cleanup-orphaned")
+
+    if args.cleanup_orphaned:
+        ensure_schema()
+        if args.apply:
+            deleted = delete_orphaned_tasks()
+            print(f"Cleanup applied. Deleted {deleted} orphaned task rows.")
+        else:
+            count = count_orphaned_tasks()
+            print(
+                f"Dry run: {count} orphaned task rows would be deleted. "
+                "No records were changed."
+            )
+        print(
+            "Backup note: Back up the SQLite database before applying. "
+            "Restore that backup if you need to roll back."
+        )
+        return
+
+    if args.show_metrics:
+        print(json.dumps(
+            get_discovery_metrics(args.metrics_limit),
+            indent=2,
+            sort_keys=True,
+        ))
+        return
 
     ensure_schema()
     _refresh_country_cache()
@@ -328,13 +639,7 @@ def main():
         run_worker(args)
         return
 
-    refreshed = set()
-    ok, attempted = _drain_queue(
-        refreshed, args.max_requests, None, args.sleep
-    )
-    sweep_ok, sweep_attempted = _sweep_due(
-        refreshed, args.interval, None, args.sleep
-    )
+    _, ok, attempted, sweep_ok, sweep_attempted = run_single_cycle(args)
 
     print(
         f"Done. {ok + sweep_ok}/{attempted + sweep_attempted} "

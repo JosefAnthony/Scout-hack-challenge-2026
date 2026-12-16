@@ -1,0 +1,9 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" role="img" aria-labelledby="title desc">
+  <title id="title">No tasks found</title>
+  <desc id="desc">An empty search tray with a magnifying glass.</desc>
+  <rect x="65" y="35" width="190" height="125" rx="16" fill="#f1f5f9" stroke="#64748b" stroke-width="3"/>
+  <path d="M105 75h110M105 95h65" stroke="#94a3b8" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="180" cy="125" r="22" fill="#ffffff" stroke="#2563eb" stroke-width="5"/>
+  <path d="M196 141l17 17" stroke="#2563eb" stroke-width="6" stroke-linecap="round"/>
+  <path d="M80 174h160" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>
+</svg>

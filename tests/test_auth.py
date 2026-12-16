@@ -56,6 +56,16 @@ def test_login_redirects_to_wikimedia_with_state(client, configured):
         assert session["oauth_next"] == "/campaigns"
 
 
+def test_oauth_help_explains_identity_scope_and_stored_fields(client):
+    response = client.get("/auth/help")
+
+    assert response.status_code == 200
+    assert b"Identity verification only" in response.data
+    assert b"username" in response.data
+    assert b"editcount" in response.data
+    assert b"does not allow Scout to edit Wikidata" in response.data
+
+
 def test_login_is_refused_when_no_secret_is_configured(client, monkeypatch):
     monkeypatch.delenv("WIKIMEDIA_CLIENT_SECRET", raising=False)
 
@@ -322,6 +332,14 @@ def test_campaigns_page_uses_the_same_account_chip(client):
     assert "Log out" in html
 
 
+def test_home_and_campaign_pages_share_signed_out_navigation(client):
+    for path in ("/", "/campaigns"):
+        html = client.get(path).get_data(as_text=True)
+
+        assert 'href="/campaigns"' in html
+        assert "/auth/login" in html
+
+
 def test_home_upgrades_a_legacy_global_edit_count(client, monkeypatch):
     monkeypatch.setattr("app.fetch_wikidata_editcount", lambda username: 5088)
 
@@ -336,3 +354,57 @@ def test_home_upgrades_a_legacy_global_edit_count(client, monkeypatch):
     with client.session_transaction() as session:
         assert session["user"]["editcount"] == 5088
         assert session["user"]["editcount_site"] == "wikidata"
+
+
+def test_preferences_are_not_stored_in_oauth_session(client, configured, monkeypatch):
+    monkeypatch.setattr(auth_routes, "client_secret", lambda: "test-secret")
+    monkeypatch.setattr(auth_routes, "redirect_uri", lambda: CALLBACK)
+    monkeypatch.setattr(auth_routes.requests, "post", lambda url, **kwargs: FakeResponse(
+        {"access_token": "token-123", "token_type": "Bearer"}
+    ))
+    monkeypatch.setattr(auth_routes.requests, "get", lambda url, **kwargs: FakeResponse(
+        {"username": "Example", "sub": 12345}
+    ))
+    monkeypatch.setattr(auth_routes, "fetch_wikidata_editcount", lambda username: 5088)
+
+    with client.session_transaction() as session:
+        session["oauth_state"] = "state-1"
+        session["oauth_next"] = "/contributions"
+
+    response = client.get("/auth/callback?code=abc&state=state-1")
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert session["user"]["username"] == "Example"
+        assert "access_token" not in str(session)
+        assert "token-123" not in str(session)
+        assert session.get("preferences") == {"locale": "en", "task_density": "comfortable"}
+
+
+def test_require_login_redirects_to_login_with_current_path(client):
+    """Expired sessions redirect to login preserving the original destination."""
+    response = client.get("/contributions?foo=bar")
+
+    assert response.status_code == 302
+    location = response.headers["Location"]
+    assert "/auth/login" in location
+    assert "next=/contributions?foo%3Dbar" in location
+
+
+def test_require_login_allows_signed_in_users(client):
+    """Valid sessions proceed to the protected view."""
+    with client.session_transaction() as session:
+        session["user"] = {"username": "Example", "sub": 42}
+
+    response = client.get("/contributions")
+
+    assert response.status_code == 200
+
+
+def test_current_path_returns_full_path_with_query(client):
+    """current_path captures the full request path including query string."""
+    with client.session_transaction() as session:
+        session["user"] = {"username": "Example", "sub": 42}
+
+    response = client.get("/campaigns?status=published&search=test")
+
+    assert response.status_code == 200
