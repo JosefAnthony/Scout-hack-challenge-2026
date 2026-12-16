@@ -46,6 +46,18 @@ def get_entities(qids, props="claims|descriptions|labels", languages="en"):
     return entities
 
 
+def get_entity_with_revision(qid, languages="en"):
+    """Return entity with revision info (lastrevid) for a single item.
+
+    Returns None if the item is missing or deleted.
+    """
+    entities = get_entities([qid], props="claims|descriptions|labels|info", languages=languages)
+    entity = entities.get(qid)
+    if not entity:
+        return None
+    return entity
+
+
 def _fetch_batch(qids, props, languages):
 
     params = {

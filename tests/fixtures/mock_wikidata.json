@@ -2,6 +2,7 @@
   "entities": {
     "Q1001": {
       "id": "Q1001",
+      "lastrevid": 123456789,
       "labels": {
         "en": {
           "language": "en",
