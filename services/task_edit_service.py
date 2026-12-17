@@ -8,6 +8,7 @@ from typing import Any, Optional
 from flask import session
 
 from services.feature_flags import inline_editing_enabled, read_only_mode
+from services.date_validation import InvalidDateError, validate_missing_birthdate_changes
 
 CSRF_SESSION_KEY = "inline_edit_csrf"
 QID_PATTERN = re.compile(r"^Q\d{1,19}$")
@@ -60,6 +61,17 @@ def validate_inline_edit_request(payload: Any) -> dict[str, Any]:
         changes = {}
     if not isinstance(changes, Mapping):
         raise ValueError("Invalid edit changes.")
+
+    # Validate date for missing_birthdate task type
+    if task_type == "missing_birthdate":
+        try:
+            date_result = validate_missing_birthdate_changes(changes)
+        except InvalidDateError as exc:
+            raise ValueError(str(exc))
+        if date_result is not None:
+            # Attach validated date info to changes for downstream use
+            changes["_validated_date"] = date_result
+
     return {
         "qid": qid.strip(),
         "taskType": task_type.strip(),
