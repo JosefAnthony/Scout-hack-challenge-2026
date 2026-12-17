@@ -1544,12 +1544,33 @@ async def _missing_genre_single_value_flow(base_url):
         hint="Check album liner notes or music journalism.",
     )
     payload = _response_payload([task], total=1)
+    search_results = {
+        "search": [
+            {
+                "id": "Q4689522",
+                "label": "Afrobeats",
+                "description": "West African popular music genre",
+            },
+            {
+                "id": "Q379671",
+                "label": "Afrobeat",
+                "description": "music genre combining jazz, funk and highlife",
+            },
+        ]
+    }
 
     async def mock_finder(route):
         await route.fulfill(
             status=200,
             content_type="application/json",
             body=json.dumps(payload),
+        )
+
+    async def mock_entity_search(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(search_results),
         )
 
     async with playwright_api.async_playwright() as playwright:
@@ -1559,6 +1580,10 @@ async def _missing_genre_single_value_flow(base_url):
             page_errors = []
             page.on("pageerror", lambda error: page_errors.append(str(error)))
             await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(
+                re.compile(r"https://www\.wikidata\.org/w/api\.php\?.*"),
+                mock_entity_search,
+            )
             await page.goto(base_url, wait_until="domcontentloaded")
             await page.wait_for_function(
                 "document.querySelector('#country').options.length > 0"
@@ -1580,20 +1605,24 @@ async def _missing_genre_single_value_flow(base_url):
                 '[data-task-editor-field="genre"]'
             )
             assert await genre_field.is_visible()
-            assert "Genre value" in await genre_field.locator("label").inner_text()
+            assert "Genre" in await genre_field.locator("label").inner_text()
             assert await genre_field.locator(
                 ".task-editor-required"
             ).count() == 1
             genre_input = genre_field.locator('input[name="genre"]')
             assert await genre_input.count() == 1
-            assert await genre_input.get_attribute("type") == "text"
+            assert await genre_input.get_attribute("type") == "hidden"
             assert await genre_input.get_attribute("required") is not None
-            assert await genre_input.get_attribute("aria-required") == "true"
-            assert await genre_input.get_attribute("multiple") is None
+            assert await genre_input.input_value() == ""
+            genre_search = genre_field.locator(
+                "[data-entity-autocomplete-search]"
+            )
+            assert await genre_search.is_visible()
+            assert await genre_search.get_attribute("role") == "combobox"
             genre_help = await genre_field.locator(
                 ".task-editor-field-help"
             ).inner_text()
-            assert "one genre per save" in genre_help
+            assert "one genre item per save" in genre_help
             assert "separate submissions" in genre_help
             assert await editor.locator('input[name="genre"]').count() == 1
 
@@ -1617,6 +1646,11 @@ async def _missing_genre_single_value_flow(base_url):
                 };
                 const payload = entry.buildPayload(baseTask, {
                     ...values,
+                    genre: "Q4689522",
+                    genreLabel: "Afrobeats"
+                });
+                const textPayload = entry.buildPayload(baseTask, {
+                    ...values,
                     genre: "  Afrobeats  "
                 });
                 const clearedPayload = entry.buildPayload(baseTask, {
@@ -1625,14 +1659,16 @@ async def _missing_genre_single_value_flow(base_url):
                 });
                 return {
                     fieldName: field.name,
+                    fieldType: field.type,
                     fieldRequired: Boolean(field.required),
                     fieldMultiple: field.multiple,
                     genre: payload.genre,
-                    genreType: typeof payload.genre,
+                    genreLabel: payload.genreLabel,
                     hasGenres: Object.prototype.hasOwnProperty.call(
                         payload,
                         "genres"
                     ),
+                    textGenre: textPayload.genre,
                     clearedGenre: clearedPayload.genre,
                     clearedHasGenres: Object.prototype.hasOwnProperty.call(
                         clearedPayload,
@@ -1641,11 +1677,13 @@ async def _missing_genre_single_value_flow(base_url):
                 };
             }""")
             assert registry_contract["fieldName"] == "genre"
+            assert registry_contract["fieldType"] == "entity"
             assert registry_contract["fieldRequired"] is True
             assert registry_contract["fieldMultiple"] is False
-            assert registry_contract["genre"] == "Afrobeats"
-            assert registry_contract["genreType"] == "string"
+            assert registry_contract["genre"] == "Q4689522"
+            assert registry_contract["genreLabel"] == "Afrobeats"
             assert registry_contract["hasGenres"] is False
+            assert registry_contract["textGenre"] is None
             assert registry_contract["clearedGenre"] is None
             assert registry_contract["clearedHasGenres"] is False
 
@@ -1653,15 +1691,42 @@ async def _missing_genre_single_value_flow(base_url):
             submit_button = editor.locator("[data-task-editor-submit]")
             await submit_button.click()
             await validation.wait_for(state="visible")
-            assert "Enter one genre value." in await validation.inner_text()
-            assert await genre_input.get_attribute("aria-invalid") == "true"
+            assert "Select a genre from the suggestions." in (
+                await validation.inner_text()
+            )
+            assert await genre_search.get_attribute("aria-invalid") == "true"
             assert await genre_field.locator("[data-field-error]").is_visible()
             assert await editor.is_visible()
             assert "editor=Q701%3Amissing_genre" in page.url
 
-            await genre_input.fill("Afrobeats")
+            # Typed text alone is not a selection and is not submitted.
+            await genre_search.fill("Afro")
+            option = genre_field.locator('[data-entity-id="Q379671"]')
+            await option.wait_for(state="visible")
+            assert "music genre combining jazz" in await option.inner_text()
+            assert await genre_input.input_value() == ""
+            await option.click()
+            assert await genre_input.input_value() == "Q379671"
             assert await validation.is_hidden()
-            assert await genre_input.get_attribute("aria-invalid") is None
+            assert await genre_search.get_attribute("aria-invalid") is None
+
+            # Replace clears the selection so another genre can be chosen.
+            await genre_field.locator(
+                "[data-entity-autocomplete-replace]"
+            ).click()
+            assert await genre_input.input_value() == ""
+            assert await genre_field.locator(
+                "[data-entity-autocomplete-selected]"
+            ).is_hidden()
+            await genre_search.fill("Afrobeats")
+            option = genre_field.locator('[data-entity-id="Q4689522"]')
+            await option.wait_for(state="visible")
+            await option.click()
+            assert await genre_input.input_value() == "Q4689522"
+            assert await genre_field.locator(
+                "[data-entity-autocomplete-selected-qid]"
+            ).inner_text() == "Q4689522"
+
             await submit_button.click()
             await editor.wait_for(state="hidden")
             await page.wait_for_function(
@@ -1676,18 +1741,23 @@ async def _missing_genre_single_value_flow(base_url):
                 const task = currentTasks[0];
                 return {
                     genre: task.genre,
+                    genreLabel: task.genreLabel,
                     hasGenres: Object.prototype.hasOwnProperty.call(
                         task,
                         "genres"
                     )
                 };
             }""")
-            assert stored["genre"] == "Afrobeats"
+            assert stored["genre"] == "Q4689522"
+            assert stored["genreLabel"] == "Afrobeats"
             assert stored["hasGenres"] is False
 
             await trigger.click()
             await editor.wait_for(state="visible")
-            assert await genre_input.input_value() == "Afrobeats"
+            assert await genre_input.input_value() == "Q4689522"
+            assert await genre_field.locator(
+                "[data-entity-autocomplete-selected-label]"
+            ).inner_text() == "Afrobeats"
             await editor.locator("[data-task-editor-cancel]").click()
             await editor.wait_for(state="hidden")
             await page.wait_for_function(

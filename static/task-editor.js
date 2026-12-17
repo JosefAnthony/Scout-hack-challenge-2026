@@ -218,17 +218,19 @@
                     fields: [
                         {
                             name: "genre",
-                            label: "Genre value",
-                            type: "text",
+                            label: "Genre",
+                            type: "entity",
                             required: true,
                             multiple: false,
+                            placeholder: "Search for a genre, e.g. Afrobeats",
                             help: (
-                                "Enter one genre per save (for example, " +
-                                "Afrobeats or a genre item ID such as " +
-                                "Q1234). Add additional genres in separate " +
+                                "Search Wikidata and select one genre item " +
+                                "per save. Add additional genres in separate " +
                                 "submissions."
                             ),
-                            requiredMessage: "Enter one genre value."
+                            requiredMessage: (
+                                "Select a genre from the suggestions."
+                            )
                         },
                         ...createCommonTaskFields(
                             "Tell editors which genre to add and where to " +
@@ -245,10 +247,12 @@
                             ? values.genre.trim()
                             : ""
                     );
-                    // MVP decision: one scalar genre value per submission.
+                    // One genre item per submission: the selected QID.
+                    const qid = /^Q[1-9][0-9]*$/.test(genre) ? genre : null;
                     return {
                         ...basePayload,
-                        genre: genre || null
+                        genre: qid,
+                        genreLabel: qid ? (values.genreLabel || qid) : null
                     };
                 },
                 successMessage: task => (
@@ -389,8 +393,14 @@
                     value = task[field.name] || "";
                 }
             }
+            const entityLabel = (
+                field.type === "entity" && task
+                    ? task[`${field.name}Label`]
+                    : undefined
+            );
             return {
                 ...field,
+                ...(entityLabel ? { selectedLabel: String(entityLabel) } : {}),
                 value: value !== undefined && value !== null
                     ? String(value)
                     : (field.value || "")
@@ -469,6 +479,19 @@
                 classes,
                 prerequisiteAttrs
             );
+        }
+        if (field.type === "entity" && window.ScoutEntityAutocomplete) {
+            const help = field.help
+                ? `<p class="task-editor-field-help" id="${helpId}">` +
+                  `${escapeHtml(field.help)}</p>`
+                : "";
+            return `
+            <div class="${classes.join(" ")} task-editor-entity-field" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
+                ${window.ScoutEntityAutocomplete.markup(field, fieldId, describedBy, requiredAttrs)}
+                ${help}
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
         }
         let control;
         if (field.type === "textarea") {
@@ -689,7 +712,43 @@
                     ? String(taskValue)
                     : (field.value || "")
             );
+            if (field.type === "entity") {
+                syncEntitySelection(control, task[`${field.name}Label`]);
+            }
         });
+    }
+
+    // Show the stored entity selection (or none) when an editor is reopened
+    // or its changes are discarded.
+    function syncEntitySelection(control, storedLabel) {
+        const root = control.closest
+            ? control.closest("[data-entity-autocomplete]")
+            : null;
+        if (!root) return;
+        const qid = /^Q[1-9][0-9]*$/.test(control.value) ? control.value : "";
+        if (!qid) control.value = "";
+        const label = qid ? String(storedLabel || qid) : "";
+        const find = selector => root.querySelector(selector);
+        const hiddenLabel = find("[data-entity-autocomplete-label]");
+        if (hiddenLabel) hiddenLabel.value = label;
+        const selected = find("[data-entity-autocomplete-selected]");
+        if (selected) selected.hidden = !qid;
+        const selectedLabel = find("[data-entity-autocomplete-selected-label]");
+        if (selectedLabel) selectedLabel.textContent = label;
+        const selectedQid = find("[data-entity-autocomplete-selected-qid]");
+        if (selectedQid) selectedQid.textContent = qid;
+        const search = find("[data-entity-autocomplete-search]");
+        if (search) {
+            search.value = "";
+            search.setAttribute("aria-expanded", "false");
+        }
+        const list = find("[data-entity-autocomplete-list]");
+        if (list) {
+            list.hidden = true;
+            list.replaceChildren();
+        }
+        const status = find("[data-entity-autocomplete-status]");
+        if (status) status.textContent = "";
     }
 
     function clearEditorValidation(editor) {
@@ -803,6 +862,10 @@
             error.textContent = "";
         }
         control.removeAttribute("aria-invalid");
+        // Entity fields mark their visible search box, not the hidden value.
+        field.querySelectorAll("[aria-invalid]").forEach(
+            item => item.removeAttribute("aria-invalid")
+        );
         const form = control.form;
         if (form && !form.querySelector("[data-task-editor-field].is-invalid")) {
             const summary = form.querySelector(
