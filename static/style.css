@@ -1591,6 +1591,10 @@ button.campaign-action:disabled { cursor: wait; }
     padding: 12px 14px;
 }
 
+.task-editor-unsupported p { margin: 0 0 6px; }
+
+.task-editor-unsupported p:last-child { margin-bottom: 0; }
+
 .task-editor-status {
     background: var(--good-bg);
     border: 1px solid var(--good-text);
