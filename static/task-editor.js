@@ -507,8 +507,13 @@
                 `${optionsMarkup}</select>`
             );
         } else {
+            const inputType = (
+                field.type === "url" || field.type === "date"
+                    ? field.type
+                    : "text"
+            );
             control = (
-                `<input id="${fieldId}" name="${field.name}" type="text" ` +
+                `<input id="${fieldId}" name="${field.name}" type="${inputType}" ` +
                 `value="${escapeHtml(field.value)}"${requiredAttrs}` +
                 `${describedAttrs}>`
             );
@@ -739,15 +744,23 @@
         });
         const messages = [];
         fields.forEach(field => {
-            if (!field.required) return;
             const control = form.elements[field.name];
             if (!control) return;
-            if (!String(control.value || "").trim()) {
+            const value = String(control.value || "").trim();
+            if (field.required && !value) {
                 const message = (
                     field.requiredMessage || `${field.label} is required.`
                 );
                 setFieldValidationError(editor, field, message);
                 messages.push(message);
+                return;
+            }
+            if (value && typeof field.validate === "function") {
+                const message = field.validate(value);
+                if (message) {
+                    setFieldValidationError(editor, field, message);
+                    messages.push(message);
+                }
             }
         });
         if (!messages.length) return true;
