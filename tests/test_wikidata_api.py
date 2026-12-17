@@ -31,7 +31,7 @@ def test_get_entities_batches_fifty_ids_and_dedupes(monkeypatch):
     entities = wikidata_api.get_entities(qids)
 
     assert [len(batch) for batch in calls] == [50, 10]
-    assert all("labels" in value for value in props)
+    assert all("labels" in value and "info" in value for value in props)
     assert len(entities) == 60
     assert entities["Q59"]["id"] == "Q59"
 

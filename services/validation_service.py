@@ -23,6 +23,7 @@ from services.property_catalog import (
     is_gap_open,
     label_language_chain,
 )
+from services.task_edit_service import entity_revision, relevant_state
 from utils.wikidata_api import get_entities
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,14 @@ def filter_open_tasks(tasks, memoized=False, language=None, return_metadata=Fals
             is_open = True if entity is None else gap_is_open(task, entity, chain[0])
             if entity is not None:
                 checked.add(key)
+                revision = entity_revision(entity)
+                if revision is not None:
+                    metadata.setdefault("entityBaselines", {})[
+                        f"{key[0]}:{key[1]}"
+                    ] = {
+                        "revision": revision,
+                        "state": relevant_state(key[1], entity, chain[0]),
+                    }
         fresh[key] = is_open
         if memoized and not api_failed:
             _memo[
