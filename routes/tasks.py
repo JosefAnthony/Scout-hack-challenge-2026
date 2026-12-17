@@ -17,6 +17,7 @@ from services.campaigns import (
 )
 from services.campaign_dates import campaign_schedule_status
 from services.country_service import get_countries, resolve_country
+from services.edit_throttle import check_inline_edit_rate_limit
 from services.edit_analytics import EditAnalyticsError, record_edit_event
 from services.property_catalog import (
     MAX_QUERY_LIMIT,
@@ -570,6 +571,12 @@ def submit_task_edit() -> ResponseReturnValue:
         edit = validate_inline_edit_request(payload)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+
+    limited = check_inline_edit_rate_limit()
+    if limited is not None:
+        response = jsonify(limited)
+        response.headers["Retry-After"] = str(limited["retryAfter"])
+        return response, 429
 
     return jsonify({
         "status": "saved",
