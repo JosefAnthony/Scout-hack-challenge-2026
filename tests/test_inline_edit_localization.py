@@ -80,7 +80,10 @@ def test_english_catalog_covers_documented_error_and_success_keys():
         "errors.validation_summary",
         "field_errors.fallback",
         "field_errors.fallback_labeled",
+        "guidance.verify_item",
+        "guidance.close_reopen",
         "actions.reload",
+        "actions.check_item",
     ):
         assert catalog.get(key)
 

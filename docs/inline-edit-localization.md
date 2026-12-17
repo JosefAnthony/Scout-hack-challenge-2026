@@ -15,11 +15,14 @@ pages by `services/translations.py` (injected as
 | `conflict` | `errors.conflict` |
 | `already_resolved` | `errors.already_resolved` |
 | `upstream_failure` | `errors.upstream_failure` |
+| `upstream_timeout` | `errors.upstream_timeout` |
+| `upstream_outcome_unknown` | `errors.upstream_outcome_unknown` |
 | `invalid_request` | `errors.invalid_request` |
 | `invalid_edit` | `errors.invalid_edit` |
 | `invalid_csrf` | `errors.invalid_csrf` |
 | `feature_disabled` | `errors.feature_disabled` |
 | `read_only_mode` | `errors.read_only_mode` |
+| `network_timeout` (client-side) | `errors.network_timeout` |
 | `network_error` (client-side) | `errors.network_error` |
 | `unknown` (client-side) | `errors.unknown` |
 

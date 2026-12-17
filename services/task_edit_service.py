@@ -18,6 +18,9 @@ LANGUAGE_CODE_PATTERN = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
 
 SUPPORTED_TASK_TYPES = tuple(property_task_types())
 
+OUTCOME_NOT_APPLIED = "not_applied"
+OUTCOME_UNKNOWN = "unknown"
+
 # Documented edit error codes and the English translation keys that frontend
 # clients use instead of displaying raw server messages.
 EDIT_ERROR_TRANSLATION_KEYS = {
@@ -25,11 +28,14 @@ EDIT_ERROR_TRANSLATION_KEYS = {
     "conflict": "errors.conflict",
     "already_resolved": "errors.already_resolved",
     "upstream_failure": "errors.upstream_failure",
+    "upstream_timeout": "errors.upstream_timeout",
+    "upstream_outcome_unknown": "errors.upstream_outcome_unknown",
     "invalid_request": "errors.invalid_request",
     "invalid_edit": "errors.invalid_edit",
     "invalid_csrf": "errors.invalid_csrf",
     "feature_disabled": "errors.feature_disabled",
     "read_only_mode": "errors.read_only_mode",
+    "network_timeout": "errors.network_timeout",
     "network_error": "errors.network_error",
     "unknown": "errors.unknown",
 }
@@ -59,12 +65,25 @@ class InlineEditError(Exception):
 
     status_code = 400
     code = "invalid_edit"
+    outcome = OUTCOME_NOT_APPLIED
+    retryable = False
 
-    def __init__(self, message, field_errors=None, field_error_codes=None):
+    def __init__(
+        self,
+        message,
+        field_errors=None,
+        field_error_codes=None,
+        outcome=None,
+        retryable=None,
+    ):
         super().__init__(message)
         self.message = message
         self.field_errors = dict(field_errors or {})
         self.field_error_codes = dict(field_error_codes or {})
+        if outcome is not None:
+            self.outcome = outcome
+        if retryable is not None:
+            self.retryable = retryable
 
 
 class InlineEditValidationError(InlineEditError, ValueError):
@@ -72,6 +91,8 @@ class InlineEditValidationError(InlineEditError, ValueError):
 
     status_code = 400
     code = "validation_error"
+    outcome = OUTCOME_NOT_APPLIED
+    retryable = True
 
 
 class InlineEditConflictError(InlineEditError):
@@ -79,6 +100,8 @@ class InlineEditConflictError(InlineEditError):
 
     status_code = 409
     code = "conflict"
+    outcome = OUTCOME_NOT_APPLIED
+    retryable = False
 
 
 class InlineEditAlreadyResolvedError(InlineEditError):
@@ -86,13 +109,35 @@ class InlineEditAlreadyResolvedError(InlineEditError):
 
     status_code = 409
     code = "already_resolved"
+    outcome = OUTCOME_NOT_APPLIED
+    retryable = False
 
 
 class InlineEditUpstreamError(InlineEditError):
-    """An upstream dependency failed while applying the edit."""
+    """A confirmed pre-write upstream failure; no edit was applied."""
 
     status_code = 502
     code = "upstream_failure"
+    outcome = OUTCOME_NOT_APPLIED
+    retryable = True
+
+
+class InlineEditUpstreamTimeoutError(InlineEditError):
+    """A timeout occurred where the write outcome cannot be confirmed."""
+
+    status_code = 504
+    code = "upstream_timeout"
+    outcome = OUTCOME_UNKNOWN
+    retryable = False
+
+
+class InlineEditOutcomeUnknownError(InlineEditError):
+    """An upstream error occurred where the write may have been applied."""
+
+    status_code = 502
+    code = "upstream_outcome_unknown"
+    outcome = OUTCOME_UNKNOWN
+    retryable = False
 
 
 def inline_edit_csrf_token() -> str:
@@ -324,7 +369,13 @@ def apply_inline_edit(
     expected_label: Optional[str] = None,
 ) -> dict[str, str]:
     """Apply a validated edit to the cached task or report a conflict."""
-    row = _load_cached_task_row(edit["qid"], edit["taskType"])
+    try:
+        row = _load_cached_task_row(edit["qid"], edit["taskType"])
+    except Exception as exc:
+        # Loading state happens before any write is attempted.
+        raise InlineEditUpstreamError(
+            "Could not save changes right now. Please try again."
+        ) from exc
     if row is not None:
         if row["resolved_at"]:
             raise InlineEditAlreadyResolvedError(
@@ -336,7 +387,16 @@ def apply_inline_edit(
                 "values and try again."
             )
         changes = edit["changes"]
-        conn = get_connection()
+        try:
+            conn = get_connection()
+        except TimeoutError as exc:
+            raise InlineEditUpstreamTimeoutError(
+                "The save request timed out before it could be confirmed."
+            ) from exc
+        except Exception as exc:
+            raise InlineEditUpstreamError(
+                "Could not save changes right now. Please try again."
+            ) from exc
         try:
             with conn:
                 conn.execute(
@@ -356,8 +416,16 @@ def apply_inline_edit(
                         (changes["language"], row["id"]),
                     )
         except Exception as exc:
-            raise InlineEditUpstreamError(
-                "Could not save changes right now. Please try again."
+            message = str(exc).lower()
+            if isinstance(exc, TimeoutError) or (
+                "timeout" in message or "locked" in message
+            ):
+                raise InlineEditUpstreamTimeoutError(
+                    "The save request timed out before it could be confirmed."
+                ) from exc
+            # A failure during the write may have committed part of the edit.
+            raise InlineEditOutcomeUnknownError(
+                "Could not confirm whether your changes were saved."
             ) from exc
         finally:
             conn.close()

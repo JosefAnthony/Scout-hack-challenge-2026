@@ -399,13 +399,20 @@ def submit_task_edit() -> ResponseReturnValue:
     write_error = inline_edit_write_error_response()
     if write_error is not None:
         status, message, code = write_error
-        return jsonify({"error": message, "code": code}), status
+        return jsonify({
+            "error": message,
+            "code": code,
+            "outcome": "not_applied",
+            "retryable": False,
+        }), status
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({
             "error": "Invalid edit request.",
             "code": "invalid_request",
+            "outcome": "not_applied",
+            "retryable": False,
         }), 400
 
     submitted_token = (
@@ -419,6 +426,8 @@ def submit_task_edit() -> ResponseReturnValue:
         return jsonify({
             "error": "Invalid or missing CSRF token.",
             "code": "invalid_csrf",
+            "outcome": "not_applied",
+            "retryable": False,
         }), 400
 
     try:
@@ -431,6 +440,8 @@ def submit_task_edit() -> ResponseReturnValue:
         body = {
             "error": exc.message,
             "code": exc.code,
+            "outcome": exc.outcome,
+            "retryable": exc.retryable,
         }
         if exc.field_errors:
             body["fieldErrors"] = exc.field_errors
@@ -440,8 +451,13 @@ def submit_task_edit() -> ResponseReturnValue:
     except Exception:
         logger.exception("Inline task edit failed")
         return jsonify({
-            "error": "Could not save changes right now. Please try again.",
-            "code": "upstream_failure",
+            "error": (
+                "Could not confirm whether your changes were saved. "
+                "Check the item on Wikidata before trying again."
+            ),
+            "code": "upstream_outcome_unknown",
+            "outcome": "unknown",
+            "retryable": False,
         }), 502
 
     return jsonify(result), 200

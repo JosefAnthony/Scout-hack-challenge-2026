@@ -2959,6 +2959,8 @@ async def _server_error_mapping_flow(base_url):
                 body=json.dumps({
                     "error": "RAW_SERVER_VALIDATION_ERROR",
                     "code": "validation_error",
+                    "outcome": "not_applied",
+                    "retryable": True,
                     "fieldErrors": {
                         "label": "RAW_FIELD_LABEL_ERROR",
                         "genre": "RAW_FIELD_GENRE_ERROR",
@@ -2976,6 +2978,8 @@ async def _server_error_mapping_flow(base_url):
                 body=json.dumps({
                     "error": "RAW_SERVER_CONFLICT_ERROR",
                     "code": "conflict",
+                    "outcome": "not_applied",
+                    "retryable": False,
                 }),
             )
         elif current == "upstream":
@@ -2985,6 +2989,8 @@ async def _server_error_mapping_flow(base_url):
                 body=json.dumps({
                     "error": "RAW_SERVER_UPSTREAM_ERROR",
                     "code": "upstream_failure",
+                    "outcome": "not_applied",
+                    "retryable": True,
                 }),
             )
         else:
@@ -4376,6 +4382,8 @@ async def _inline_edit_localization_flow(base_url):
                 body=json.dumps({
                     "error": "RAW_SERVER_CONFLICT_TEXT",
                     "code": "conflict",
+                    "outcome": "not_applied",
+                    "retryable": False,
                 }),
             )
         elif current == "upstream":
@@ -4385,6 +4393,8 @@ async def _inline_edit_localization_flow(base_url):
                 body=json.dumps({
                     "error": "RAW_SERVER_UPSTREAM_TEXT",
                     "code": "upstream_failure",
+                    "outcome": "not_applied",
+                    "retryable": True,
                 }),
             )
         elif current == "unknown":
@@ -4394,6 +4404,8 @@ async def _inline_edit_localization_flow(base_url):
                 body=json.dumps({
                     "error": "RAW_SERVER_UNKNOWN_TEXT",
                     "code": "future_error_code",
+                    "outcome": "not_applied",
+                    "retryable": True,
                 }),
             )
         else:
@@ -4463,8 +4475,8 @@ async def _inline_edit_localization_flow(base_url):
                 "Cette tâche a changé. Rechargez et réessayez."
             )
             assert i18n_contract["partialFallback"] == (
-                "Could not save changes because an upstream service is "
-                "unavailable. Please try again."
+                "No changes were saved because an upstream service is "
+                "unavailable. You can safely try again."
             )
             assert i18n_contract["afterReset"] == i18n_contract["enConflict"]
             assert i18n_contract["interpolated"] == (
@@ -4563,7 +4575,7 @@ async def _inline_edit_localization_flow(base_url):
             await page.wait_for_function(
                 "document.querySelector("
                 "'[data-task-editor-form-error]').textContent"
-                ".includes('Could not save changes. Please try again.')"
+                ".includes('could not confirm whether your change was saved')"
             )
             unknown_text = await form_error.inner_text()
             assert "RAW_SERVER_UNKNOWN_TEXT" not in unknown_text
@@ -4610,3 +4622,237 @@ async def _inline_edit_localization_flow(base_url):
 
 def test_browser_smoke_inline_edit_localization(live_server):
     _run_browser_scenario(_inline_edit_localization_flow, live_server)
+
+
+async def _network_retry_guidance_flow(base_url):
+    task = _task_payload(
+        qid="Q1901",
+        label="Retry Guidance Task",
+        task_type="missing_birthdate",
+        action="Original action",
+        hint="Original hint.",
+        difficulty="beginner",
+    )
+    payload = _response_payload([task], total=1)
+    mode = {"value": "timeout"}
+    release_timeout = asyncio.Event()
+    edit_requests = []
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_edit(route):
+        edit_requests.append(route.request.post_data_json)
+        current = mode["value"]
+        if current == "timeout":
+            await release_timeout.wait()
+            try:
+                await route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"status": "saved"}),
+                )
+            except Exception:
+                pass
+        elif current == "network_error":
+            await route.abort("failed")
+        elif current == "upstream_timeout":
+            await route.fulfill(
+                status=504,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_SERVER_TIMEOUT_TEXT",
+                    "code": "upstream_timeout",
+                    "outcome": "unknown",
+                    "retryable": False,
+                }),
+            )
+        elif current == "upstream_unknown":
+            await route.fulfill(
+                status=502,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_SERVER_UNKNOWN_OUTCOME_TEXT",
+                    "code": "upstream_outcome_unknown",
+                    "outcome": "unknown",
+                    "retryable": False,
+                }),
+            )
+        elif current == "upstream_confirmed":
+            await route.fulfill(
+                status=502,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_SERVER_CONFIRMED_FAILURE_TEXT",
+                    "code": "upstream_failure",
+                    "outcome": "not_applied",
+                    "retryable": True,
+                }),
+            )
+        else:
+            await route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"status": "saved"}),
+            )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+                window.SCOUT_EDIT_REQUEST_TIMEOUT_MS = 150;
+            }""")
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+            card = page.locator("#taskList > li").first
+            trigger = card.locator("[data-task-edit]")
+            editor = card.locator("[data-task-editor]")
+            submit_button = editor.locator("[data-task-editor-submit]")
+            form_error = editor.locator("[data-task-editor-form-error]")
+            guidance = editor.locator("[data-task-editor-guidance]")
+            verify_link = editor.locator("[data-task-editor-verify-link]")
+
+            async def open_editor():
+                await trigger.click()
+                await editor.wait_for(state="visible")
+
+            async def close_editor():
+                await editor.locator("[data-task-editor-cancel]").click()
+                await editor.wait_for(state="hidden")
+                await page.wait_for_function(
+                    "!new URLSearchParams(window.location.search).has('editor')"
+                )
+
+            # Client-side timeout: unknown outcome, guidance shown, no retry
+            # and no automatic duplicate request.
+            await open_editor()
+            await submit_button.click()
+            await form_error.wait_for(state="visible")
+            timeout_text = await form_error.inner_text()
+            assert "timed out before Scout could confirm whether your change was saved" in timeout_text
+            assert "RAW_SERVER_TIMEOUT_TEXT" not in timeout_text
+            assert "Check the item on Wikidata" in await guidance.inner_text()
+            assert "close and reopen the editor" in await guidance.inner_text()
+            assert await verify_link.is_visible()
+            assert await verify_link.get_attribute("href") == (
+                "https://www.wikidata.org/wiki/Q1901"
+            )
+            assert await verify_link.get_attribute("target") == "_blank"
+            assert await verify_link.get_attribute("rel") == "noopener"
+            assert await submit_button.is_disabled()
+            assert await editor.get_attribute(
+                "data-outcome-uncertain"
+            ) == "true"
+            assert len(edit_requests) == 1
+            await page.wait_for_timeout(350)
+            assert len(edit_requests) == 1
+            await editor.locator("[data-task-editor-form]").evaluate(
+                "form => form.dispatchEvent(new Event("
+                "'submit', {bubbles: true, cancelable: true}))"
+            )
+            await page.wait_for_timeout(100)
+            assert len(edit_requests) == 1
+            release_timeout.set()
+            await close_editor()
+
+            # Immediate network failure: also treated as unknown.
+            mode["value"] = "network_error"
+            await open_editor()
+            assert not await submit_button.is_disabled()
+            await submit_button.click()
+            await form_error.wait_for(state="visible")
+            network_text = await form_error.inner_text()
+            assert "lost connection before it could confirm whether your change was saved" in network_text
+            assert await guidance.is_visible()
+            assert await verify_link.is_visible()
+            assert await submit_button.is_disabled()
+            assert len(edit_requests) == 2
+            await page.wait_for_timeout(200)
+            assert len(edit_requests) == 2
+            await close_editor()
+
+            # Server-reported timeout/uncertain upstream outcomes.
+            mode["value"] = "upstream_timeout"
+            await open_editor()
+            await submit_button.click()
+            await form_error.wait_for(state="visible")
+            server_timeout_text = await form_error.inner_text()
+            assert "timed out before Scout could confirm whether your change was saved" in server_timeout_text
+            assert "RAW_SERVER_TIMEOUT_TEXT" not in server_timeout_text
+            assert await guidance.is_visible()
+            assert await verify_link.is_visible()
+            assert await submit_button.is_disabled()
+            assert len(edit_requests) == 3
+            await close_editor()
+
+            mode["value"] = "upstream_unknown"
+            await open_editor()
+            await submit_button.click()
+            await form_error.wait_for(state="visible")
+            unknown_text = await form_error.inner_text()
+            assert "could not confirm whether your change was saved" in unknown_text
+            assert "RAW_SERVER_UNKNOWN_OUTCOME_TEXT" not in unknown_text
+            assert await guidance.is_visible()
+            assert await verify_link.is_visible()
+            assert await submit_button.is_disabled()
+            assert len(edit_requests) == 4
+            await close_editor()
+
+            # Confirmed pre-write failure: no changes were saved, so retry is
+            # safe and available without automatic retry.
+            mode["value"] = "upstream_confirmed"
+            await open_editor()
+            await submit_button.click()
+            await form_error.wait_for(state="visible")
+            confirmed_text = await form_error.inner_text()
+            assert "No changes were saved" in confirmed_text
+            assert "safely try again" in confirmed_text
+            assert "RAW_SERVER_CONFIRMED_FAILURE_TEXT" not in confirmed_text
+            assert await guidance.count() == 0
+            assert await verify_link.count() == 0
+            assert not await submit_button.is_disabled()
+            assert await editor.get_attribute(
+                "data-outcome-uncertain"
+            ) == "false"
+            assert len(edit_requests) == 5
+            await page.wait_for_timeout(200)
+            assert len(edit_requests) == 5
+
+            mode["value"] = "success"
+            await submit_button.click()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert len(edit_requests) == 6
+            status = page.locator("[data-task-editor-status]")
+            assert await status.is_visible()
+            assert await card.locator(".task-title").inner_text() == (
+                "Retry Guidance Task"
+            )
+            assert page_errors == []
+        finally:
+            release_timeout.set()
+            await browser.close()
+
+
+def test_browser_smoke_inline_edit_network_retry_guidance(live_server):
+    _run_browser_scenario(_network_retry_guidance_flow, live_server)

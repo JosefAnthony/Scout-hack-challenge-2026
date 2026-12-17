@@ -87,11 +87,14 @@
         conflict: "errors.conflict",
         already_resolved: "errors.already_resolved",
         upstream_failure: "errors.upstream_failure",
+        upstream_timeout: "errors.upstream_timeout",
+        upstream_outcome_unknown: "errors.upstream_outcome_unknown",
         invalid_request: "errors.invalid_request",
         invalid_edit: "errors.invalid_edit",
         invalid_csrf: "errors.invalid_csrf",
         feature_disabled: "errors.feature_disabled",
         read_only_mode: "errors.read_only_mode",
+        network_timeout: "errors.network_timeout",
         network_error: "errors.network_error",
         unknown: "errors.unknown"
     };
@@ -129,14 +132,21 @@
         "Invalid expected label.": "expected_label_invalid"
     };
 
-    function errorTranslationKey(code, status) {
+    function errorTranslationKey(code, status, outcome) {
         const normalized = typeof code === "string" ? code.trim() : "";
+        if (
+            normalized === "upstream_failure" &&
+            outcome === "unknown"
+        ) {
+            return ERROR_CODE_TRANSLATION_KEYS.upstream_outcome_unknown;
+        }
         if (normalized && ERROR_CODE_TRANSLATION_KEYS[normalized]) {
             return ERROR_CODE_TRANSLATION_KEYS[normalized];
         }
         if (status === 409) return ERROR_CODE_TRANSLATION_KEYS.conflict;
+        if (status === 504) return ERROR_CODE_TRANSLATION_KEYS.upstream_timeout;
         if (status === 502 || status === 503) {
-            return ERROR_CODE_TRANSLATION_KEYS.upstream_failure;
+            return ERROR_CODE_TRANSLATION_KEYS.upstream_outcome_unknown;
         }
         if (status === 400) return ERROR_CODE_TRANSLATION_KEYS.validation_error;
         if (!status) return ERROR_CODE_TRANSLATION_KEYS.network_error;
@@ -893,6 +903,7 @@
                 closeAutocomplete(control);
             }
         });
+        setOutcomeUncertain(editor, false);
     }
 
     function clearEditorFormAlert(editor) {
@@ -915,11 +926,43 @@
                 ? options.actionLabel.trim()
                 : ""
         );
+        const guidance = (
+            typeof options.guidance === "string"
+                ? options.guidance.trim()
+                : ""
+        );
+        const linkLabel = (
+            typeof options.linkLabel === "string"
+                ? options.linkLabel.trim()
+                : ""
+        );
+        const linkHref = (
+            typeof options.linkHref === "string"
+                ? options.linkHref.trim()
+                : ""
+        );
         alert.replaceChildren();
         if (text) {
             const paragraph = document.createElement("p");
             paragraph.textContent = text;
             alert.appendChild(paragraph);
+        }
+        if (guidance) {
+            const guidanceParagraph = document.createElement("p");
+            guidanceParagraph.className = "task-editor-form-guidance";
+            guidanceParagraph.setAttribute("data-task-editor-guidance", "");
+            guidanceParagraph.textContent = guidance;
+            alert.appendChild(guidanceParagraph);
+        }
+        if (linkLabel && linkHref) {
+            const link = document.createElement("a");
+            link.className = "task-editor-verify-link";
+            link.setAttribute("data-task-editor-verify-link", "");
+            link.href = linkHref;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.textContent = linkLabel;
+            alert.appendChild(link);
         }
         if (actionLabel && typeof options.onAction === "function") {
             const button = document.createElement("button");
@@ -933,7 +976,12 @@
             });
             alert.appendChild(button);
         }
-        alert.hidden = !text && !actionLabel;
+        alert.hidden = (
+            !text &&
+            !guidance &&
+            !linkLabel &&
+            !actionLabel
+        );
         if (!alert.hidden && typeof alert.focus === "function") {
             alert.focus({ preventScroll: true });
         }
@@ -1057,7 +1105,9 @@
         );
         if (submitButton) {
             submitButton.disabled = (
-                submitting || editor.dataset.prerequisiteState !== "ready"
+                submitting ||
+                editor.dataset.outcomeUncertain === "true" ||
+                editor.dataset.prerequisiteState !== "ready"
             );
             submitButton.textContent = submitting ? "Saving…" : "Save changes";
             submitButton.setAttribute(
@@ -1659,11 +1709,30 @@
         closeAutocomplete(input);
     }
 
+    function setOutcomeUncertain(editor, uncertain) {
+        if (!editor) return;
+        const value = uncertain ? "true" : "false";
+        editor.dataset.outcomeUncertain = value;
+        const form = editorForm(editor);
+        if (form) form.dataset.outcomeUncertain = value;
+        const submitButton = form
+            ? form.querySelector("[data-task-editor-submit]")
+            : null;
+        if (submitButton) {
+            submitButton.disabled = (
+                Boolean(uncertain) ||
+                editor.dataset.submitting === "true" ||
+                editor.dataset.prerequisiteState !== "ready"
+            );
+        }
+    }
+
     function reloadEditorAfterConflict(editor, task) {
         if (!editor || !task) return;
         clearEditorValidation(editor);
         syncEditorFields(editor, task);
         setEditorSubmitting(editor, false);
+        setOutcomeUncertain(editor, false);
         if (editor.dataset.prerequisiteState === "ready") {
             focusFirstEditorField(editor);
         } else {
@@ -1718,6 +1787,40 @@
                     : null
             );
         }
+        const timeoutOverride = Number(
+            global.SCOUT_EDIT_REQUEST_TIMEOUT_MS
+        );
+        const timeoutMs = (
+            Number.isFinite(timeoutOverride) && timeoutOverride > 0
+                ? timeoutOverride
+                : 15000
+        );
+        let controller = null;
+        if (typeof global.AbortController === "function") {
+            controller = new global.AbortController();
+        }
+        let timeoutId = null;
+        const timeoutPromise = new Promise(resolve => {
+            timeoutId = setTimeout(function () {
+                if (controller) {
+                    try {
+                        controller.abort();
+                    } catch (error) {
+                        // Ignore abort failures; the timeout outcome stands.
+                    }
+                }
+                resolve({
+                    ok: false,
+                    status: 0,
+                    timeout: true,
+                    data: {
+                        code: "network_timeout",
+                        outcome: "unknown",
+                        retryable: false
+                    }
+                });
+            }, timeoutMs);
+        });
         let request;
         try {
             request = global.fetch("/api/tasks/edits", {
@@ -1730,17 +1833,23 @@
                     changes: changes
                 }),
                 credentials: "same-origin",
-                keepalive: true
+                keepalive: true,
+                signal: controller ? controller.signal : undefined
             });
         } catch (error) {
+            if (timeoutId !== null) clearTimeout(timeoutId);
             return Promise.resolve({
                 ok: false,
                 status: 0,
-                data: null,
-                networkError: true
+                networkError: true,
+                data: {
+                    code: "network_error",
+                    outcome: "unknown",
+                    retryable: false
+                }
             });
         }
-        return Promise.resolve(request).then(async response => {
+        const fetchPromise = Promise.resolve(request).then(async response => {
             let data = null;
             if (response && typeof response.json === "function") {
                 try {
@@ -1768,6 +1877,25 @@
             data: null,
             networkError: true
         }));
+        return Promise.race([fetchPromise, timeoutPromise]).then(result => {
+            if (timeoutId !== null) {
+                clearTimeout(timeoutId);
+                timeoutId = null;
+            }
+            if (result && result.networkError) {
+                return {
+                    ok: false,
+                    status: 0,
+                    networkError: true,
+                    data: {
+                        code: "network_error",
+                        outcome: "unknown",
+                        retryable: false
+                    }
+                };
+            }
+            return result;
+        });
     }
 
     function applyServerError(editor, task, status, payload) {
@@ -1840,7 +1968,39 @@
             messages.push(message);
         });
         const code = typeof body.code === "string" ? body.code.trim() : "";
-        const translationKey = errorTranslationKey(code, status);
+        const bodyOutcome = (
+            typeof body.outcome === "string" ? body.outcome.trim() : ""
+        );
+        const bodyRetryable = (
+            typeof body.retryable === "boolean" ? body.retryable : null
+        );
+        const isConflict = (
+            status === 409 ||
+            code === "conflict" ||
+            code === "already_resolved"
+        );
+        let outcomeUncertain = false;
+        if (bodyOutcome === "unknown") {
+            outcomeUncertain = true;
+        } else if (bodyOutcome === "not_applied") {
+            outcomeUncertain = false;
+        } else if (!isConflict && !messages.length) {
+            if (
+                !status ||
+                status >= 500 ||
+                code === "network_timeout" ||
+                code === "network_error" ||
+                code === "upstream_timeout" ||
+                code === "upstream_outcome_unknown"
+            ) {
+                outcomeUncertain = true;
+            }
+        }
+        const translationKey = errorTranslationKey(
+            code,
+            status,
+            bodyOutcome || (outcomeUncertain ? "unknown" : "")
+        );
         const generalFallback = translateMessage(
             "errors.fallback",
             {},
@@ -1851,24 +2011,54 @@
             {},
             generalFallback
         );
-        const isConflict = (
-            status === 409 ||
-            code === "conflict" ||
-            code === "already_resolved"
-        );
         if (messages.length) {
             showValidationSummary(editor, messages);
+            setOutcomeUncertain(editor, false);
         } else {
-            showEditorFormAlert(editor, generalMessage, isConflict ? {
-                actionLabel: translateMessage(
+            const alertOptions = {};
+            if (isConflict) {
+                alertOptions.actionLabel = translateMessage(
                     "actions.reload",
                     {},
                     "Reload"
-                ),
-                onAction: function () {
+                );
+                alertOptions.onAction = function () {
                     reloadEditorAfterConflict(editor, task);
-                }
-            } : {});
+                };
+            }
+            if (outcomeUncertain) {
+                const verifyGuidance = translateMessage(
+                    "guidance.verify_item",
+                    {},
+                    "Check the item on Wikidata before trying again."
+                );
+                const closeGuidance = translateMessage(
+                    "guidance.close_reopen",
+                    {},
+                    "If the change is not there, close and reopen the editor."
+                );
+                const itemUrl = (
+                    task &&
+                    typeof task.wikidataUrl === "string" &&
+                    task.wikidataUrl.trim()
+                        ? task.wikidataUrl.trim()
+                        : (
+                            "https://www.wikidata.org/wiki/" +
+                            encodeURIComponent(task && task.qid ? task.qid : "")
+                        )
+                );
+                alertOptions.guidance = (
+                    `${verifyGuidance} ${closeGuidance}`
+                );
+                alertOptions.linkLabel = translateMessage(
+                    "actions.check_item",
+                    {},
+                    "Check item on Wikidata"
+                );
+                alertOptions.linkHref = itemUrl;
+            }
+            showEditorFormAlert(editor, generalMessage, alertOptions);
+            setOutcomeUncertain(editor, outcomeUncertain);
         }
         if (code === "already_resolved") {
             recordEditorOutcome(task, "already_resolved");
@@ -1882,6 +2072,11 @@
             fieldErrors: mappedFieldErrors,
             generalMessage: generalMessage,
             messages: messages,
+            outcome: outcomeUncertain ? "unknown" : "not_applied",
+            retryable: (
+                !outcomeUncertain &&
+                (bodyRetryable === null ? true : bodyRetryable)
+            ),
             status: status
         };
     }
@@ -1904,6 +2099,7 @@
 
     async function commitEditorForm(editor, task) {
         if (!editor || !task) return false;
+        if (editor.dataset.outcomeUncertain === "true") return false;
         if (editor.dataset.submitting === "true") return false;
         if (editor.dataset.prerequisiteState !== "ready") return false;
         const registration = getTaskTypeEditor(task.taskType);
@@ -2205,6 +2401,7 @@
         showEditorFormAlert,
         clearEditorFormAlert,
         reloadEditorAfterConflict,
+        setOutcomeUncertain,
         closeAutocomplete,
         recordEditorEvent,
         recordEditorOutcome,

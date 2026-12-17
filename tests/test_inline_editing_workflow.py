@@ -419,8 +419,11 @@ def test_edit_route_maps_upstream_failures_to_502(client, monkeypatch):
         },
     )
     assert generic_response.status_code == 502
-    assert generic_response.get_json()["code"] == "upstream_failure"
-    assert "try again" in generic_response.get_json()["error"].lower()
+    generic_body = generic_response.get_json()
+    assert generic_body["code"] == "upstream_outcome_unknown"
+    assert generic_body["outcome"] == "unknown"
+    assert generic_body["retryable"] is False
+    assert "check the item" in generic_body["error"].lower()
     cached = get_cached_tasks("Nigeria", "musicians", "missing_birthdate")
     assert cached[0]["label"] == "Original Label"
 

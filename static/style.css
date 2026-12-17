@@ -1784,6 +1784,17 @@ button.campaign-action:disabled { cursor: wait; }
 
 .task-editor-form-error p { margin-bottom: 8px; }
 
+.task-editor-form-error .task-editor-verify-link {
+    display: inline-block;
+    font-weight: 600;
+    margin: 0 0 8px;
+}
+
+.task-editor-form-error .task-editor-form-guidance {
+    color: var(--text);
+    font-size: 13px;
+}
+
 .task-editor-validation ul {
     margin: 0;
     padding-left: 20px;
