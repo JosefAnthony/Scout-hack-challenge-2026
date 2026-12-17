@@ -601,6 +601,14 @@
                     <p data-task-editor-error-message>Could not load current Wikidata data for this task.</p>
                     <button type="button" class="task-editor-retry" data-task-editor-retry>Retry</button>
                 </div>
+                <div class="task-editor-conflict" data-task-editor-conflict role="alert" hidden>
+                    <p class="task-editor-conflict-title" data-task-editor-conflict-title tabindex="-1">Wikidata item changed</p>
+                    <p class="task-editor-conflict-message" data-task-editor-conflict-message></p>
+                    <div class="task-editor-conflict-actions">
+                        <button type="button" class="btn-primary task-editor-conflict-reload" data-task-editor-conflict-reload>Reload latest information</button>
+                        <button type="button" class="task-editor-conflict-dismiss" data-task-editor-conflict-dismiss>Dismiss</button>
+                    </div>
+                </div>
                 ${renderFormScaffold(task, editorAttrId)}
             </section>`;
     }
@@ -672,6 +680,7 @@
     function syncEditorFields(editor, task) {
         const form = editorForm(editor);
         if (!form || !task) return;
+        clearConflictState(editor);
         const registration = getTaskTypeEditor(task.taskType);
         const fields = registration ? registration.form.fields : [];
         fields.forEach(field => {
@@ -948,6 +957,14 @@
         setPrerequisiteState(editor, required ? "loading" : "ready", required);
         if (!required) {
             if (options.focusFirst !== false) focusFirstEditorField(editor);
+            if (options.onReady) options.onReady(editor, task);
+            return Promise.resolve(true);
+        }
+        if (options.entity && typeof options.entity === "object") {
+            setPrerequisiteState(editor, "ready", true);
+            populateStatementSelect(editor, task, options.entity);
+            if (options.focusFirst !== false) focusFirstEditorField(editor);
+            if (options.onReady) options.onReady(editor, task);
             return Promise.resolve(true);
         }
 
@@ -1116,8 +1133,30 @@
         return "";
     }
 
-    function sendEditRequest(task, values) {
+    function readResponsePayload(response) {
+        if (typeof response.json !== "function") {
+            return Promise.resolve(null);
+        }
+        return response.json().catch(function () {
+            return null;
+        });
+    }
+
+    function isConflictResponse(response, payload) {
+        if (response && response.status === 409) return true;
+        if (!payload || typeof payload !== "object") return false;
+        return payload.conflict === true ||
+            payload.conflicted === true ||
+            payload.status === "conflict" ||
+            payload.status === "conflicted" ||
+            payload.code === "edit_conflict";
+    }
+
+    function sendEditRequest(task, values, callbacks) {
         if (!task || typeof global.fetch !== "function") return null;
+        const handlers = callbacks && typeof callbacks === "object"
+            ? callbacks
+            : {};
         try {
             const token = csrfToken();
             const headers = { "Content-Type": "application/json" };
@@ -1132,10 +1171,60 @@
                 }),
                 credentials: "same-origin",
                 keepalive: true
-            });
-            if (request && typeof request.catch === "function") {
-                request.catch(function () {});
-            }
+            })
+                .then(function (response) {
+                    return readResponsePayload(response).then(function (payload) {
+                        if (isConflictResponse(response, payload)) {
+                            const outcome = (
+                                payload && payload.status === "already_resolved"
+                                    ? "already_resolved"
+                                    : "conflict"
+                            );
+                            recordEditorOutcome(task, outcome);
+                            if (handlers.editor) {
+                                setEditorSubmitting(handlers.editor, false);
+                            }
+                            if (typeof handlers.onConflict === "function") {
+                                handlers.onConflict(payload || {});
+                            }
+                            return { ok: false, conflict: true, payload };
+                        }
+                        if (!response.ok) {
+                            recordEditorOutcome(task, "failed");
+                            if (handlers.editor) {
+                                setEditorSubmitting(handlers.editor, false);
+                            }
+                            if (typeof handlers.onError === "function") {
+                                handlers.onError(payload || {}, response.status);
+                            }
+                            return { ok: false, payload };
+                        }
+                        recordEditorOutcome(task, "succeeded");
+                        if (
+                            handlers.editor &&
+                            handlers.editor.dataset.lastSuccessMessage
+                        ) {
+                            showEditorStatus(
+                                handlers.editor.dataset.lastSuccessMessage
+                            );
+                        }
+                        if (typeof handlers.onSuccess === "function") {
+                            handlers.onSuccess(payload || {});
+                        }
+                        return { ok: true, payload };
+                    });
+                })
+                .catch(function (error) {
+                    recordEditorOutcome(task, "failed");
+                    if (handlers.editor) {
+                        setEditorSubmitting(handlers.editor, false);
+                    }
+                    if (typeof handlers.onError === "function") {
+                        handlers.onError({}, 0, error);
+                    }
+                    return { ok: false, error };
+                });
+            request.catch(function () {});
             return request;
         } catch (error) {
             return null;
@@ -1158,7 +1247,117 @@
         return recordEditorEvent(eventName, task);
     }
 
-    function commitEditorForm(editor, task) {
+    function applyTaskUpdate(task, updates) {
+        if (!updates || typeof updates !== "object") return task;
+        const latest = (
+            updates.task ||
+            updates.latestTask ||
+            updates.latest_task ||
+            updates
+        );
+        const mapped = {
+            qid: latest.qid,
+            label: latest.label,
+            country: latest.country,
+            topic: latest.topic,
+            taskType: latest.taskType !== undefined
+                ? latest.taskType
+                : latest.task_type,
+            message: latest.message,
+            action: latest.action,
+            property: latest.property,
+            wikidataUrl: latest.wikidataUrl !== undefined
+                ? latest.wikidataUrl
+                : latest.wikidata_url,
+            difficulty: latest.difficulty,
+            hint: latest.hint,
+            language: latest.language,
+            fetchedAt: latest.fetchedAt !== undefined
+                ? latest.fetchedAt
+                : latest.fetched_at
+        };
+        Object.keys(mapped).forEach(key => {
+            if (mapped[key] !== undefined) task[key] = mapped[key];
+        });
+        return task;
+    }
+
+    function hideConflictState(editor) {
+        if (!editor) return;
+        const conflict = editor.querySelector("[data-task-editor-conflict]");
+        const message = editor.querySelector("[data-task-editor-conflict-message]");
+        if (conflict) conflict.hidden = true;
+        if (message) message.textContent = "";
+    }
+
+    function clearConflictState(editor) {
+        hideConflictState(editor);
+        if (!editor) return;
+        delete editor._scoutConflictPayload;
+        delete editor._scoutConflictHandlers;
+    }
+
+    function showConflictState(editor, task, payload, handlers) {
+        if (!editor || !task) return;
+        const conflict = editor.querySelector("[data-task-editor-conflict]");
+        const message = editor.querySelector("[data-task-editor-conflict-message]");
+        const title = editor.querySelector("[data-task-editor-conflict-title]");
+        const detail = (
+            payload && typeof payload === "object"
+                ? String(payload.error || payload.message || "")
+                : ""
+        );
+        editor._scoutConflictPayload = payload || {};
+        editor._scoutConflictHandlers = handlers || {};
+        if (message) {
+            message.textContent = detail
+                ? `Wikidata changed while you were editing. ${detail} Your entered values are still here.`
+                : "Wikidata changed while you were editing. Your entered values are still here; reload the latest information before continuing.";
+        }
+        if (conflict) conflict.hidden = false;
+        if (title) title.focus({ preventScroll: true });
+    }
+
+    function dismissConflictState(editor) {
+        const handlers = editor._scoutConflictHandlers || {};
+        if (typeof handlers.onDismiss === "function") {
+            handlers.onDismiss(editor);
+        }
+        clearConflictState(editor);
+        const form = editorForm(editor);
+        const firstField = form && form.querySelector(
+            "input:not([disabled]), textarea:not([disabled]), select:not([disabled])"
+        );
+        if (firstField) firstField.focus({ preventScroll: true });
+    }
+
+    function reloadEditorFromConflict(editor, task) {
+        if (!editor || !task) return Promise.resolve(false);
+        const payload = editor._scoutConflictPayload || {};
+        const handlers = editor._scoutConflictHandlers || {};
+        hideConflictState(editor);
+        applyTaskUpdate(task, payload);
+        syncEditorFields(editor, task);
+        if (handlers.trigger) syncAccessibleLabels(editor, handlers.trigger, task);
+        if (typeof handlers.onReload === "function") {
+            handlers.onReload(task, editor, payload);
+        }
+        delete editor._scoutConflictPayload;
+        delete editor._scoutConflictHandlers;
+        showEditorStatus(
+            "Latest Wikidata information loaded. Review the form before saving."
+        );
+        return loadEditorPrerequisite(editor, task, {
+            focusFirst: false,
+            entity: (
+                payload.entity ||
+                payload.latestEntity ||
+                payload.latest_entity
+            )
+        });
+    }
+
+    function commitEditorForm(editor, task, callbacks) {
         if (!editor || !task) return false;
         if (editor.dataset.submitting === "true") return false;
         if (editor.dataset.prerequisiteState !== "ready") return false;
@@ -1188,10 +1387,15 @@
             );
             if (message) {
                 editor.dataset.lastSuccessMessage = message;
-                showEditorStatus(message);
             }
-            sendEditRequest(task, values);
-            recordEditorEvent("editor_succeeded", task);
+            const handlers = callbacks && typeof callbacks === "object"
+                ? { ...callbacks, editor }
+                : { editor };
+            if (!sendEditRequest(task, values, handlers)) {
+                setEditorSubmitting(editor, false);
+                recordEditorEvent("editor_failed", task);
+                return false;
+            }
             return true;
         } catch (error) {
             setEditorSubmitting(editor, false);
@@ -1334,6 +1538,18 @@
                 loadEditorPrerequisite(editor, task);
                 return;
             }
+            const reload = event.target.closest("[data-task-editor-conflict-reload]");
+            if (reload) {
+                event.preventDefault();
+                reloadEditorFromConflict(editor, task);
+                return;
+            }
+            const dismiss = event.target.closest("[data-task-editor-conflict-dismiss]");
+            if (dismiss) {
+                event.preventDefault();
+                dismissConflictState(editor);
+                return;
+            }
             const cancel = event.target.closest("[data-task-editor-cancel]");
             if (cancel) {
                 event.preventDefault();
@@ -1353,10 +1569,29 @@
             const form = event.target.closest("[data-task-editor-form]");
             if (!form) return;
             event.preventDefault();
-            if (!commitEditorForm(editor, task)) return;
-            syncAccessibleLabels(editor, trigger, task);
-            if (options.onSave) options.onSave(task, editor);
-            finishClose({ source: "saved" });
+            if (!commitEditorForm(editor, task, {
+                trigger,
+                onConflict: function (payload) {
+                    showConflictState(editor, task, payload, {
+                        trigger,
+                        onReload: options.onReload,
+                        onDismiss: options.onDismiss
+                    });
+                },
+                onSuccess: function (payload) {
+                    syncAccessibleLabels(editor, trigger, task);
+                    if (options.onSave) options.onSave(task, editor, payload);
+                    finishClose({ source: "saved" });
+                },
+                onError: function (payload, status) {
+                    const detail = payload && (payload.error || payload.message);
+                    showEditorStatus(
+                        detail
+                            ? `Could not save changes. ${detail}`
+                            : `Could not save changes (${status || "request failed"}).`
+                    );
+                }
+            })) return;
         });
 
         document.addEventListener("keydown", function (event) {
@@ -1402,6 +1637,10 @@
         clearFieldError,
         setEditorSubmitting,
         showEditorStatus,
+        showConflictState,
+        hideConflictState,
+        dismissConflictState,
+        reloadEditorFromConflict,
         ensureOverlay,
         isEditorDirty,
         syncEditorFields,

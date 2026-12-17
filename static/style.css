@@ -1670,6 +1670,38 @@ button.campaign-action:disabled { cursor: wait; }
 
 .task-editor-error p { margin: 0 0 8px; }
 
+.task-editor-conflict {
+    background: var(--mid-bg);
+    border: 1px solid var(--mid-text);
+    border-radius: 6px;
+    color: var(--mid-text);
+    margin: 0 0 12px;
+    padding: 12px 14px;
+}
+
+.task-editor-conflict[hidden] { display: none; }
+
+.task-editor-conflict-title {
+    font-weight: 600;
+    margin: 0 0 6px;
+}
+
+.task-editor-conflict-message {
+    margin: 0 0 10px;
+}
+
+.task-editor-conflict-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.task-editor-conflict-dismiss {
+    font-size: 13px;
+    padding: 6px 12px;
+}
+
 .task-editor-retry {
     font-size: 13px;
     padding: 5px 12px;
