@@ -15,6 +15,7 @@ configuration deliberately live outside this module.
 
 from __future__ import annotations
 
+import builtins
 import copy
 import inspect
 import re
@@ -31,9 +32,17 @@ from typing import (
 )
 
 from database.db import ensure_schema, get_connection
-from services.property_catalog import property_task_types
+from services.property_catalog import (
+    PropertyDef,
+    get_property,
+    get_topic,
+    implemented_properties,
+    is_property_implemented,
+    property_task_types,
+    validate_selection,
+)
 
-QID_PATTERN = re.compile(r"^Q\d{1,19}$")
+QID_PATTERN = re.compile(r"^Q[1-9]\d{0,18}$")
 TASK_TYPE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 LANGUAGE_CODE_PATTERN = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
 
@@ -76,6 +85,9 @@ EDIT_FIELD_ERROR_TRANSLATION_KEYS = {
     "request_invalid": "field_errors.request_invalid",
     "changes_invalid": "field_errors.changes_invalid",
     "expected_label_invalid": "field_errors.expected_label_invalid",
+    "topic_invalid": "field_errors.topic_invalid",
+    "property_invalid": "field_errors.property_invalid",
+    "task_type_not_applicable": "field_errors.task_type_not_applicable",
     "invalid_edit": "field_errors.request_invalid",
 }
 EDIT_FIELD_ERROR_CODES = frozenset(EDIT_FIELD_ERROR_TRANSLATION_KEYS)
@@ -242,21 +254,28 @@ class InlineEditRequest(Generic[ChangesT]):
     qid: str
     changes: ChangesT
     expected_label: Optional[str] = None
+    topic: Optional[str] = None
+    property: Optional[str] = None
     task_type: ClassVar[str] = ""
 
-    @property
+    @builtins.property
     def taskType(self) -> str:
         """Camel-case alias matching the API field name."""
         return self.task_type
 
     def to_edit_payload(self) -> dict[str, Any]:
         """Return the canonical payload consumed by edit services."""
-        return {
+        payload = {
             "qid": self.qid,
             "taskType": self.task_type,
             "changes": self.changes.to_dict(),
             "expectedLabel": self.expected_label,
         }
+        if self.topic is not None:
+            payload["topic"] = self.topic
+        if self.property is not None:
+            payload["property"] = self.property
+        return payload
 
     def to_dict(self) -> dict[str, Any]:
         return self.to_edit_payload()
@@ -564,6 +583,71 @@ def _validate_task_changes(
     )
 
 
+def _property_matches(requested: str, property_def: PropertyDef) -> bool:
+    candidate = requested.strip().casefold()
+    identifiers = {
+        str(property_def.property_id or "").casefold(),
+        property_def.display_label.casefold(),
+        property_def.label.casefold(),
+    }
+    identifiers.discard("")
+    return candidate in identifiers
+
+
+def _validate_requested_topic(
+    task_type: str,
+    payload: Mapping[str, Any],
+) -> Optional[str]:
+    raw_topic = payload.get("topic")
+    if raw_topic is None:
+        return None
+    if not isinstance(raw_topic, str) or not raw_topic.strip():
+        raise _shape_error("topic", "Invalid topic.", "topic_invalid")
+    topic = raw_topic.strip()
+    try:
+        validate_selection(topic, task_type)
+    except ValueError as exc:
+        message = str(exc)
+        if topic != "all" and get_topic(topic) is None:
+            raise _shape_error("topic", message, "topic_invalid") from exc
+        raise _shape_error(
+            "taskType",
+            message,
+            "task_type_not_applicable",
+        ) from exc
+    return topic
+
+
+def _validate_requested_property(
+    task_type: str,
+    payload: Mapping[str, Any],
+) -> Optional[str]:
+    raw_property = payload.get("property")
+    if raw_property is None:
+        raw_property = payload.get("propertyId")
+    if raw_property is None:
+        raw_property = payload.get("property_id")
+    if raw_property is None:
+        return None
+    if not isinstance(raw_property, str) or not raw_property.strip():
+        raise _shape_error("property", "Invalid property.", "property_invalid")
+    requested = raw_property.strip()
+    expected = get_property(task_type)
+    if expected is not None and _property_matches(requested, expected):
+        return requested
+    if any(
+        _property_matches(requested, prop)
+        for prop in implemented_properties()
+    ):
+        raise _shape_error(
+            "taskType",
+            f"Task type '{task_type}' does not apply to property "
+            f"'{requested}'.",
+            "task_type_not_applicable",
+        )
+    raise _shape_error("property", "Invalid property.", "property_invalid")
+
+
 def parse_inline_edit_request(payload: Any) -> InlineEditRequest[Any]:
     """Validate an inline-edit payload and return its typed request model."""
     if not isinstance(payload, Mapping):
@@ -589,7 +673,9 @@ def parse_inline_edit_request(payload: Any) -> InlineEditRequest[Any]:
         )
     task_type = task_type.strip()
     if (
-        task_type not in property_task_types()
+        get_property(task_type) is None
+        or not is_property_implemented(task_type)
+        or task_type not in property_task_types()
         or task_type not in REQUEST_MODEL_BY_TASK_TYPE
     ):
         raise _shape_error(
@@ -597,6 +683,9 @@ def parse_inline_edit_request(payload: Any) -> InlineEditRequest[Any]:
             "Invalid taskType.",
             "task_type_invalid",
         )
+
+    topic = _validate_requested_topic(task_type, payload)
+    requested_property = _validate_requested_property(task_type, payload)
 
     changes = payload.get("changes", {})
     if changes is None:
@@ -622,6 +711,8 @@ def parse_inline_edit_request(payload: Any) -> InlineEditRequest[Any]:
         qid=qid.strip(),
         changes=validated_changes,
         expected_label=expected_label,
+        topic=topic,
+        property=requested_property,
     )
 
 

@@ -51,6 +51,9 @@ these keys; unknown server values fall back to `field_errors.fallback_labeled`.
 | `request_invalid` | `field_errors.request_invalid` |
 | `changes_invalid` | `field_errors.changes_invalid` |
 | `expected_label_invalid` | `field_errors.expected_label_invalid` |
+| `topic_invalid` | `field_errors.topic_invalid` |
+| `property_invalid` | `field_errors.property_invalid` |
+| `task_type_not_applicable` | `field_errors.task_type_not_applicable` |
 
 The canonical backend mapping is `EDIT_FIELD_ERROR_TRANSLATION_KEYS`.
 

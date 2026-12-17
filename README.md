@@ -102,10 +102,14 @@ payload building, the `TaskEditService` interface
 wires the production `DatabaseTaskEditService` to the task cache; request
 session and feature-flag checks live in `services/edit_request_security.py`.
 Tests can inject `FakeTaskEditService` through `set_task_edit_service()` or the
-Flask `TASK_EDIT_SERVICE` config value. Set `SCOUT_INLINE_EDITING_ENABLED=0`
-to hide edit actions and reject edit writes, or `SCOUT_READ_ONLY=1` to put
-Scout in read-only mode and reject inline edit writes. Repeated Save submissions
-are guarded on the client so only one edit request is sent.
+Flask `TASK_EDIT_SERVICE` config value. Edit requests validate canonical
+Wikidata item IDs, catalog-recognized task types, and optional requested
+`topic`/`property` metadata against the property catalog's applicability rules
+before invoking the edit service or any Wikidata API. Set
+`SCOUT_INLINE_EDITING_ENABLED=0` to hide edit actions and reject edit writes, or
+`SCOUT_READ_ONLY=1` to put Scout in read-only mode and reject inline edit
+writes. Repeated Save submissions are guarded on the client so only one edit
+request is sent.
 Discovery worker cycles record structured metrics in the `discovery_metrics`
 SQLite table and as `discovery_cycle_metrics {...}` JSON log lines. Each cycle
 records `mode`, `started_at`, `finished_at`, `duration_ms`, `query_count`,

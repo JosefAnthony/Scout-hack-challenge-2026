@@ -113,6 +113,9 @@
         request_invalid: "field_errors.request_invalid",
         changes_invalid: "field_errors.changes_invalid",
         expected_label_invalid: "field_errors.expected_label_invalid",
+        topic_invalid: "field_errors.topic_invalid",
+        property_invalid: "field_errors.property_invalid",
+        task_type_not_applicable: "field_errors.task_type_not_applicable",
         invalid_edit: "field_errors.request_invalid"
     };
 
