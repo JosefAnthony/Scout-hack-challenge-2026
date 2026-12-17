@@ -1010,13 +1010,16 @@ async def _reference_prerequisite_flow(base_url):
             assert await statement_field.locator(
                 ".task-editor-field-help"
             ).inner_text() == (
-                "Select the statement that should receive the reference."
+                "Select the statement or statements that should receive the reference."
             )
             validation = reference_editor.locator(
                 "[data-task-editor-validation]"
             )
             assert await validation.get_attribute("role") == "alert"
 
+            await reference_editor.locator(
+                'input[name="referenceUrl"]'
+            ).fill("https://example.org/source")
             await statement_select.evaluate("select => { select.value = ''; }")
             await save_button.click()
             await validation.wait_for(state="visible")

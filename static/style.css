@@ -1794,6 +1794,7 @@ button.campaign-action:disabled { cursor: wait; }
     font-weight: 600;
 }
 
+.task-editor-field.is-invalid .dropdown-toggle,
 .task-editor-field.is-invalid input,
 .task-editor-field.is-invalid textarea,
 .task-editor-field.is-invalid select {

@@ -106,11 +106,17 @@
             throw error;
         }
         const text = key => String(source[key] ?? "").trim();
-        return {
+        const payload = {
             url: text(names.url),
             title: text(names.title) || null,
             retrieved: text(names.retrieved) || null
         };
+        if (Array.isArray(options.statementIds)) {
+            payload.statementIds = options.statementIds
+                .map(id => String(id ?? "").trim())
+                .filter(Boolean);
+        }
+        return payload;
     }
 
     global.ScoutReferenceEditor = {

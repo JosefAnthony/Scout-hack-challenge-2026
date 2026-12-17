@@ -209,3 +209,168 @@ def test_reference_editor_embeds_in_a_task_type_form(page):
         "title": None,
         "retrieved": None,
     }
+
+
+MIXED_P27_ENTITY = {
+    "id": "Q42",
+    "claims": {
+        "P27": [
+            {"id": "Q42$a", "mainsnak": {"datavalue": {"value": {"id": "Q1033"}}}, "references": []},
+            {"id": "Q42$b", "mainsnak": {"datavalue": {"value": {"id": "Q145"}}},
+             "references": [{"hash": "abc", "snaks": {}}]},
+            {"id": "Q42$c", "mainsnak": {"datavalue": {"value": {"id": "Q30"}}}},
+        ]
+    },
+}
+
+MISSING_REFERENCE_SETUP = """entity => {
+    const task = { qid: "Q42", label: "Example", taskType: "missing_reference",
+                   action: "Add a source." };
+    document.body.innerHTML = ScoutTaskEditor.editorMarkup(task);
+    const editor = document.querySelector("[data-task-editor]");
+    editor.hidden = false;
+    ScoutTaskEditor.setPrerequisiteState(editor, "ready", true);
+    ScoutTaskEditor.populateStatementSelect(editor, task, entity);
+    window.__task = task;
+    window.__editor = editor;
+    window.__form = editor.querySelector("[data-task-editor-form]");
+}"""
+
+
+def test_missing_reference_lists_only_unreferenced_p27_statements_with_values(page):
+    page.evaluate(MISSING_REFERENCE_SETUP, MIXED_P27_ENTITY)
+    result = page.evaluate(
+        """() => {
+            const select = window.__form.elements.statement;
+            return {
+                multiple: select.multiple,
+                options: Array.from(select.options).map(o => [o.value, o.textContent, o.selected]),
+            };
+        }"""
+    )
+    assert result["multiple"] is True
+    assert result["options"] == [
+        ["Q42$a", "Q42$a — Q1033", False],
+        ["Q42$c", "Q42$c — Q30", False],
+    ]
+
+
+def test_missing_reference_requires_at_least_one_statement(page):
+    page.evaluate(MISSING_REFERENCE_SETUP, MIXED_P27_ENTITY)
+    result = page.evaluate(
+        """() => {
+            const form = window.__form;
+            form.elements.label.value = "Example";
+            form.elements.action.value = "Add a source.";
+            form.elements.referenceUrl.value = "https://example.org/source";
+            const valid = ScoutTaskEditor.validateEditorForm(window.__editor, window.__task);
+            const error = window.__editor.querySelector('[data-field-error="statement"]').textContent;
+            return { valid, error };
+        }"""
+    )
+    assert result == {"valid": False, "error": "Select a statement to reference."}
+
+
+def test_missing_reference_preserves_selected_ids_for_reference_payload(page):
+    page.evaluate(MISSING_REFERENCE_SETUP, MIXED_P27_ENTITY)
+    result = page.evaluate(
+        """() => {
+            const form = window.__form;
+            form.elements.label.value = "Example";
+            form.elements.action.value = "Add a source.";
+            form.elements.referenceUrl.value = "https://example.org/source";
+            form.elements.referenceRetrieved.value = "2026-12-01";
+            Array.from(form.elements.statement.options).forEach(o => { o.selected = true; });
+            const valid = ScoutTaskEditor.validateEditorForm(window.__editor, window.__task);
+            const values = ScoutTaskEditor.readEditorValues(form);
+            const payload = ScoutTaskEditor.getTaskTypeEditor("missing_reference")
+                .buildPayload(window.__task, values);
+            return { valid, statement: values.statement, statementIds: payload.statementIds,
+                     reference: payload.reference };
+        }"""
+    )
+    assert result["valid"] is True
+    assert result["statement"] == ["Q42$a", "Q42$c"]
+    assert result["statementIds"] == ["Q42$a", "Q42$c"]
+    assert result["reference"] == {
+        "url": "https://example.org/source",
+        "title": None,
+        "retrieved": "2026-12-01",
+        "statementIds": ["Q42$a", "Q42$c"],
+    }
+
+
+def test_missing_reference_keeps_previous_selection_and_single_default(page):
+    page.evaluate(MISSING_REFERENCE_SETUP, MIXED_P27_ENTITY)
+    kept = page.evaluate(
+        """entity => {
+            window.__task.statementIds = ["Q42$c"];
+            ScoutTaskEditor.populateStatementSelect(window.__editor, window.__task, entity);
+            return Array.from(window.__form.elements.statement.selectedOptions).map(o => o.value);
+        }""",
+        MIXED_P27_ENTITY,
+    )
+    assert kept == ["Q42$c"]
+    single = page.evaluate(
+        """() => {
+            const entity = { claims: { P27: [
+                { id: "Q42$only", mainsnak: { datavalue: { value: { id: "Q1033" } } }, references: [] }
+            ] } };
+            window.__task.statementIds = undefined;
+            ScoutTaskEditor.populateStatementSelect(window.__editor, window.__task, entity);
+            return Array.from(window.__form.elements.statement.selectedOptions).map(o => o.value);
+        }"""
+    )
+    assert single == ["Q42$only"]
+
+
+def test_missing_reference_with_no_unreferenced_statements(page):
+    entity = {"claims": {"P27": [MIXED_P27_ENTITY["claims"]["P27"][1]]}}
+    page.evaluate(MISSING_REFERENCE_SETUP, entity)
+    result = page.evaluate(
+        """() => {
+            const select = window.__form.elements.statement;
+            return [select.disabled, Array.from(select.options).map(o => o.textContent)];
+        }"""
+    )
+    assert result == [True, ["No unreferenced statements available"]]
+
+
+def test_missing_reference_statements_use_a_checkbox_dropdown(page):
+    page.evaluate(MISSING_REFERENCE_SETUP, MIXED_P27_ENTITY)
+    result = page.evaluate(
+        """() => {
+            const editor = window.__editor;
+            const select = window.__form.elements.statement;
+            const toggle = editor.querySelector("[data-task-editor-dropdown-toggle]");
+            const menu = editor.querySelector("[data-task-editor-dropdown-menu]");
+            const summary = () => editor.querySelector("[data-task-editor-dropdown-summary]").textContent;
+            const out = { closedSummary: summary(), menuHiddenAtStart: menu.hidden };
+            toggle.click();
+            out.openAfterClick = !menu.hidden && toggle.getAttribute("aria-expanded") === "true";
+            const boxes = Array.from(menu.querySelectorAll("input[type=checkbox]"));
+            out.checkboxes = boxes.map(b => [b.value, b.nextElementSibling.textContent, b.checked]);
+            boxes[0].click();
+            out.afterOne = [summary(), Array.from(select.selectedOptions).map(o => o.value)];
+            boxes[1].click();
+            out.afterTwo = [summary(), Array.from(select.selectedOptions).map(o => o.value)];
+            boxes[0].click();
+            out.afterUncheck = Array.from(select.selectedOptions).map(o => o.value);
+            boxes[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            out.closedByEscape = menu.hidden && document.activeElement === toggle;
+            out.editorStillOpen = !editor.hidden;
+            return out;
+        }"""
+    )
+    assert result["closedSummary"] == "Select statements"
+    assert result["menuHiddenAtStart"] is True
+    assert result["openAfterClick"] is True
+    assert result["checkboxes"] == [
+        ["Q42$a", "Q42$a — Q1033", False],
+        ["Q42$c", "Q42$c — Q30", False],
+    ]
+    assert result["afterOne"] == ["Q42$a — Q1033", ["Q42$a"]]
+    assert result["afterTwo"] == ["2 statements selected", ["Q42$a", "Q42$c"]]
+    assert result["afterUncheck"] == ["Q42$c"]
+    assert result["closedByEscape"] is True
+    assert result["editorStillOpen"] is True
