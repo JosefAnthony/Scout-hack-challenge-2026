@@ -202,57 +202,43 @@
             missing_birthdate: {
                 label: "Date of birth",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors which birth date to add and that it " +
-                        "needs a reliable source."
-                    )
-                },
-                buildPayload: createTaskPayloadBuilder("missing_birthdate"),
-                successMessage: task => (
-                    `Date of birth task guidance saved for ${task.qid}.`
-                )
-            },
-            missing_genre: {
-                label: "Genre",
-                form: {
                     fields: [
                         {
-                            name: "genre",
-                            label: "Genre value",
-                            type: "text",
+                            name: "birthdate",
+                            label: "Date of birth",
+                            type: "date",
                             required: true,
-                            multiple: false,
                             help: (
-                                "Enter one genre per save (for example, " +
-                                "Afrobeats or a genre item ID such as " +
-                                "Q1234). Add additional genres in separate " +
-                                "submissions."
-                            ),
-                            requiredMessage: "Enter one genre value."
+                                "Enter only what your source supports. The " +
+                                "year is required. Add the month and day " +
+                                "only if you know them."
+                            )
                         },
                         ...createCommonTaskFields(
-                            "Tell editors which genre to add and where to " +
-                            "verify it."
+                            "Tell editors which birth date to add and that " +
+                            "it needs a reliable source."
                         )
                     ]
                 },
-                buildPayload: function buildGenrePayload(task, values) {
+                buildPayload: function buildBirthdatePayload(task, values) {
                     const basePayload = createTaskPayloadBuilder(
-                        "missing_genre"
+                        "missing_birthdate"
                     )(task, values);
-                    const genre = (
-                        typeof values.genre === "string"
-                            ? values.genre.trim()
-                            : ""
-                    );
-                    // MVP decision: one scalar genre value per submission.
+                    const api = global.ScoutWikidataTime;
+                    const result = api
+                        ? api.fromParts({
+                            year: values.year,
+                            month: values.month,
+                            day: values.day
+                        })
+                        : null;
                     return {
                         ...basePayload,
-                        genre: genre || null
+                        birthdate: result && result.ok ? result.value : null
                     };
                 },
                 successMessage: task => (
-                    `Genre task guidance saved for ${task.qid}.`
+                    `Date of birth task guidance saved for ${task.qid}.`
                 )
             },
             missing_description: {
