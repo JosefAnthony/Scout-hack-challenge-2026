@@ -65,3 +65,12 @@ def validate_inline_edit_request(payload: Any) -> dict[str, Any]:
         "taskType": task_type.strip(),
         "changes": dict(changes),
     }
+
+
+def apply_inline_edit(edit: dict[str, Any]) -> dict[str, Any]:
+    """Return the saved result for a validated inline edit."""
+    return {
+        "status": "saved",
+        "qid": edit["qid"],
+        "taskType": edit["taskType"],
+    }

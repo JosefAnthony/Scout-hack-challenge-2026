@@ -17,6 +17,7 @@ from services.campaigns import (
 )
 from services.campaign_dates import campaign_schedule_status
 from services.country_service import get_countries, resolve_country
+from services.duplicate_detection import detect_duplicate_edit
 from services.edit_analytics import EditAnalyticsError, record_edit_event
 from services.property_catalog import (
     MAX_QUERY_LIMIT,
@@ -28,6 +29,7 @@ from services.property_catalog import (
 )
 from services.sparql_builder import build_query
 from services.task_edit_service import (
+    apply_inline_edit,
     inline_edit_write_error,
     validate_inline_edit_csrf_token,
     validate_inline_edit_request,
@@ -571,11 +573,13 @@ def submit_task_edit() -> ResponseReturnValue:
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    return jsonify({
-        "status": "saved",
-        "qid": edit["qid"],
-        "taskType": edit["taskType"],
-    }), 200
+    duplicate = detect_duplicate_edit(
+        edit["qid"], edit["taskType"], edit["changes"]
+    )
+    if duplicate is not None:
+        return jsonify(duplicate), 200
+
+    return jsonify(apply_inline_edit(edit)), 200
 
 
 # ================= EDIT FUNNEL ANALYTICS =================
