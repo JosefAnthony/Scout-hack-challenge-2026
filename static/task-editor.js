@@ -547,6 +547,76 @@ const DATE_MONTH_NAMES = [
                 prerequisiteAttrs
             );
         }
+        if (field.type === "date") {
+            return renderDateField(
+                field,
+                fieldId,
+                classes,
+                prerequisiteAttrs
+            );
+        }
+        let control;
+        if (field.type === "textarea") {
+            control = (
+                `<textarea id="${fieldId}" name="${field.name}" ` +
+                `rows="${field.rows || 2}"${requiredAttrs}${describedAttrs}>` +
+                `${escapeHtml(field.value)}</textarea>`
+            );
+        } else if (field.type === "select") {
+            const statementAttrs = (
+                field.name === "statement"
+                    ? " data-task-editor-statement"
+                    : ""
+            );
+            const optionsMarkup = (
+                Array.isArray(field.options)
+                    ? field.options.map(option => {
+                        if (!option || typeof option !== "object") return "";
+                        const optionValue = escapeHtml(option.value ?? "");
+                        const optionLabel = escapeHtml(option.label ?? option.value ?? "");
+                        const selected = (
+                            String(option.value ?? "") === String(field.value ?? "")
+                                ? " selected"
+                                : ""
+                        );
+                        return (
+                            `<option value="${optionValue}"${selected}>` +
+                            `${optionLabel}</option>`
+                        );
+                    }).join("")
+                    : ""
+            );
+            control = (
+                `<select id="${fieldId}" name="${field.name}" ` +
+                `${statementAttrs.trim()}${requiredAttrs}${describedAttrs}>` +
+                `${optionsMarkup}</select>`
+            );
+        } else {
+            control = (
+                `<input id="${fieldId}" name="${field.name}" type="text" ` +
+                `value="${escapeHtml(field.value)}"${requiredAttrs}` +
+                `${describedAttrs}>`
+            );
+        }
+        const help = field.help
+            ? `<p class="task-editor-field-help" id="${helpId}">` +
+              `${escapeHtml(field.help)}</p>`
+            : "";
+        return `
+            <div class="${classes.join(" ")}" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
+                ${control}
+                ${help}
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
+    }        
+    return renderLanguageField(
+                field,
+                fieldId,
+                classes,
+                prerequisiteAttrs
+            );
+        }
         let control;
         if (field.type === "textarea") {
             control = (
