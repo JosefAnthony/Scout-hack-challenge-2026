@@ -612,14 +612,62 @@ def test_track_visit_rejects_invalid_qids(client):
 
     assert get_visit_map("Example") == {}
 
+def test_verify_task_allows_still_open_gap(client, monkeypatch):
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        lambda qids, languages="en": {"Q42": {"claims": {}}},
+    )
 
+    res = client.post(
+        "/api/tasks/verify",
+        json={"qid": "Q42", "taskType": "missing_birthdate"},
+    )
+
+    assert res.status_code == 200
+    assert res.get_json()["status"] == "still_open"
+
+
+def test_verify_task_blocks_already_resolved_gap(client, monkeypatch):
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        lambda qids, languages="en": {
+            "Q42": {"claims": {"P569": [{"mainsnak": {}}]}}
+        },
+    )
+
+    res = client.post(
+        "/api/tasks/verify",
+        json={"qid": "Q42", "taskType": "missing_birthdate"},
+    )
+
+    assert res.status_code == 200
+    assert res.get_json()["status"] == "already_resolved"
+
+
+def test_verify_task_fails_closed_when_wikidata_is_unavailable(
+    client, monkeypatch
+):
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("Wikidata unavailable")
+
+    monkeypatch.setattr(tasks_routes, "get_entities", unavailable)
+
+    res = client.post(
+        "/api/tasks/verify",
+        json={"qid": "Q42", "taskType": "missing_birthdate"},
+    )
+
+    assert res.status_code == 503
+    assert res.get_json()["status"] == "verification_unavailable"
 def test_signed_in_home_page_enables_visit_tracking(client):
     sign_in(client)
 
     html = client.get("/").get_data(as_text=True)
 
     assert 'data-track-visits="true"' in html
-    assert "/static/visit-tracking.js?v=1" in html
+    assert "/static/visit-tracking.js?v=2" in html
     assert 'data-scout-qid="${esc(task.qid)}"' in html
 
 

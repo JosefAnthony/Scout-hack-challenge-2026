@@ -4,7 +4,12 @@ from flask import Blueprint, jsonify, request, session
 
 from services.campaigns import get_campaigns
 from services.country_service import get_countries, resolve_country
-from services.property_catalog import resolve_label_language, validate_selection
+from services.property_catalog import (
+    gap_language,
+    is_property_implemented,
+    resolve_label_language,
+    validate_selection,
+)
 from services.sparql_builder import QUERY_LIMIT, build_query
 from services.task_types import build_tasks
 from services.cache_service import (
@@ -16,10 +21,14 @@ from services.cache_service import (
     mark_resolved,
     queue_refresh,
 )
-from services.validation_service import filter_open_tasks, localize_labels
+from services.validation_service import (
+    filter_open_tasks,
+    gap_is_open,
+    localize_labels,
+)
 from services.visit_service import record_visit
 from utils.fetcher import FetchError, run_query
-
+from utils.wikidata_api import get_entities
 logger = logging.getLogger(__name__)
 
 task_routes = Blueprint('tasks', __name__)
@@ -292,7 +301,71 @@ def track_visit():
         return jsonify({"error": "Could not record visit"}), 500
 
     return '', 204
+# ================= VERIFY TASK BEFORE OPENING WIKIDATA =================
+@task_routes.route('/verify', methods=['POST'])
+def verify_task():
+    payload = request.get_json(silent=True)
 
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Invalid request"}), 400
+
+    qid = payload.get("qid")
+    task_type = payload.get("taskType")
+    raw_language = payload.get("gapLanguage")
+
+    if (
+        not isinstance(qid, str)
+        or not qid.startswith('Q')
+        or not qid[1:].isdigit()
+        or len(qid) > 20
+    ):
+        return jsonify({"error": "Invalid qid"}), 400
+
+    if not isinstance(task_type, str) or not is_property_implemented(task_type):
+        return jsonify({"error": "Invalid or unsupported task type"}), 400
+
+    language = None
+
+    if task_type == "missing_description":
+        if not isinstance(raw_language, str) or not raw_language:
+            return jsonify({"error": "Missing description language"}), 400
+
+        language = gap_language(task_type, raw_language)
+
+        if language != raw_language:
+            return jsonify({"error": "Invalid description language"}), 400
+    elif raw_language not in (None, ""):
+        return jsonify({"error": "Unexpected gap language"}), 400
+
+    try:
+        entities = get_entities([qid], languages=language or "en")
+        entity = entities.get(qid)
+
+        if not entity:
+            return jsonify({
+                "status": "verification_unavailable",
+                "message": "The Wikidata item could not be verified.",
+            }), 503
+
+        task = {"qid": qid, "taskType": task_type}
+
+        if not gap_is_open(task, entity, language):
+            return jsonify({
+                "status": "already_resolved",
+                "message": "This task appears to have already been completed.",
+            })
+
+        return jsonify({
+            "status": "still_open",
+            "message": "The task is still open.",
+        })
+
+    except Exception:
+        logger.exception("Could not verify Scout task against Wikidata")
+        return jsonify({
+            "status": "verification_unavailable",
+            "message": "Scout could not verify this task. Please try again.",
+        }), 503
 
 # ================= LIST CAMPAIGNS =================
 @task_routes.route('/campaigns', methods=['GET'])
