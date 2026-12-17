@@ -38,6 +38,14 @@ MAX_CAMPAIGN_TASK_PREVIEW = 5
 logger = logging.getLogger(__name__)
 
 
+class CampaignFieldError(ValueError):
+    """A validation error tied to one campaign form field."""
+
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
 def search_tasks(resolved_country, topic, task_type, limit):
     """Call the shared task engine through one replaceable service seam."""
     return task_search.search_tasks(resolved_country, topic, task_type, limit)
@@ -570,14 +578,14 @@ def get_campaign_country_label(value):
 def validate_campaign_update(values):
     cleaned = {}
     for field, max_length in CAMPAIGN_TEXT_FIELD_LIMITS.items():
+        label = field.replace('_', ' ').capitalize()
         value = values.get(field)
         if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{field.replace('_', ' ').capitalize()} is required.")
+            raise CampaignFieldError(field, f"{label} is required.")
         value = value.strip()
         if len(value) > max_length:
-            raise ValueError(
-                f"{field.replace('_', ' ').capitalize()} must be "
-                f"{max_length} characters or fewer."
+            raise CampaignFieldError(
+                field, f"{label} must be {max_length} characters or fewer."
             )
         cleaned[field] = value
 

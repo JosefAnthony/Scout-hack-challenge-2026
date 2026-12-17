@@ -32,10 +32,12 @@
     <form class="campaign-edit-form" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label>Campaign name
-            <input name="name" type="text" maxlength="120" required value="{{ values.name }}">
+            <input name="name" type="text" maxlength="120" required value="{{ values.name }}"{% if error_field == 'name' %} aria-invalid="true" aria-describedby="campaign-name-error"{% endif %}>
+            {% if error_field == 'name' %}<small id="campaign-name-error" class="campaign-edit-error">{{ error }}</small>{% endif %}
         </label>
         <label>Description
-            <textarea name="description" rows="4" maxlength="1000" required>{{ values.description }}</textarea>
+            <textarea name="description" rows="4" maxlength="1000" required{% if error_field == 'description' %} aria-invalid="true" aria-describedby="campaign-description-error"{% endif %}>{{ values.description }}</textarea>
+            {% if error_field == 'description' %}<small id="campaign-description-error" class="campaign-edit-error">{{ error }}</small>{% endif %}
         </label>
         <div class="campaign-edit-grid">
             <label>Country or region
