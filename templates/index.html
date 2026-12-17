@@ -512,20 +512,25 @@ document.getElementById("retryBtn").addEventListener("click", function () {
     }, "Retrying");
 });
 
+function finderSearchParams(filters, live) {
+    const { country, topic, type, difficulty, sort } = filters;
+    const params = new URLSearchParams({
+        country,
+        topic,
+        type,
+        meta: "1",
+        limit: String(BATCH_SIZE)
+    });
+    if (difficulty) params.set("difficulty", difficulty);
+    if (sort) params.set("sort", sort);
+    if (live) params.set("live", "1");
+    return params;
+}
+
 function fetchFormTasks(live, opts = {}) {
     if (!opts.auto) discoveryPollCount = 0;
     const context = formContext();
-    const url = ScoutResultsRefresh.buildRefreshUrl(
-        ScoutResultsRefresh.captureState({
-            filters: finderFilters(),
-            cursorHistory: [null],
-            paging: {},
-            currentPage: 0,
-            context,
-            live,
-            limit: BATCH_SIZE
-        })
-    );
+    const url = `/api/tasks/?${finderSearchParams(finderFilters(), live)}`;
     return fetchUrl(url, {
         live,
         mode: "form",
@@ -637,7 +642,10 @@ function updateResultsChrome() {
         : `${currentTasks.length} task${currentTasks.length === 1 ? "" : "s"}`;
 
     const pagination = document.getElementById("pagination");
-    pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
+    pagination.hidden = (
+        !currentTasks.length ||
+        (cursorHistory.length <= 1 && !paging.nextCursor)
+    );
     document.getElementById("previousPageBtn").disabled = cursorHistory.length <= 1;
     document.getElementById("nextPageBtn").disabled = !paging.nextCursor;
     document.getElementById("pageStatus").textContent = `Batch ${cursorHistory.length}`;
@@ -1025,9 +1033,11 @@ async function refreshFilteredResults(options = {}) {
         paging,
         currentPage,
         context: (
-            lastRequest && typeof lastRequest.context === "string"
+            lastRequest &&
+            typeof lastRequest.context === "string" &&
+            lastRequest.context
                 ? lastRequest.context
-                : document.getElementById("resultsContext").textContent
+                : document.getElementById("resultsContext").textContent || ""
         ),
         live: Boolean(lastRequest && lastRequest.live),
         limit: BATCH_SIZE
@@ -1299,7 +1309,10 @@ async function fetchPageAtCursor(cursor, pushHistory) {
     const data = await response.json();
     if (!response.ok || data.error) throw new Error(data.error || response.status);
 
-    currentTasks = data.tasks || [];
+    currentTasks = ScoutResultsRefresh.applyUpdatedTasks(
+        data.tasks || [],
+        Array.from(localTaskOverrides.values())
+    );
     paging.total = data.total ?? currentTasks.length;
     paging.cursor = data.cursor ?? null;
     paging.nextCursor = data.nextCursor ?? null;

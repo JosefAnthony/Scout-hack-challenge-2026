@@ -36,13 +36,17 @@
                 ? { ...input.paging }
                 : {}
         );
-        const limit = Number(input.limit);
+        const limit = Number(
+            input.limit !== undefined && input.limit !== null
+                ? input.limit
+                : (input.paging && input.paging.limit)
+        );
         return {
             filters,
             cursorHistory,
             currentCursor,
             currentPage: Number.isInteger(input.currentPage)
-                ? input.currentPage
+                ? Math.max(0, input.currentPage)
                 : 0,
             paging,
             context: typeof input.context === "string" ? input.context : "",
