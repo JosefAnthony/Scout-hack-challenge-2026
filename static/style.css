@@ -2635,3 +2635,9 @@ button.campaign-action:disabled { cursor: wait; }
 .task-detail-editor-mount .task-editor {
     margin-top: 18px;
 }
+
+/* Form controls need at least 3:1 boundary contrast (WCAG 1.4.11). */
+.date-filter-form input[type="date"],
+.preferences-form select {
+    border: 1px solid #857966;
+}

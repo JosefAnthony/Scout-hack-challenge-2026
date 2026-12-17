@@ -13,6 +13,7 @@
     <script src="/static/task-labels.js?v=2" data-fallback-title="{{ t('scout-label-fallback') }}" data-gap-title="{{ t('scout-gap-language') }}"></script>
 </head>
 <body data-campaign-id="{{ campaign.id }}"{% if current_user %} data-track-visits="true"{% endif %}>
+    <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="site-header">
     <div class="inner">
         <a class="brand" href="/">Scout</a>
@@ -28,7 +29,7 @@
     </div>
 </header>
 
-<main>
+<main id="main-content" tabindex="-1">
     <nav class="campaign-breadcrumb" aria-label="Breadcrumb">
         <a href="/campaigns">All campaigns</a>
         <span aria-hidden="true">/</span>

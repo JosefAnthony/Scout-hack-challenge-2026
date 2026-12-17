@@ -408,3 +408,16 @@ def test_current_path_returns_full_path_with_query(client):
     response = client.get("/campaigns?status=published&search=test")
 
     assert response.status_code == 200
+@pytest.mark.parametrize("path", ["/", "/auth/help", "/campaigns", "/contributions"])
+def test_signed_in_pages_have_accessible_navigation(temp_db, path):
+    import app as flask_app
+
+    flask_app.app.config["TESTING"] = True
+    with flask_app.app.test_client() as client:
+        with client.session_transaction() as session:
+            session["user"] = {"username": "Ada", "editcount": 3}
+        body = client.get(path).get_data(as_text=True)
+
+    assert 'class="skip-link" href="#main-content"' in body
+    assert 'id="main-content" tabindex="-1"' in body
+    assert '<span class="sr-only">, Your Wikidata user page</span>' in body

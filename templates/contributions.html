@@ -8,9 +8,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=14">
+    <link rel="stylesheet" href="/static/style.css?v=17">
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to content</a>
 <header class="site-header">
     <div class="inner">
         <a class="brand" href="/">Scout</a>
@@ -26,7 +27,7 @@
     </div>
 </header>
 
-<main>
+<main id="main-content" tabindex="-1">
     <div class="page-intro page-intro--left">
         <p class="eyebrow">Your activity</p>
         <h1>Contributions</h1>
@@ -100,7 +101,7 @@
     {% if error %}
     <div class="state" role="alert">
         <p>{{ error }}</p>
-        <p><a class="browse-link" href="{{ full_url }}" target="_blank" rel="noopener">Open Wikidata history ↗</a></p>
+        <p><a class="browse-link" href="{{ full_url }}" target="_blank" rel="noopener">Open Wikidata history <span aria-hidden="true">↗</span></a></p>
         {% if retry_cursor %}
         <p><a class="browse-link" href="{{ url_for('contributions.contributions', cursor=retry_cursor, start_date=start_date or None, end_date=end_date or None) }}">Retry this page</a></p>
         {% endif %}
@@ -111,7 +112,7 @@
             <h2 id="recent-contributions-heading">Recent edits</h2>
             <span class="task-count">{{ contributions|length }} shown</span>
             <div class="toolbar-actions">
-                <a class="browse-link" href="{{ full_url }}" target="_blank" rel="noopener">Full history on Wikidata ↗</a>
+                <a class="browse-link" href="{{ full_url }}" target="_blank" rel="noopener">Full history on Wikidata <span aria-hidden="true">↗</span></a>
                 <a class="btn-primary" href="{{ url_for('contributions.export_contributions', start_date=start_date or None, end_date=end_date or None) }}">Export CSV</a>
             </div>
         </div>
@@ -131,7 +132,7 @@
                     {{ item.timestamp }}{% if item.comment %} · {{ item.comment }}{% endif %}
                 </p>
                 <p class="contribution-links">
-                    <a href="{{ item.diff_url }}" target="_blank" rel="noopener">View diff ↗</a>
+                    <a href="{{ item.diff_url }}" target="_blank" rel="noopener">View diff<span class="sr-only"> for {{ item.title }}, {{ item.timestamp }}</span> <span aria-hidden="true">↗</span></a></a>
                 </p>
             </li>
             {% endfor %}
@@ -170,7 +171,7 @@
     </nav>
     {% endif %}
 
-    <p class="contribution-back"><a href="/">← Back to task finder</a></p>
+    <p class="contribution-back"><a href="/"><span aria-hidden="true">←</span> Back to task finder</a></p>
 </main>
 
 <footer class="site-footer">

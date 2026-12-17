@@ -13,6 +13,7 @@
     <script src="/static/visit-tracking.js?v=1" defer></script>
 </head>
 <body{% if current_user %} data-track-visits="true"{% endif %} data-inline-editing-enabled="{{ 'true' if inline_editing_available else 'false' }}">
+<a class="skip-link" href="#main-content">Skip to content</a>
 <header class="site-header">
     <div class="inner">
         <a class="brand" href="/">Scout</a>
@@ -28,7 +29,7 @@
     </div>
 </header>
 
-<main class="task-detail-page">
+<main id="main-content" tabindex="-1" class="task-detail-page">
     <nav class="campaign-breadcrumb" aria-label="{{ t('scout-task-detail-breadcrumb-label') }}">
         <a href="/">{{ t('scout-nav-finder') }}</a>
         <span aria-hidden="true">/</span>
