@@ -1837,6 +1837,29 @@ button.campaign-action:disabled { cursor: wait; }
     padding: 6px 12px;
 }
 
+@media (max-width: 640px) {
+    .task-editor { padding: 12px; }
+
+    .task-editor input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+    .task-editor select,
+    .task-editor textarea {
+        font-size: 16px;
+        max-width: 100%;
+        min-height: 44px;
+    }
+
+    .task-editor-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .task-editor-actions button {
+        justify-content: center;
+        min-height: 44px;
+        width: 100%;
+    }
+}
+
 .task-discard-overlay {
     align-items: center;
     background: rgb(33 27 20 / 45%);
