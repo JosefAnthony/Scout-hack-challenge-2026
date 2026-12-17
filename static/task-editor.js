@@ -202,57 +202,43 @@
             missing_birthdate: {
                 label: "Date of birth",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors which birth date to add and that it " +
-                        "needs a reliable source."
-                    )
-                },
-                buildPayload: createTaskPayloadBuilder("missing_birthdate"),
-                successMessage: task => (
-                    `Date of birth task guidance saved for ${task.qid}.`
-                )
-            },
-            missing_genre: {
-                label: "Genre",
-                form: {
                     fields: [
                         {
-                            name: "genre",
-                            label: "Genre value",
-                            type: "text",
+                            name: "birthdate",
+                            label: "Date of birth",
+                            type: "date",
                             required: true,
-                            multiple: false,
                             help: (
-                                "Enter one genre per save (for example, " +
-                                "Afrobeats or a genre item ID such as " +
-                                "Q1234). Add additional genres in separate " +
-                                "submissions."
-                            ),
-                            requiredMessage: "Enter one genre value."
+                                "Enter only what your source supports. The " +
+                                "year is required. Add the month and day " +
+                                "only if you know them."
+                            )
                         },
                         ...createCommonTaskFields(
-                            "Tell editors which genre to add and where to " +
-                            "verify it."
+                            "Tell editors which birth date to add and that " +
+                            "it needs a reliable source."
                         )
                     ]
                 },
-                buildPayload: function buildGenrePayload(task, values) {
+                buildPayload: function buildBirthdatePayload(task, values) {
                     const basePayload = createTaskPayloadBuilder(
-                        "missing_genre"
+                        "missing_birthdate"
                     )(task, values);
-                    const genre = (
-                        typeof values.genre === "string"
-                            ? values.genre.trim()
-                            : ""
-                    );
-                    // MVP decision: one scalar genre value per submission.
+                    const api = global.ScoutWikidataTime;
+                    const result = api
+                        ? api.fromParts({
+                            year: values.year,
+                            month: values.month,
+                            day: values.day
+                        })
+                        : null;
                     return {
                         ...basePayload,
-                        genre: genre || null
+                        birthdate: result && result.ok ? result.value : null
                     };
                 },
                 successMessage: task => (
-                    `Genre task guidance saved for ${task.qid}.`
+                    `Date of birth task guidance saved for ${task.qid}.`
                 )
             },
             missing_description: {
@@ -440,7 +426,84 @@
                 ${help}
             </div>`;
     }
+const DATE_MONTH_NAMES = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    ];
 
+    function readDateField(wrapper) {
+        const api = global.ScoutWikidataTime;
+        if (!api) {
+            return { ok: false, message: "Date entry is not available." };
+        }
+        const read = name => {
+            const input = wrapper.querySelector(`[name="${name}"]`);
+            return input ? input.value : "";
+        };
+        return api.fromParts({
+            year: read("year"),
+            month: read("month"),
+            day: read("day")
+        });
+    }
+
+    function refreshDateField(control) {
+        if (!control || !control.closest) return;
+        const wrapper = control.closest(".task-editor-date-field");
+        if (!wrapper) return;
+        const result = readDateField(wrapper);
+        const time = wrapper.querySelector('[name="dateTime"]');
+        const precision = wrapper.querySelector('[name="datePrecision"]');
+        const note = wrapper.querySelector(
+            "[data-task-editor-date-precision]"
+        );
+        if (time) time.value = result.ok ? result.value.time : "";
+        if (precision) {
+            precision.value = result.ok ? String(result.value.precision) : "";
+        }
+        if (note) note.textContent = result.ok ? result.summary : "";
+    }
+
+    function renderDateField(field, fieldId, classes, prerequisiteAttrs) {
+        const helpId = `${fieldId}-help`;
+        const precisionId = `${fieldId}-precision`;
+        const errorId = `${fieldId}-error`;
+        const monthOptions = DATE_MONTH_NAMES.map((name, index) =>
+            `<option value="${index + 1}">${escapeHtml(name)}</option>`
+        ).join("");
+        const help = field.help
+            ? `<p class="task-editor-field-help" id="${helpId}">` +
+              `${escapeHtml(field.help)}</p>`
+            : "";
+        return `
+            <div class="${classes.join(" ")} task-editor-date-field" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <fieldset class="task-editor-date" aria-describedby="${helpId} ${precisionId} ${errorId}">
+                    <legend>${escapeHtml(field.label)} <span class="task-editor-required" aria-hidden="true">*</span><span class="sr-only"> (year required)</span></legend>
+                    <div class="task-editor-date-parts">
+                        <div>
+                            <label for="${fieldId}-year">Year</label>
+                            <input id="${fieldId}-year" name="year" type="text" inputmode="numeric" maxlength="4" autocomplete="off" required aria-required="true">
+                        </div>
+                        <div>
+                            <label for="${fieldId}-month">Month (optional)</label>
+                            <select id="${fieldId}-month" name="month">
+                                <option value="">Not known</option>
+                                ${monthOptions}
+                            </select>
+                        </div>
+                        <div>
+                            <label for="${fieldId}-day">Day (optional)</label>
+                            <input id="${fieldId}-day" name="day" type="text" inputmode="numeric" maxlength="2" autocomplete="off">
+                        </div>
+                    </div>
+                    <input type="hidden" name="dateTime" value="">
+                    <input type="hidden" name="datePrecision" value="">
+                </fieldset>
+                ${help}
+                <p class="task-editor-date-precision" id="${precisionId}" data-task-editor-date-precision aria-live="polite"></p>
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
+            }
     function renderFormField(field, editorAttrId) {
         const fieldId = `${editorAttrId}-${field.name}`;
         const helpId = field.help ? `${fieldId}-help` : "";
@@ -464,6 +527,76 @@
             : "";
         if (field.type === "language") {
             return renderLanguageField(
+                field,
+                fieldId,
+                classes,
+                prerequisiteAttrs
+            );
+        }
+        if (field.type === "date") {
+            return renderDateField(
+                field,
+                fieldId,
+                classes,
+                prerequisiteAttrs
+            );
+        }
+        let control;
+        if (field.type === "textarea") {
+            control = (
+                `<textarea id="${fieldId}" name="${field.name}" ` +
+                `rows="${field.rows || 2}"${requiredAttrs}${describedAttrs}>` +
+                `${escapeHtml(field.value)}</textarea>`
+            );
+        } else if (field.type === "select") {
+            const statementAttrs = (
+                field.name === "statement"
+                    ? " data-task-editor-statement"
+                    : ""
+            );
+            const optionsMarkup = (
+                Array.isArray(field.options)
+                    ? field.options.map(option => {
+                        if (!option || typeof option !== "object") return "";
+                        const optionValue = escapeHtml(option.value ?? "");
+                        const optionLabel = escapeHtml(option.label ?? option.value ?? "");
+                        const selected = (
+                            String(option.value ?? "") === String(field.value ?? "")
+                                ? " selected"
+                                : ""
+                        );
+                        return (
+                            `<option value="${optionValue}"${selected}>` +
+                            `${optionLabel}</option>`
+                        );
+                    }).join("")
+                    : ""
+            );
+            control = (
+                `<select id="${fieldId}" name="${field.name}" ` +
+                `${statementAttrs.trim()}${requiredAttrs}${describedAttrs}>` +
+                `${optionsMarkup}</select>`
+            );
+        } else {
+            control = (
+                `<input id="${fieldId}" name="${field.name}" type="text" ` +
+                `value="${escapeHtml(field.value)}"${requiredAttrs}` +
+                `${describedAttrs}>`
+            );
+        }
+        const help = field.help
+            ? `<p class="task-editor-field-help" id="${helpId}">` +
+              `${escapeHtml(field.help)}</p>`
+            : "";
+        return `
+            <div class="${classes.join(" ")}" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
+                ${control}
+                ${help}
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
+    }        
+    return renderLanguageField(
                 field,
                 fieldId,
                 classes,
@@ -730,7 +863,7 @@
         }
     }
 
-    function validateEditorForm(editor, task) {
+  function validateEditorForm(editor, task) {
         clearEditorValidation(editor);
         const form = editorForm(editor);
         if (!form) return false;
@@ -739,6 +872,18 @@
         });
         const messages = [];
         fields.forEach(field => {
+            if (field.type === "date") {
+                const wrapper = editor.querySelector(
+                    `[data-task-editor-field="${field.name}"]`
+                );
+                if (!wrapper) return;
+                const result = readDateField(wrapper);
+                if (!result.ok) {
+                    setFieldValidationError(editor, field, result.message);
+                    messages.push(result.message);
+                }
+                return;
+            }
             if (!field.required) return;
             const control = form.elements[field.name];
             if (!control) return;
@@ -769,7 +914,6 @@
         }
         return false;
     }
-
     function setEditorSubmitting(editor, submitting) {
         const value = submitting ? "true" : "false";
         editor.dataset.submitting = value;
@@ -1341,14 +1485,15 @@
             }
         });
 
-        container.addEventListener("input", function (event) {
+       container.addEventListener("input", function (event) {
             clearFieldError(event.target);
+            refreshDateField(event.target);
         });
 
         container.addEventListener("change", function (event) {
             clearFieldError(event.target);
+            refreshDateField(event.target);
         });
-
         container.addEventListener("submit", function (event) {
             const form = event.target.closest("[data-task-editor-form]");
             if (!form) return;

@@ -1,0 +1,156 @@
+(function (root, factory) {
+    "use strict";
+    const api = factory();
+    if (typeof module === "object" && module.exports) {
+        module.exports = api;
+    }
+    if (root) {
+        root.ScoutWikidataTime = api;
+    }
+})(typeof window !== "undefined" ? window : null, function () {
+    "use strict";
+
+    // Wikidata time precision values.
+    const PRECISION = Object.freeze({ YEAR: 9, MONTH: 10, DAY: 11 });
+    const PRECISION_NAMES = Object.freeze({ 9: "year", 10: "month", 11: "day" });
+    const CALENDAR_MODEL = "http://www.wikidata.org/entity/Q1985727";
+    // Wikidata uses the Julian calendar for older dates, so earlier years
+    // are not accepted here rather than saved with the wrong calendar.
+    const MIN_YEAR = 1583;
+    const MONTH_NAMES = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    ];
+
+    function clean(value) {
+        if (value === null || value === undefined) return "";
+        return String(value).trim();
+    }
+
+    function pad(number, length) {
+        return String(number).padStart(length, "0");
+    }
+
+    function fail(code, message) {
+        return { ok: false, code: code, message: message };
+    }
+
+    function fromParts(parts, options) {
+        const source = parts || {};
+        const now = (options && options.now) || new Date();
+        const nowYear = now.getUTCFullYear();
+        const nowMonth = now.getUTCMonth() + 1;
+        const nowDay = now.getUTCDate();
+        const year = clean(source.year);
+        const month = clean(source.month);
+        const day = clean(source.day);
+
+        if (!year) {
+            return fail("year-required", "Enter the year.");
+        }
+        if (!/^\d{4}$/.test(year)) {
+            return fail(
+                "year-invalid",
+                "Enter the year as four digits, for example 1985."
+            );
+        }
+        const yearNumber = Number(year);
+        if (yearNumber < MIN_YEAR) {
+            return fail(
+                "year-range",
+                `Years before ${MIN_YEAR} are not supported here.`
+            );
+        }
+        if (yearNumber > nowYear) {
+            return fail("future-date", "The date cannot be in the future.");
+        }
+        if (!month && day) {
+            return fail(
+                "day-without-month",
+                "Choose a month before entering a day."
+            );
+        }
+
+        let monthNumber = null;
+        if (month) {
+            if (
+                !/^\d{1,2}$/.test(month) ||
+                Number(month) < 1 ||
+                Number(month) > 12
+            ) {
+                return fail("month-invalid", "Choose a month from 1 to 12.");
+            }
+            monthNumber = Number(month);
+        }
+
+        let dayNumber = null;
+        if (day) {
+            if (!/^\d{1,2}$/.test(day)) {
+                return fail("day-invalid", "Enter the day as a number.");
+            }
+            dayNumber = Number(day);
+            const daysInMonth = new Date(
+                Date.UTC(yearNumber, monthNumber, 0)
+            ).getUTCDate();
+            if (dayNumber < 1 || dayNumber > daysInMonth) {
+                return fail(
+                    "day-invalid",
+                    `${MONTH_NAMES[monthNumber - 1]} ${yearNumber} has ` +
+                    `${daysInMonth} days.`
+                );
+            }
+        }
+
+        if (
+            yearNumber === nowYear &&
+            monthNumber !== null &&
+            monthNumber > nowMonth
+        ) {
+            return fail("future-date", "The date cannot be in the future.");
+        }
+        if (
+            yearNumber === nowYear &&
+            monthNumber === nowMonth &&
+            dayNumber !== null &&
+            dayNumber > nowDay
+        ) {
+            return fail("future-date", "The date cannot be in the future.");
+        }
+
+        let precision = PRECISION.YEAR;
+        let summary = `year precision (${yearNumber}). ` +
+            "The month and day will not be recorded.";
+        if (monthNumber !== null) {
+            precision = PRECISION.MONTH;
+            summary = `month precision (${MONTH_NAMES[monthNumber - 1]} ` +
+                `${yearNumber}). The day will not be recorded.`;
+        }
+        if (dayNumber !== null) {
+            precision = PRECISION.DAY;
+            summary = `day precision (${dayNumber} ` +
+                `${MONTH_NAMES[monthNumber - 1]} ${yearNumber}).`;
+        }
+
+        return {
+            ok: true,
+            value: {
+                time: `+${pad(yearNumber, 4)}-${pad(monthNumber || 0, 2)}-` +
+                    `${pad(dayNumber || 0, 2)}T00:00:00Z`,
+                timezone: 0,
+                before: 0,
+                after: 0,
+                precision: precision,
+                calendarmodel: CALENDAR_MODEL
+            },
+            precisionName: PRECISION_NAMES[precision],
+            summary: `This will be saved with ${summary}`
+        };
+    }
+
+    return {
+        PRECISION: PRECISION,
+        CALENDAR_MODEL: CALENDAR_MODEL,
+        MIN_YEAR: MIN_YEAR,
+        fromParts: fromParts
+    };
+});
