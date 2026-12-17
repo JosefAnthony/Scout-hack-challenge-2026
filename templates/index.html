@@ -192,6 +192,7 @@
     </div>
 </footer>
 
+<script src="/static/edit-request.js"></script>
 <script src="/static/edit-analytics.js"></script>
 <script src="/static/task-editor.js"></script>
 <script>
@@ -1170,13 +1171,13 @@ function openTaskEditor(trigger, options = {}) {
     ScoutTaskEditor.loadEditorPrerequisite(editor, task);
 }
 
-function saveTaskEditor(form) {
+async function saveTaskEditor(form) {
     const editor = form.closest("[data-task-editor]");
     const trigger = taskEditorTrigger(editor);
     if (!editor || !trigger) return;
     const task = taskFromTrigger(trigger);
     if (!task) return;
-    if (!ScoutTaskEditor.commitEditorForm(editor, task)) return;
+    if (!(await ScoutTaskEditor.commitEditorForm(editor, task))) return;
 
     const card = editor.closest("li");
     if (card) {
