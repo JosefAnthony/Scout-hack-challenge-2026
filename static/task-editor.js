@@ -185,6 +185,13 @@
         ];
     }
 
+    function selectedStatementIds(value) {
+        const list = Array.isArray(value) ? value : [value];
+        return list
+            .map(item => String(item ?? "").trim())
+            .filter(Boolean);
+    }
+
     function createTaskPayloadBuilder(taskType) {
         return function buildPayload(task, values) {
             return {
@@ -302,16 +309,22 @@
                             name: "statement",
                             label: "Statement to reference",
                             type: "select",
+                            multiple: true,
                             required: true,
                             prerequisite: true,
                             help: (
-                                "Select the statement that should receive " +
-                                "the reference."
+                                "Select the statement or statements that " +
+                                "should receive the reference."
                             ),
                             requiredMessage: (
                                 "Select a statement to reference."
                             )
                         },
+                        ...(
+                            global.ScoutReferenceEditor
+                                ? global.ScoutReferenceEditor.referenceFields()
+                                : []
+                        ),
                         ...createCommonTaskFields(
                             "Tell editors which source should support the " +
                             "selected statement."
@@ -319,13 +332,23 @@
                     ]
                 },
                 buildPayload: function buildReferencePayload(task, values) {
-                    return {
+                    const statementIds = selectedStatementIds(values.statement);
+                    const payload = {
                         ...createTaskPayloadBuilder("missing_reference")(
                             task,
                             values
                         ),
-                        statementId: values.statement || null
+                        statementIds
                     };
+                    if (global.ScoutReferenceEditor) {
+                        payload.reference = (
+                            global.ScoutReferenceEditor.buildReferencePayload(
+                                values,
+                                { statementIds }
+                            )
+                        );
+                    }
+                    return payload;
                 },
                 successMessage: task => (
                     `Reference task guidance saved for ${task.qid}.`
@@ -382,9 +405,9 @@
                     value = taskLanguageCode(task);
                 } else if (
                     field.name === "statement" &&
-                    task.statementId !== undefined
+                    task.statementIds !== undefined
                 ) {
-                    value = task.statementId || "";
+                    value = selectedStatementIds(task.statementIds).join(" ");
                 } else if (task[field.name] !== undefined) {
                     value = task[field.name] || "";
                 }
@@ -439,6 +462,142 @@
                 </div>
                 ${help}
             </div>`;
+    }
+
+    function checkboxDropdownMarkup(fieldId) {
+        return (
+            `<div class="dropdown-checkboxes task-editor-dropdown" data-task-editor-dropdown>` +
+            `<button type="button" class="dropdown-toggle" data-task-editor-dropdown-toggle ` +
+            `aria-haspopup="true" aria-expanded="false" aria-controls="${fieldId}-menu" ` +
+            `aria-labelledby="${fieldId}-label ${fieldId}-summary">` +
+            `<span class="dropdown-selected" id="${fieldId}-summary" data-task-editor-dropdown-summary>Select statements</span>` +
+            `<svg class="dropdown-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">` +
+            `<path fill="currentColor" d="M7 10l5 5 5-5z"/></svg>` +
+            `</button>` +
+            `<div class="dropdown-menu" id="${fieldId}-menu" role="group" ` +
+            `aria-labelledby="${fieldId}-label" data-task-editor-dropdown-menu hidden></div>` +
+            `</div>`
+        );
+    }
+
+    function dropdownForSelect(select) {
+        const field = select && select.closest("[data-task-editor-field]");
+        return field ? field.querySelector("[data-task-editor-dropdown]") : null;
+    }
+
+    function syncCheckboxDropdown(select) {
+        const dropdown = dropdownForSelect(select);
+        if (!dropdown) return;
+        const menu = dropdown.querySelector("[data-task-editor-dropdown-menu]");
+        const toggle = dropdown.querySelector("[data-task-editor-dropdown-toggle]");
+        const summary = dropdown.querySelector("[data-task-editor-dropdown-summary]");
+        const options = Array.from(select.options).filter(option => option.value);
+        const existing = Array.from(
+            menu.querySelectorAll("[data-task-editor-dropdown-option]")
+        );
+        const sameOptions = (
+            existing.length === options.length &&
+            existing.every((box, index) => box.value === options[index].value)
+        );
+        if (sameOptions) {
+            existing.forEach((box, index) => {
+                box.checked = options[index].selected;
+            });
+        } else {
+            menu.replaceChildren();
+        }
+        if (!sameOptions) options.forEach((option, index) => {
+            const item = document.createElement("div");
+            item.className = "dropdown-item";
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.id = `${select.id}-option-${index + 1}`;
+            checkbox.value = option.value;
+            checkbox.checked = option.selected;
+            checkbox.setAttribute("data-task-editor-dropdown-option", "");
+            const label = document.createElement("label");
+            label.htmlFor = checkbox.id;
+            label.textContent = option.textContent;
+            item.append(checkbox, label);
+            menu.appendChild(item);
+        });
+        const selected = options.filter(option => option.selected);
+        if (select.disabled || !options.length) {
+            summary.textContent = (
+                select.options[0] ? select.options[0].textContent : "No options"
+            );
+        } else if (!selected.length) {
+            summary.textContent = "Select statements";
+        } else if (selected.length === 1) {
+            summary.textContent = selected[0].textContent;
+        } else {
+            summary.textContent = `${selected.length} statements selected`;
+        }
+        toggle.disabled = select.disabled || !options.length;
+    }
+
+    function setCheckboxDropdownOpen(dropdown, open) {
+        if (!dropdown) return;
+        const menu = dropdown.querySelector("[data-task-editor-dropdown-menu]");
+        const toggle = dropdown.querySelector("[data-task-editor-dropdown-toggle]");
+        menu.hidden = !open;
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    function closeOpenCheckboxDropdowns(except) {
+        document.querySelectorAll(
+            "[data-task-editor-dropdown-toggle][aria-expanded='true']"
+        ).forEach(toggle => {
+            const dropdown = toggle.closest("[data-task-editor-dropdown]");
+            if (dropdown !== except) setCheckboxDropdownOpen(dropdown, false);
+        });
+    }
+
+    function bindCheckboxDropdowns() {
+        if (global.__scoutCheckboxDropdownsBound) return;
+        global.__scoutCheckboxDropdownsBound = true;
+        document.addEventListener("click", function (event) {
+            const toggle = event.target.closest("[data-task-editor-dropdown-toggle]");
+            if (toggle) {
+                const dropdown = toggle.closest("[data-task-editor-dropdown]");
+                const open = toggle.getAttribute("aria-expanded") !== "true";
+                closeOpenCheckboxDropdowns(dropdown);
+                setCheckboxDropdownOpen(dropdown, open);
+                return;
+            }
+            if (!event.target.closest("[data-task-editor-dropdown]")) {
+                closeOpenCheckboxDropdowns(null);
+            }
+        });
+        document.addEventListener("change", function (event) {
+            const target = event.target;
+            if (target.matches && target.matches("[data-task-editor-dropdown-option]")) {
+                const field = target.closest("[data-task-editor-field]");
+                const select = field && field.querySelector("select[multiple]");
+                if (!select) return;
+                Array.from(select.options).forEach(option => {
+                    if (option.value === target.value) option.selected = target.checked;
+                });
+                select.dispatchEvent(new Event("change", { bubbles: true }));
+                return;
+            }
+            if (target.matches && target.matches("select[multiple]")) {
+                syncCheckboxDropdown(target);
+            }
+        });
+        document.addEventListener("keydown", function (event) {
+            if (event.key !== "Escape") return;
+            const dropdown = event.target.closest &&
+                event.target.closest("[data-task-editor-dropdown]");
+            const toggle = dropdown && dropdown.querySelector(
+                "[data-task-editor-dropdown-toggle][aria-expanded='true']"
+            );
+            if (!toggle) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setCheckboxDropdownOpen(dropdown, false);
+            toggle.focus({ preventScroll: true });
+        }, true);
     }
 
     function renderFormField(field, editorAttrId) {
@@ -503,12 +662,22 @@
             );
             control = (
                 `<select id="${fieldId}" name="${field.name}" ` +
-                `${statementAttrs.trim()}${requiredAttrs}${describedAttrs}>` +
+                `${statementAttrs.trim()}` +
+                `${field.multiple ? ' multiple class="native-select-fallback" tabindex="-1"' : ""}` +
+                `${requiredAttrs}${describedAttrs}>` +
                 `${optionsMarkup}</select>`
             );
+            if (field.multiple) {
+                control += checkboxDropdownMarkup(fieldId);
+            }
         } else {
+            const inputType = (
+                field.type === "url" || field.type === "date"
+                    ? field.type
+                    : "text"
+            );
             control = (
-                `<input id="${fieldId}" name="${field.name}" type="text" ` +
+                `<input id="${fieldId}" name="${field.name}" type="${inputType}" ` +
                 `value="${escapeHtml(field.value)}"${requiredAttrs}` +
                 `${describedAttrs}>`
             );
@@ -519,7 +688,7 @@
             : "";
         return `
             <div class="${classes.join(" ")}" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
-                <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
+                <label for="${fieldId}" id="${fieldId}-label">${escapeHtml(field.label)}${requiredMarkup}</label>
                 ${control}
                 ${help}
                 <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
@@ -739,15 +908,23 @@
         });
         const messages = [];
         fields.forEach(field => {
-            if (!field.required) return;
             const control = form.elements[field.name];
             if (!control) return;
-            if (!String(control.value || "").trim()) {
+            const value = String(control.value || "").trim();
+            if (field.required && !value) {
                 const message = (
                     field.requiredMessage || `${field.label} is required.`
                 );
                 setFieldValidationError(editor, field, message);
                 messages.push(message);
+                return;
+            }
+            if (value && typeof field.validate === "function") {
+                const message = field.validate(value);
+                if (message) {
+                    setFieldValidationError(editor, field, message);
+                    messages.push(message);
+                }
             }
         });
         if (!messages.length) return true;
@@ -817,7 +994,8 @@
 
     function focusFirstEditorField(editor) {
         const field = editor.querySelector(
-            "[data-task-editor-statement]:not([disabled]), " +
+            "[data-task-editor-dropdown-toggle]:not([disabled]), " +
+            "[data-task-editor-statement]:not([disabled]):not([multiple]), " +
             "input, textarea, [data-task-editor-submit]"
         );
         if (field && !field.disabled && !field.hidden) {
@@ -897,6 +1075,13 @@
         return valueLabel ? `${statementId} — ${valueLabel}` : statementId;
     }
 
+    function isUnreferencedStatement(statement) {
+        return Boolean(statement) && (
+            !Array.isArray(statement.references) ||
+            statement.references.length === 0
+        );
+    }
+
     function populateStatementSelect(editor, task, entity) {
         const select = editor.querySelector("[data-task-editor-statement]");
         const prerequisite = editor.querySelector(
@@ -913,14 +1098,17 @@
         );
         const statements = (
             propertyId && Array.isArray(claims[propertyId])
-                ? claims[propertyId]
+                ? claims[propertyId].filter(isUnreferencedStatement)
                 : []
+        );
+        const previouslySelected = new Set(
+            selectedStatementIds(task.statementIds || [])
         );
         select.replaceChildren();
         if (!statements.length) {
             const option = document.createElement("option");
             option.value = "";
-            option.textContent = "No statements available";
+            option.textContent = "No unreferenced statements available";
             select.appendChild(option);
             select.disabled = true;
         } else {
@@ -932,10 +1120,15 @@
                         : `statement-${index + 1}`
                 );
                 option.textContent = statementOptionLabel(statement, index);
+                option.selected = (
+                    previouslySelected.has(option.value) ||
+                    (!previouslySelected.size && statements.length === 1)
+                );
                 select.appendChild(option);
             });
             select.disabled = false;
         }
+        syncCheckboxDropdown(select);
         prerequisite.hidden = false;
     }
 
@@ -1049,6 +1242,12 @@
                 control.type === "button" ||
                 control.type === "reset"
             ) {
+                return;
+            }
+            if (control.multiple && control.selectedOptions) {
+                values[control.name] = Array.from(control.selectedOptions)
+                    .map(option => option.value.trim())
+                    .filter(Boolean);
                 return;
             }
             values[control.name] = (
@@ -1383,6 +1582,7 @@
     }
 
     registerDefaultTaskTypeEditors();
+    bindCheckboxDropdowns();
 
     global.ScoutTaskEditor = {
         escapeHtml,
