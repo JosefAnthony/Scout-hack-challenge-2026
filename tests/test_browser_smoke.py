@@ -3660,3 +3660,654 @@ async def _editor_loading_accessibility_flow(base_url):
 
 def test_browser_smoke_inline_editor_loading_accessibility(live_server):
     _run_browser_scenario(_editor_loading_accessibility_flow, live_server)
+
+
+async def _active_editor_control(page):
+    return await page.evaluate("""() => {
+        const active = document.activeElement;
+        if (!active) return null;
+        return {
+            name: active.name || "",
+            submit: active.hasAttribute("data-task-editor-submit"),
+            cancel: active.hasAttribute("data-task-editor-cancel"),
+            reload: active.hasAttribute("data-task-editor-reload"),
+            value: "value" in active ? active.value : "",
+            tag: active.tagName.toLowerCase()
+        };
+    }""")
+
+
+async def _keyboard_all_task_forms_flow(base_url):
+    task_specs = [
+        ("missing_birthdate", "Q1501", "Date of Birth (P569)", "Missing date of birth"),
+        ("missing_genre", "Q1502", "Genre (P136)", "Missing music genre"),
+        ("missing_description", "Q1503", "Description", "Missing description"),
+        ("missing_reference", "Q1504", "Reference", "This item likely lacks references"),
+        ("missing_official_website", "Q1505", "Official website (P856)", "Missing official website"),
+        ("missing_place_of_birth", "Q1506", "Place of birth (P19)", "Missing place of birth"),
+    ]
+    tasks = [
+        _task_payload(
+            qid=qid,
+            label=f"Keyboard {task_type.replace('_', ' ').title()}",
+            task_type=task_type,
+            message=message,
+            action=f"Original action {task_type}",
+            property_label=property_label,
+            difficulty="beginner",
+            hint=f"Original hint {task_type}.",
+        )
+        for task_type, qid, property_label, message in task_specs
+    ]
+    payload = _response_payload(tasks, total=len(tasks))
+    edit_requests = []
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_entity(route):
+        qid = route.request.url.rsplit("/", 1)[-1]
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({
+                "qid": qid,
+                "entity": {
+                    "id": qid,
+                    "claims": {
+                        "P27": [{
+                            "id": f"{qid}$statement-1",
+                            "mainsnak": {
+                                "datavalue": {"value": {"id": "Q1033"}}
+                            },
+                            "references": [],
+                        }]
+                    },
+                },
+            }),
+        )
+
+    async def mock_edit(route):
+        edit_requests.append(route.request.post_data_json)
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"status": "saved"}),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(
+                re.compile(r".*/api/tasks/entities/Q\d+"),
+                mock_entity,
+            )
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+            }""")
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            for task_type, qid, property_label, message in task_specs:
+                card = page.locator(
+                    f'#taskList > li[data-task-type="{task_type}"]'
+                )
+                trigger = card.locator("[data-task-edit]")
+                editor = card.locator("[data-task-editor]")
+                await trigger.focus()
+                await page.keyboard.press("Enter")
+                await editor.wait_for(state="visible")
+                if task_type == "missing_reference":
+                    await editor.locator(
+                        "[data-task-editor-form]"
+                    ).wait_for(state="visible")
+
+                expected_first = (
+                    "genre"
+                    if task_type == "missing_genre"
+                    else "statement"
+                    if task_type == "missing_reference"
+                    else "label"
+                )
+                await page.wait_for_function(
+                    """([name]) => {
+                        const active = document.activeElement;
+                        const open = document.querySelector(
+                            '#taskList [data-task-editor]:not([hidden])'
+                        );
+                        return Boolean(
+                            active &&
+                            active.name === name &&
+                            open &&
+                            open.contains(active)
+                        );
+                    }""",
+                    arg=[expected_first],
+                )
+
+                if task_type == "missing_genre":
+                    genre_input = editor.locator('input[name="genre"]')
+                    await page.keyboard.type("afro")
+                    suggestions = editor.locator(
+                        "[data-task-editor-suggestions]"
+                    )
+                    await suggestions.wait_for(state="visible")
+                    assert await genre_input.get_attribute(
+                        "aria-expanded"
+                    ) == "true"
+                    await page.keyboard.press("ArrowDown")
+                    active_descendant = await genre_input.get_attribute(
+                        "aria-activedescendant"
+                    )
+                    assert active_descendant.endswith("-option-0")
+                    await page.keyboard.press("Enter")
+                    assert await genre_input.input_value() == "Afrobeats"
+                    assert await suggestions.is_hidden()
+                    assert await genre_input.get_attribute(
+                        "aria-expanded"
+                    ) == "false"
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "label"
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.type(f"Keyboard updated {task_type}")
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "action"
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "hint"
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["submit"] is True
+                elif task_type == "missing_reference":
+                    select = editor.locator("[data-task-editor-statement]")
+                    assert await select.input_value() == f"{qid}$statement-1"
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "label"
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.type(f"Keyboard updated {task_type}")
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "action"
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "hint"
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["submit"] is True
+                else:
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.type(f"Keyboard updated {task_type}")
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "action"
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.type(f"Keyboard action {task_type}")
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["name"] == "hint"
+                    await page.keyboard.press("Tab")
+                    assert (await _active_editor_control(page))["submit"] is True
+
+                await page.keyboard.press("Enter")
+                await editor.wait_for(state="hidden")
+                await page.wait_for_function(
+                    "!new URLSearchParams(window.location.search).has('editor')"
+                )
+                assert await page.evaluate(
+                    """([taskType]) => {
+                        const trigger = document.querySelector(
+                            '#taskList > li[data-task-type="' + taskType +
+                            '"] [data-task-edit]'
+                        );
+                        return document.activeElement === trigger;
+                    }""",
+                    [task_type],
+                )
+                assert await card.locator(".task-title").inner_text() == (
+                    f"Keyboard updated {task_type}"
+                )
+                status = page.locator("[data-task-editor-status]")
+                assert await status.is_visible()
+                assert task_type in (await status.inner_text()) or (
+                    "saved for" in await status.inner_text()
+                )
+
+            assert len(edit_requests) == len(task_specs)
+            assert {request["taskType"] for request in edit_requests} == {
+                task_type for task_type, _, _, _ in task_specs
+            }
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_editor_keyboard_all_task_forms(live_server):
+    _run_browser_scenario(_keyboard_all_task_forms_flow, live_server)
+
+
+async def _autocomplete_keyboard_flow(base_url):
+    task = _task_payload(
+        qid="Q1601",
+        label="Autocomplete Task",
+        task_type="missing_genre",
+        message="Missing music genre",
+        action="Add a genre",
+        property_label="Genre (P136)",
+        difficulty="intermediate",
+        hint="Check music sources.",
+    )
+    payload = _response_payload([task], total=1)
+    edit_requests = []
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_edit(route):
+        edit_requests.append(route.request.post_data_json)
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"status": "saved"}),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+            }""")
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+            card = page.locator("#taskList > li").first
+            trigger = card.locator("[data-task-edit]")
+            editor = card.locator("[data-task-editor]")
+            await trigger.focus()
+            await page.keyboard.press("Enter")
+            await editor.wait_for(state="visible")
+            profile = await editor.locator(
+                'input[name="genre"]'
+            ).evaluate("""input => ({
+                role: input.getAttribute("role"),
+                autocomplete: input.getAttribute("aria-autocomplete"),
+                expanded: input.getAttribute("aria-expanded"),
+                controls: input.getAttribute("aria-controls")
+            })""")
+            assert profile == {
+                "role": "combobox",
+                "autocomplete": "list",
+                "expanded": "false",
+                "controls": await editor.locator(
+                    "[data-task-editor-suggestions]"
+                ).get_attribute("id"),
+            }
+            await page.keyboard.press("ArrowDown")
+            suggestions = editor.locator("[data-task-editor-suggestions]")
+            await suggestions.wait_for(state="visible")
+            genre_input = editor.locator('input[name="genre"]')
+            assert await genre_input.get_attribute(
+                "aria-expanded"
+            ) == "true"
+            first_active = await genre_input.get_attribute(
+                "aria-activedescendant"
+            )
+            await page.keyboard.press("ArrowDown")
+            second_active = await genre_input.get_attribute(
+                "aria-activedescendant"
+            )
+            assert first_active != second_active
+            await page.keyboard.press("ArrowUp")
+            assert await genre_input.get_attribute(
+                "aria-activedescendant"
+            ) == first_active
+            await page.keyboard.press("Escape")
+            await suggestions.wait_for(state="hidden")
+            assert await editor.is_visible()
+            assert await genre_input.get_attribute(
+                "aria-expanded"
+            ) == "false"
+            assert (await _active_editor_control(page))["name"] == "genre"
+
+            await page.keyboard.type("high")
+            await suggestions.wait_for(state="visible")
+            visible_options = await suggestions.locator(
+                '[role="option"]:not([hidden])'
+            ).all_inner_texts()
+            assert visible_options == ["Highlife"]
+            await page.keyboard.press("Tab")
+            await suggestions.wait_for(state="hidden")
+            assert (await _active_editor_control(page))["name"] == "label"
+            await page.keyboard.press("Shift+Tab")
+            assert (await _active_editor_control(page))["name"] == "genre"
+            await page.keyboard.press("ArrowDown")
+            await suggestions.wait_for(state="visible")
+            await page.keyboard.press("Enter")
+            assert await genre_input.input_value() == "Highlife"
+            assert await suggestions.is_hidden()
+            assert await genre_input.get_attribute(
+                "aria-expanded"
+            ) == "false"
+            assert (await _active_editor_control(page))["name"] == "genre"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "label"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "action"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "hint"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["submit"] is True
+            await page.keyboard.press("Enter")
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert len(edit_requests) == 1
+            assert edit_requests[0]["changes"]["genre"] == "Highlife"
+            assert await page.evaluate(
+                "() => document.activeElement === "
+                "document.querySelector('#taskList > li [data-task-edit]')"
+            )
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_editor_autocomplete_keyboard(live_server):
+    _run_browser_scenario(_autocomplete_keyboard_flow, live_server)
+
+
+async def _keyboard_error_recovery_flow(base_url):
+    tasks = [
+        _task_payload(
+            qid="Q1701",
+            label="Keyboard Validation Task",
+            task_type="missing_birthdate",
+            action="Original validation action",
+            hint="Original validation hint.",
+            difficulty="beginner",
+        ),
+        _task_payload(
+            qid="Q1702",
+            label="Keyboard Conflict Task",
+            task_type="missing_genre",
+            message="Missing music genre",
+            action="Original conflict action",
+            property_label="Genre (P136)",
+            difficulty="intermediate",
+            hint="Original conflict hint.",
+        ),
+    ]
+    payload = _response_payload(tasks, total=2)
+    mode = {"value": "success"}
+    edit_requests = []
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_edit(route):
+        body = route.request.post_data_json
+        edit_requests.append(body)
+        if body["taskType"] == "missing_genre" and mode["value"] == "conflict":
+            await route.fulfill(
+                status=409,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": (
+                        "This task changed since you opened it. Review the "
+                        "latest values and try again."
+                    ),
+                    "code": "conflict",
+                }),
+            )
+        else:
+            await route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"status": "saved"}),
+            )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+            }""")
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            # Client validation error: focus moves to the alert, then Tab
+            # reaches the first invalid field so the user can recover.
+            card_validation = page.locator(
+                '#taskList > li[data-task-type="missing_birthdate"]'
+            )
+            trigger_validation = card_validation.locator("[data-task-edit]")
+            editor_validation = card_validation.locator("[data-task-editor]")
+            await trigger_validation.focus()
+            await page.keyboard.press("Enter")
+            await editor_validation.wait_for(state="visible")
+            label_input = editor_validation.locator('input[name="label"]')
+            action_input = editor_validation.locator(
+                'textarea[name="action"]'
+            )
+            await page.keyboard.press("Control+A")
+            await page.keyboard.press("Backspace")
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "action"
+            await page.keyboard.press("Control+A")
+            await page.keyboard.press("Backspace")
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "hint"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["submit"] is True
+            await page.keyboard.press("Enter")
+            validation = editor_validation.locator(
+                "[data-task-editor-validation]"
+            )
+            await validation.wait_for(state="visible")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'#taskList [data-task-editor]:not([hidden]) "
+                "[data-task-editor-validation]')"
+            )
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "label"
+            await page.keyboard.type("Keyboard Recovered Label")
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "action"
+            await page.keyboard.type("Keyboard Recovered Action")
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "hint"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["submit"] is True
+            await page.keyboard.press("Enter")
+            await editor_validation.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.evaluate(
+                """() => document.activeElement === document.querySelector(
+                    '#taskList > li[data-task-type="missing_birthdate"] ' +
+                    '[data-task-edit]'
+                )"""
+            )
+            assert await card_validation.locator(".task-title").inner_text() == (
+                "Keyboard Recovered Label"
+            )
+
+            # Cancel is keyboard reachable; a dirty cancel opens the discard
+            # dialog, which is also operable entirely from the keyboard.
+            await trigger_validation.focus()
+            await page.keyboard.press("Enter")
+            await editor_validation.wait_for(state="visible")
+            await page.keyboard.type("Unsaved keyboard change")
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "action"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "hint"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["submit"] is True
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["cancel"] is True
+            await page.keyboard.press("Enter")
+            overlay = page.locator("[data-task-discard-overlay]")
+            await overlay.wait_for(state="visible")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'[data-task-discard-continue]')"
+            )
+            await page.keyboard.press("Tab")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'[data-task-discard-confirm]')"
+            )
+            await page.keyboard.press("Enter")
+            await overlay.wait_for(state="hidden")
+            await editor_validation.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.evaluate(
+                """() => document.activeElement === document.querySelector(
+                    '#taskList > li[data-task-type="missing_birthdate"] ' +
+                    '[data-task-edit]'
+                )"""
+            )
+            assert await card_validation.locator(".task-title").inner_text() == (
+                "Keyboard Recovered Label"
+            )
+
+            # Conflict: general alert receives focus, Tab reaches Reload, Enter
+            # resets the form to the task values and returns focus to the first
+            # field so the contributor can retry entirely by keyboard.
+            card_conflict = page.locator(
+                '#taskList > li[data-task-type="missing_genre"]'
+            )
+            trigger_conflict = card_conflict.locator("[data-task-edit]")
+            editor_conflict = card_conflict.locator("[data-task-editor]")
+            mode["value"] = "conflict"
+            await trigger_conflict.focus()
+            await page.keyboard.press("Enter")
+            await editor_conflict.wait_for(state="visible")
+            await page.keyboard.press("ArrowDown")
+            await page.keyboard.press("Enter")
+            assert await editor_conflict.locator(
+                'input[name="genre"]'
+            ).input_value() == "Afrobeats"
+            await page.keyboard.press("Tab")
+            await page.keyboard.press("Control+A")
+            await page.keyboard.type("Changed During Conflict")
+            await page.keyboard.press("Tab")
+            await page.keyboard.press("Tab")
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["submit"] is True
+            await page.keyboard.press("Enter")
+            form_error = editor_conflict.locator(
+                "[data-task-editor-form-error]"
+            )
+            await form_error.wait_for(state="visible")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'#taskList [data-task-editor]:not([hidden]) "
+                "[data-task-editor-form-error]')"
+            )
+            await page.keyboard.press("Tab")
+            active = await _active_editor_control(page)
+            assert active["reload"] is True
+            reload_button = editor_conflict.locator(
+                "[data-task-editor-reload]"
+            )
+            assert await reload_button.inner_text() == "Reload"
+            await page.keyboard.press("Enter")
+            await form_error.wait_for(state="hidden")
+            assert await editor_conflict.is_visible()
+            assert await editor_conflict.locator(
+                'input[name="genre"]'
+            ).input_value() == ""
+            assert await editor_conflict.locator(
+                'input[name="label"]'
+            ).input_value() == "Keyboard Conflict Task"
+            assert await editor_conflict.get_attribute(
+                "data-submitting"
+            ) == "false"
+            assert (await _active_editor_control(page))["name"] == "genre"
+            mode["value"] = "success"
+            await page.keyboard.press("ArrowDown")
+            await page.keyboard.press("Enter")
+            assert await editor_conflict.locator(
+                'input[name="genre"]'
+            ).input_value() == "Afrobeats"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "label"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "action"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["name"] == "hint"
+            await page.keyboard.press("Tab")
+            assert (await _active_editor_control(page))["submit"] is True
+            await page.keyboard.press("Enter")
+            await editor_conflict.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.evaluate(
+                """() => document.activeElement === document.querySelector(
+                    '#taskList > li[data-task-type="missing_genre"] ' +
+                    '[data-task-edit]'
+                )"""
+            )
+            assert [request["taskType"] for request in edit_requests].count(
+                "missing_genre"
+            ) == 2
+            assert [request["taskType"] for request in edit_requests].count(
+                "missing_birthdate"
+            ) == 1
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_editor_keyboard_error_recovery(live_server):
+    _run_browser_scenario(_keyboard_error_recovery_flow, live_server)

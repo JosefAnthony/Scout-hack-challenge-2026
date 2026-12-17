@@ -219,14 +219,27 @@
                         {
                             name: "genre",
                             label: "Genre value",
-                            type: "text",
+                            type: "autocomplete",
                             required: true,
                             multiple: false,
+                            suggestions: [
+                                "Afrobeats",
+                                "Afro-pop",
+                                "Amapiano",
+                                "Fuji",
+                                "Gospel",
+                                "Highlife",
+                                "Hip hop",
+                                "Jazz",
+                                "Jùjú",
+                                "R&B"
+                            ],
                             help: (
                                 "Enter one genre per save (for example, " +
                                 "Afrobeats or a genre item ID such as " +
                                 "Q1234). Add additional genres in separate " +
-                                "submissions."
+                                "submissions. Use the down arrow to browse " +
+                                "suggestions."
                             ),
                             requiredMessage: "Enter one genre value."
                         },
@@ -471,11 +484,51 @@
             );
         }
         let control;
+        let suggestionsMarkup = "";
         if (field.type === "textarea") {
             control = (
                 `<textarea id="${fieldId}" name="${field.name}" ` +
                 `rows="${field.rows || 2}"${requiredAttrs}${describedAttrs}>` +
                 `${escapeHtml(field.value)}</textarea>`
+            );
+        } else if (field.type === "autocomplete") {
+            const suggestions = Array.from(new Set(
+                (Array.isArray(field.suggestions) ? field.suggestions : [])
+                    .map(item => {
+                        if (typeof item === "string") return item.trim();
+                        if (item && typeof item === "object") {
+                            return String(
+                                item.value ?? item.label ?? ""
+                            ).trim();
+                        }
+                        return "";
+                    })
+                    .filter(Boolean)
+            ));
+            const listboxId = `${fieldId}-listbox`;
+            const inputMarkup = (
+                `<input id="${fieldId}" name="${field.name}" type="text" ` +
+                `value="${escapeHtml(field.value)}" role="combobox" ` +
+                `aria-autocomplete="list" aria-expanded="false" ` +
+                `aria-controls="${listboxId}" aria-haspopup="listbox" ` +
+                `autocomplete="off" data-task-editor-autocomplete` +
+                `${requiredAttrs}${describedAttrs}>`
+            );
+            const listboxMarkup = (
+                `<ul class="task-editor-suggestions" id="${listboxId}" ` +
+                `role="listbox" aria-label="${escapeHtml(field.label)} ` +
+                `suggestions" data-task-editor-suggestions hidden>` +
+                suggestions.map((suggestion, index) => (
+                    `<li id="${fieldId}-option-${index}" role="option" ` +
+                    `data-suggestion-index="${index}" ` +
+                    `data-suggestion-value="${escapeHtml(suggestion)}" ` +
+                    `aria-selected="false">${escapeHtml(suggestion)}</li>`
+                )).join("") +
+                `</ul>`
+            );
+            control = (
+                `<div class="task-editor-autocomplete">` +
+                `${inputMarkup}${listboxMarkup}</div>`
             );
         } else if (field.type === "select") {
             const statementAttrs = (
@@ -521,6 +574,7 @@
             <div class="${classes.join(" ")}" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
                 <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
                 ${control}
+                ${suggestionsMarkup}
                 ${help}
                 <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" aria-atomic="true" hidden></p>
             </div>`;
@@ -720,6 +774,9 @@
                     ? String(taskValue)
                     : (field.value || "")
             );
+            if (control.matches("[data-task-editor-autocomplete]")) {
+                closeAutocomplete(control);
+            }
         });
     }
 
@@ -732,15 +789,37 @@
         alert.textContent = "";
     }
 
-    function showEditorFormAlert(editor, message) {
+    function showEditorFormAlert(editor, message, options = {}) {
         const alert = editor ? editor.querySelector(
             "[data-task-editor-form-error]"
         ) : null;
         if (!alert) return;
         const text = typeof message === "string" ? message.trim() : "";
-        alert.textContent = text;
-        alert.hidden = !text;
-        if (text && typeof alert.focus === "function") {
+        const actionLabel = (
+            typeof options.actionLabel === "string"
+                ? options.actionLabel.trim()
+                : ""
+        );
+        alert.replaceChildren();
+        if (text) {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = text;
+            alert.appendChild(paragraph);
+        }
+        if (actionLabel && typeof options.onAction === "function") {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "task-editor-reload";
+            button.setAttribute("data-task-editor-reload", "");
+            button.textContent = actionLabel;
+            button.addEventListener("click", function (event) {
+                event.preventDefault();
+                options.onAction();
+            });
+            alert.appendChild(button);
+        }
+        alert.hidden = !text && !actionLabel;
+        if (!alert.hidden && typeof alert.focus === "function") {
             alert.focus({ preventScroll: true });
         }
     }
@@ -1206,6 +1285,265 @@
         return String(message || "");
     }
 
+    function autocompleteElements(input) {
+        if (!input) return null;
+        const field = input.closest("[data-task-editor-field]");
+        const listboxId = input.getAttribute("aria-controls");
+        const listbox = (
+            listboxId && global.document
+                ? global.document.getElementById(listboxId)
+                : null
+        ) || (
+            field
+                ? field.querySelector("[data-task-editor-suggestions]")
+                : null
+        );
+        if (!listbox) return null;
+        return { input, field, listbox };
+    }
+
+    function autocompleteOptions(listbox) {
+        return Array.from(
+            listbox.querySelectorAll('[role="option"]')
+        );
+    }
+
+    function closeAutocomplete(input) {
+        const parts = autocompleteElements(input);
+        if (!parts) return;
+        parts.listbox.hidden = true;
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+        autocompleteOptions(parts.listbox).forEach(option => {
+            option.setAttribute("aria-selected", "false");
+        });
+    }
+
+    function openAutocomplete(input, options, activeIndex = -1) {
+        const parts = autocompleteElements(input);
+        if (!parts) return [];
+        if (!options.length) {
+            closeAutocomplete(input);
+            return [];
+        }
+        parts.listbox.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        options.forEach((option, index) => {
+            option.setAttribute(
+                "aria-selected",
+                index === activeIndex ? "true" : "false"
+            );
+        });
+        if (activeIndex >= 0 && options[activeIndex]) {
+            input.setAttribute(
+                "aria-activedescendant",
+                options[activeIndex].id
+            );
+        } else {
+            input.removeAttribute("aria-activedescendant");
+        }
+        return options;
+    }
+
+    function filterAutocomplete(input) {
+        const parts = autocompleteElements(input);
+        if (!parts) return [];
+        const query = input.value.trim().toLowerCase();
+        const all = autocompleteOptions(parts.listbox);
+        all.forEach(option => {
+            option.hidden = false;
+            option.setAttribute("aria-selected", "false");
+        });
+        const matches = query
+            ? all.filter(option => (
+                (
+                    option.getAttribute("data-suggestion-value") ||
+                    option.textContent ||
+                    ""
+                ).toLowerCase().includes(query)
+            ))
+            : all;
+        all.forEach(option => {
+            if (!matches.includes(option)) option.hidden = true;
+        });
+        return matches;
+    }
+
+    function updateAutocomplete(input) {
+        const matches = filterAutocomplete(input);
+        if (!matches.length) {
+            closeAutocomplete(input);
+            return;
+        }
+        openAutocomplete(input, matches, -1);
+    }
+
+    function moveAutocompleteActive(input, direction) {
+        const parts = autocompleteElements(input);
+        if (!parts) return;
+        if (parts.listbox.hidden) {
+            const matches = filterAutocomplete(input);
+            if (!matches.length) return;
+            openAutocomplete(
+                input,
+                matches,
+                direction > 0 ? 0 : matches.length - 1
+            );
+            return;
+        }
+        const matches = autocompleteOptions(parts.listbox).filter(
+            option => !option.hidden
+        );
+        if (!matches.length) {
+            closeAutocomplete(input);
+            return;
+        }
+        const activeId = input.getAttribute("aria-activedescendant");
+        const currentIndex = matches.findIndex(
+            option => option.id === activeId
+        );
+        const nextIndex = direction > 0
+            ? (currentIndex < 0 ? 0 : (currentIndex + 1) % matches.length)
+            : (
+                currentIndex < 0
+                    ? matches.length - 1
+                    : (currentIndex - 1 + matches.length) % matches.length
+            );
+        openAutocomplete(input, matches, nextIndex);
+    }
+
+    function selectAutocompleteOption(input, option) {
+        if (!input || !option) return;
+        const value = (
+            option.getAttribute("data-suggestion-value") ||
+            option.textContent ||
+            ""
+        );
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        closeAutocomplete(input);
+        input.focus({ preventScroll: true });
+    }
+
+    function handleAutocompleteInput(event) {
+        const input = (
+            event.target && event.target.closest
+                ? event.target.closest("[data-task-editor-autocomplete]")
+                : null
+        );
+        if (!input) return;
+        updateAutocomplete(input);
+    }
+
+    function handleAutocompleteKeydown(event) {
+        const input = (
+            event.target && event.target.closest
+                ? event.target.closest("[data-task-editor-autocomplete]")
+                : null
+        );
+        if (!input) return;
+        const parts = autocompleteElements(input);
+        if (!parts) return;
+        const isOpen = !parts.listbox.hidden;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            if (!autocompleteOptions(parts.listbox).length) return;
+            event.preventDefault();
+            moveAutocompleteActive(
+                input,
+                event.key === "ArrowDown" ? 1 : -1
+            );
+            return;
+        }
+        if (event.key === "Enter") {
+            if (!isOpen) return;
+            const activeId = input.getAttribute("aria-activedescendant");
+            let active = activeId
+                ? global.document.getElementById(activeId)
+                : null;
+            if (!active) {
+                active = autocompleteOptions(parts.listbox).find(
+                    option => !option.hidden
+                ) || null;
+            }
+            if (active) {
+                event.preventDefault();
+                selectAutocompleteOption(input, active);
+            }
+            return;
+        }
+        if (event.key === "Escape") {
+            if (!isOpen) return;
+            event.preventDefault();
+            if (typeof event.stopImmediatePropagation === "function") {
+                event.stopImmediatePropagation();
+            } else {
+                event.stopPropagation();
+            }
+            closeAutocomplete(input);
+            return;
+        }
+        if (event.key === "Tab" && isOpen) {
+            closeAutocomplete(input);
+        }
+    }
+
+    function handleAutocompleteSuggestionClick(event) {
+        const option = (
+            event.target && event.target.closest
+                ? event.target.closest(
+                    "[data-task-editor-suggestions] [role='option']"
+                )
+                : null
+        );
+        if (!option) return;
+        event.preventDefault();
+        const listbox = option.closest("[data-task-editor-suggestions]");
+        const field = listbox
+            ? listbox.closest("[data-task-editor-field]")
+            : null;
+        const input = field
+            ? field.querySelector("[data-task-editor-autocomplete]")
+            : null;
+        if (input) selectAutocompleteOption(input, option);
+    }
+
+    function handleAutocompleteMousedown(event) {
+        const option = (
+            event.target && event.target.closest
+                ? event.target.closest(
+                    "[data-task-editor-suggestions] [role='option']"
+                )
+                : null
+        );
+        if (option) event.preventDefault();
+    }
+
+    function handleAutocompleteFocusOut(event) {
+        const input = (
+            event.target && event.target.closest
+                ? event.target.closest("[data-task-editor-autocomplete]")
+                : null
+        );
+        if (!input) return;
+        const related = event.relatedTarget;
+        const field = input.closest("[data-task-editor-field]");
+        if (related && field && field.contains(related)) return;
+        closeAutocomplete(input);
+    }
+
+    function reloadEditorAfterConflict(editor, task) {
+        if (!editor || !task) return;
+        clearEditorValidation(editor);
+        syncEditorFields(editor, task);
+        setEditorSubmitting(editor, false);
+        if (editor.dataset.prerequisiteState === "ready") {
+            focusFirstEditorField(editor);
+        } else {
+            focusEditorOnOpen(editor);
+        }
+    }
+
     function recordEditorEvent(eventName, task) {
         const analytics = global.ScoutEditAnalytics;
         if (!analytics || typeof analytics.recordEvent !== "function") {
@@ -1377,12 +1715,22 @@
             typeof body.error === "string" ? body.error.trim() : ""
         );
         const generalMessage = errorText || serverFailureMessage(status);
+        const code = typeof body.code === "string" ? body.code : "";
+        const isConflict = (
+            status === 409 ||
+            code === "conflict" ||
+            code === "already_resolved"
+        );
         if (messages.length) {
             showValidationSummary(editor, messages);
         } else {
-            showEditorFormAlert(editor, generalMessage);
+            showEditorFormAlert(editor, generalMessage, isConflict ? {
+                actionLabel: "Reload",
+                onAction: function () {
+                    reloadEditorAfterConflict(editor, task);
+                }
+            } : {});
         }
-        const code = typeof body.code === "string" ? body.code : "";
         if (code === "already_resolved") {
             recordEditorOutcome(task, "already_resolved");
         } else if (status === 409 || code === "conflict") {
@@ -1717,6 +2065,8 @@
         applyServerError,
         showEditorFormAlert,
         clearEditorFormAlert,
+        reloadEditorAfterConflict,
+        closeAutocomplete,
         recordEditorEvent,
         recordEditorOutcome,
         commitEditorForm,
@@ -1730,6 +2080,20 @@
     function initializeEditorChrome() {
         ensureOverlay();
         ensureStatusRegion();
+        document.addEventListener("input", handleAutocompleteInput);
+        document.addEventListener("keydown", handleAutocompleteKeydown);
+        document.addEventListener(
+            "click",
+            handleAutocompleteSuggestionClick
+        );
+        document.addEventListener(
+            "mousedown",
+            handleAutocompleteMousedown
+        );
+        document.addEventListener(
+            "focusout",
+            handleAutocompleteFocusOut
+        );
     }
 
     if (document.body) {
