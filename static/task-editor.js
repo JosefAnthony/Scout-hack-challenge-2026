@@ -877,7 +877,7 @@ const DATE_MONTH_NAMES = [
         }
     }
 
-    function validateEditorForm(editor, task) {
+  function validateEditorForm(editor, task) {
         clearEditorValidation(editor);
         const form = editorForm(editor);
         if (!form) return false;
@@ -886,6 +886,18 @@ const DATE_MONTH_NAMES = [
         });
         const messages = [];
         fields.forEach(field => {
+            if (field.type === "date") {
+                const wrapper = editor.querySelector(
+                    `[data-task-editor-field="${field.name}"]`
+                );
+                if (!wrapper) return;
+                const result = readDateField(wrapper);
+                if (!result.ok) {
+                    setFieldValidationError(editor, field, result.message);
+                    messages.push(result.message);
+                }
+                return;
+            }
             if (!field.required) return;
             const control = form.elements[field.name];
             if (!control) return;
@@ -916,7 +928,6 @@ const DATE_MONTH_NAMES = [
         }
         return false;
     }
-
     function setEditorSubmitting(editor, submitting) {
         const value = submitting ? "true" : "false";
         editor.dataset.submitting = value;
