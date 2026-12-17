@@ -2957,11 +2957,15 @@ async def _server_error_mapping_flow(base_url):
                 status=400,
                 content_type="application/json",
                 body=json.dumps({
-                    "error": "Please fix the highlighted fields.",
+                    "error": "RAW_SERVER_VALIDATION_ERROR",
                     "code": "validation_error",
                     "fieldErrors": {
-                        "label": "Task label is already in use.",
-                        "genre": "Choose a valid genre.",
+                        "label": "RAW_FIELD_LABEL_ERROR",
+                        "genre": "RAW_FIELD_GENRE_ERROR",
+                    },
+                    "fieldErrorCodes": {
+                        "label": "label_required",
+                        "genre": "genre_required",
                     },
                 }),
             )
@@ -2970,10 +2974,7 @@ async def _server_error_mapping_flow(base_url):
                 status=409,
                 content_type="application/json",
                 body=json.dumps({
-                    "error": (
-                        "This task changed since you opened it. Review the "
-                        "latest values and try again."
-                    ),
+                    "error": "RAW_SERVER_CONFLICT_ERROR",
                     "code": "conflict",
                 }),
             )
@@ -2982,10 +2983,7 @@ async def _server_error_mapping_flow(base_url):
                 status=502,
                 content_type="application/json",
                 body=json.dumps({
-                    "error": (
-                        "Could not save changes because Wikidata is "
-                        "unavailable. Please try again."
-                    ),
+                    "error": "RAW_SERVER_UPSTREAM_ERROR",
                     "code": "upstream_failure",
                 }),
             )
@@ -3040,14 +3038,18 @@ async def _server_error_mapping_flow(base_url):
             await submit_button.click()
             await validation.wait_for(state="visible")
             summary = await validation.inner_text()
-            assert "Task label is already in use." in summary
-            assert "Choose a valid genre." in summary
+            assert "Task label is required." in summary
+            assert "Enter one genre value." in summary
             assert await label_field.locator(
                 "[data-field-error]"
-            ).inner_text() == "Task label is already in use."
+            ).inner_text() == "Task label is required."
             assert await genre_field.locator(
                 "[data-field-error]"
-            ).inner_text() == "Choose a valid genre."
+            ).inner_text() == "Enter one genre value."
+            editor_text = await editor.inner_text()
+            assert "RAW_SERVER_VALIDATION_ERROR" not in editor_text
+            assert "RAW_FIELD_LABEL_ERROR" not in editor_text
+            assert "RAW_FIELD_GENRE_ERROR" not in editor_text
             assert await label_input.get_attribute("aria-invalid") == "true"
             assert await genre_input.get_attribute("aria-invalid") == "true"
             assert await form_error.is_hidden()
@@ -3066,6 +3068,7 @@ async def _server_error_mapping_flow(base_url):
             await form_error.wait_for(state="visible")
             conflict_text = await form_error.inner_text()
             assert "changed since you opened it" in conflict_text
+            assert "RAW_SERVER_CONFLICT_ERROR" not in conflict_text
             assert await validation.is_hidden()
             assert await label_field.locator("[data-field-error]").is_hidden()
             assert await label_input.get_attribute("aria-invalid") is None
@@ -3095,10 +3098,11 @@ async def _server_error_mapping_flow(base_url):
             await page.wait_for_function(
                 "document.querySelector("
                 "'[data-task-editor-form-error]').textContent"
-                ".includes('Wikidata is unavailable')"
+                ".includes('upstream service is unavailable')"
             )
             upstream_text = await form_error.inner_text()
-            assert "Wikidata is unavailable" in upstream_text
+            assert "upstream service is unavailable" in upstream_text
+            assert "RAW_SERVER_UPSTREAM_ERROR" not in upstream_text
             assert await editor.is_visible()
             assert await editor.get_attribute("data-submitting") == "false"
             assert not await submit_button.is_disabled()
@@ -4311,3 +4315,298 @@ async def _keyboard_error_recovery_flow(base_url):
 
 def test_browser_smoke_inline_editor_keyboard_error_recovery(live_server):
     _run_browser_scenario(_keyboard_error_recovery_flow, live_server)
+
+
+async def _inline_edit_localization_flow(base_url):
+    task = _task_payload(
+        qid="Q1801",
+        label="Localization Task",
+        task_type="missing_birthdate",
+        action="Original action",
+        hint="Original hint.",
+        difficulty="beginner",
+    )
+    payload = _response_payload([task], total=1)
+    mode = {"value": "validation"}
+    edit_requests = []
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_edit(route):
+        edit_requests.append(route.request.post_data_json)
+        current = mode["value"]
+        if current == "validation":
+            await route.fulfill(
+                status=400,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_SERVER_VALIDATION_TEXT",
+                    "code": "validation_error",
+                    "fieldErrors": {
+                        "label": "RAW_SERVER_LABEL_FIELD_TEXT",
+                        "action": "RAW_SERVER_ACTION_FIELD_TEXT",
+                    },
+                    "fieldErrorCodes": {
+                        "label": "label_required",
+                        "action": "action_required",
+                    },
+                }),
+            )
+        elif current == "legacy_fallback":
+            await route.fulfill(
+                status=400,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_LEGACY_SERVER_TEXT",
+                    "code": "validation_error",
+                    "fieldErrors": {
+                        "label": "RAW_LEGACY_FIELD_TEXT",
+                    },
+                }),
+            )
+        elif current == "conflict":
+            await route.fulfill(
+                status=409,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_SERVER_CONFLICT_TEXT",
+                    "code": "conflict",
+                }),
+            )
+        elif current == "upstream":
+            await route.fulfill(
+                status=502,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_SERVER_UPSTREAM_TEXT",
+                    "code": "upstream_failure",
+                }),
+            )
+        elif current == "unknown":
+            await route.fulfill(
+                status=500,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "RAW_SERVER_UNKNOWN_TEXT",
+                    "code": "future_error_code",
+                }),
+            )
+        else:
+            await route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"status": "saved"}),
+            )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+            }""")
+            i18n_contract = await page.evaluate("""() => {
+                const i18n = window.ScoutI18n;
+                const result = {};
+                result.enConflict = i18n.t("errors.conflict");
+                result.missingDefault = i18n.t("missing.translation.key");
+                result.missingCustom = i18n.t(
+                    "missing.translation.key",
+                    {},
+                    "Safe custom fallback"
+                );
+                i18n.setLocale("fr");
+                result.missingLocale = i18n.t("errors.conflict");
+                i18n.registerCatalog("fr", {
+                    "errors.conflict": (
+                        "Cette tâche a changé. Rechargez et réessayez."
+                    )
+                });
+                result.french = i18n.t("errors.conflict");
+                result.partialFallback = i18n.t("errors.upstream_failure");
+                i18n.resetLocale();
+                result.afterReset = i18n.t("errors.conflict");
+                result.interpolated = i18n.t(
+                    "success.missing_birthdate",
+                    { qid: "Q42" }
+                );
+                return result;
+            }""")
+            assert i18n_contract["enConflict"] == (
+                "This task changed since you opened it. Review the latest "
+                "values and try again."
+            )
+            assert i18n_contract["missingDefault"] == (
+                "Something went wrong while saving. Please try again."
+            )
+            assert i18n_contract["missingCustom"] == "Safe custom fallback"
+            assert i18n_contract["missingLocale"] == (
+                i18n_contract["enConflict"]
+            )
+            assert i18n_contract["french"] == (
+                "Cette tâche a changé. Rechargez et réessayez."
+            )
+            assert i18n_contract["partialFallback"] == (
+                "Could not save changes because an upstream service is "
+                "unavailable. Please try again."
+            )
+            assert i18n_contract["afterReset"] == i18n_contract["enConflict"]
+            assert i18n_contract["interpolated"] == (
+                "Date of birth task guidance saved for Q42."
+            )
+
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+            card = page.locator("#taskList > li").first
+            editor = card.locator("[data-task-editor]")
+            await card.locator("[data-task-edit]").click()
+            await editor.wait_for(state="visible")
+            submit_button = editor.locator("[data-task-editor-submit]")
+            validation = editor.locator("[data-task-editor-validation]")
+            form_error = editor.locator("[data-task-editor-form-error]")
+            label_field = editor.locator('[data-task-editor-field="label"]')
+            action_field = editor.locator('[data-task-editor-field="action"]')
+
+            # Structured validation codes map to translations; raw server
+            # error/field strings are never shown.
+            mode["value"] = "validation"
+            await submit_button.click()
+            await validation.wait_for(state="visible")
+            validation_text = await validation.inner_text()
+            assert "Please fix the following before saving:" in validation_text
+            assert "Task label is required." in validation_text
+            assert "What to do is required." in validation_text
+            assert await label_field.locator(
+                "[data-field-error]"
+            ).inner_text() == "Task label is required."
+            assert await action_field.locator(
+                "[data-field-error]"
+            ).inner_text() == "What to do is required."
+            editor_text = await editor.inner_text()
+            for raw_text in (
+                "RAW_SERVER_VALIDATION_TEXT",
+                "RAW_SERVER_LABEL_FIELD_TEXT",
+                "RAW_SERVER_ACTION_FIELD_TEXT",
+            ):
+                assert raw_text not in editor_text
+                assert raw_text not in validation_text
+
+            # Unstructured legacy field errors use a safe localized fallback.
+            mode["value"] = "legacy_fallback"
+            await submit_button.click()
+            await validation.wait_for(state="visible")
+            fallback_text = await validation.inner_text()
+            assert "Task label is not valid." in fallback_text
+            assert await label_field.locator(
+                "[data-field-error]"
+            ).inner_text() == "Task label is not valid."
+            assert "RAW_LEGACY_SERVER_TEXT" not in await editor.inner_text()
+            assert "RAW_LEGACY_FIELD_TEXT" not in await editor.inner_text()
+
+            # Conflict and upstream failures use translation keys, not the
+            # raw server error body.
+            mode["value"] = "conflict"
+            await submit_button.click()
+            await form_error.wait_for(state="visible")
+            conflict_text = await form_error.inner_text()
+            assert "changed since you opened it" in conflict_text
+            assert "RAW_SERVER_CONFLICT_TEXT" not in conflict_text
+            assert await form_error.locator(
+                "[data-task-editor-reload]"
+            ).inner_text() == "Reload"
+
+            # A translated conflict message is used when available; an
+            # untranslated error falls back to English instead of raw text.
+            await page.evaluate("""() => {
+                window.ScoutI18n.setLocale("fr");
+            }""")
+            mode["value"] = "conflict"
+            await submit_button.click()
+            await page.wait_for_function(
+                "document.querySelector("
+                "'[data-task-editor-form-error]').textContent"
+                ".includes('Cette tâche a changé')"
+            )
+            french_conflict = await form_error.inner_text()
+            assert "Cette tâche a changé. Rechargez et réessayez." in french_conflict
+            assert "RAW_SERVER_CONFLICT_TEXT" not in french_conflict
+
+            mode["value"] = "upstream"
+            await submit_button.click()
+            await page.wait_for_function(
+                "document.querySelector("
+                "'[data-task-editor-form-error]').textContent"
+                ".includes('upstream service is unavailable')"
+            )
+            upstream_text = await form_error.inner_text()
+            assert "RAW_SERVER_UPSTREAM_TEXT" not in upstream_text
+
+            mode["value"] = "unknown"
+            await submit_button.click()
+            await page.wait_for_function(
+                "document.querySelector("
+                "'[data-task-editor-form-error]').textContent"
+                ".includes('Could not save changes. Please try again.')"
+            )
+            unknown_text = await form_error.inner_text()
+            assert "RAW_SERVER_UNKNOWN_TEXT" not in unknown_text
+
+            # Success confirmation uses the active locale and falls back to
+            # English when the locale has no success translation.
+            await page.evaluate("""() => {
+                window.ScoutI18n.registerCatalog("fr", {
+                    "success.missing_birthdate": (
+                        "Tâche enregistrée pour {qid}."
+                    )
+                });
+                window.ScoutI18n.setLocale("fr");
+            }""")
+            mode["value"] = "success"
+            await submit_button.click()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            status = page.locator("[data-task-editor-status]")
+            assert await status.is_visible()
+            assert await status.inner_text() == "Tâche enregistrée pour Q1801."
+
+            await card.locator("[data-task-edit]").click()
+            await editor.wait_for(state="visible")
+            await page.evaluate("""() => {
+                window.ScoutI18n.setLocale("de");
+            }""")
+            mode["value"] = "success"
+            await editor.locator("[data-task-editor-submit]").click()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await status.inner_text() == (
+                "Date of birth task guidance saved for Q1801."
+            )
+            assert len(edit_requests) == 8
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_edit_localization(live_server):
+    _run_browser_scenario(_inline_edit_localization_flow, live_server)

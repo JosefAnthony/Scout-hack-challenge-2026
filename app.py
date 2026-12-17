@@ -33,6 +33,10 @@ from services.feature_flags import (
     read_only_mode,
 )
 from services.task_edit_service import inline_edit_csrf_token
+from services.translations import (
+    DEFAULT_LOCALE as DEFAULT_TRANSLATION_LOCALE,
+    translation_bundles,
+)
 from services.property_catalog import (
     property_applicability_map,
     property_options,
@@ -87,6 +91,14 @@ def inject_property_catalog():
         "property_options": property_options(),
         "property_topics_json": property_applicability_map(),
         "task_labels_json": task_labels(),
+    }
+
+
+@app.context_processor
+def inject_translations():
+    return {
+        "i18n_catalogs_json": translation_bundles(),
+        "i18n_default_locale": DEFAULT_TRANSLATION_LOCALE,
     }
 
 

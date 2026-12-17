@@ -140,6 +140,11 @@
     </div>
 </footer>
 
+<script>
+window.SCOUT_I18N_CATALOGS = {{ i18n_catalogs_json | tojson }};
+window.SCOUT_I18N_DEFAULT_LOCALE = {{ i18n_default_locale | tojson }};
+</script>
+<script src="/static/i18n.js"></script>
 <script src="/static/edit-analytics.js"></script>
 <script src="/static/task-editor.js"></script>
 <script>

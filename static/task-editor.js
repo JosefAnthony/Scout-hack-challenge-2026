@@ -71,6 +71,103 @@
         return normalizeLanguageCode(lang || "en") || "en";
     }
 
+    function translateMessage(key, params, fallback) {
+        const i18n = global.ScoutI18n;
+        if (i18n && typeof i18n.t === "function") {
+            return i18n.t(key, params || {}, fallback);
+        }
+        if (typeof fallback === "string" && fallback.trim()) {
+            return fallback;
+        }
+        return "Something went wrong. Please try again.";
+    }
+
+    const ERROR_CODE_TRANSLATION_KEYS = {
+        validation_error: "errors.validation_error",
+        conflict: "errors.conflict",
+        already_resolved: "errors.already_resolved",
+        upstream_failure: "errors.upstream_failure",
+        invalid_request: "errors.invalid_request",
+        invalid_edit: "errors.invalid_edit",
+        invalid_csrf: "errors.invalid_csrf",
+        feature_disabled: "errors.feature_disabled",
+        read_only_mode: "errors.read_only_mode",
+        network_error: "errors.network_error",
+        unknown: "errors.unknown"
+    };
+
+    const FIELD_ERROR_CODE_TRANSLATION_KEYS = {
+        label_required: "field_errors.label_required",
+        label_invalid: "field_errors.label_invalid",
+        action_required: "field_errors.action_required",
+        action_invalid: "field_errors.action_invalid",
+        hint_invalid: "field_errors.hint_invalid",
+        genre_required: "field_errors.genre_required",
+        language_invalid: "field_errors.language_invalid",
+        statement_required: "field_errors.statement_required",
+        qid_invalid: "field_errors.qid_invalid",
+        task_type_invalid: "field_errors.task_type_invalid",
+        request_invalid: "field_errors.request_invalid",
+        changes_invalid: "field_errors.changes_invalid",
+        expected_label_invalid: "field_errors.expected_label_invalid",
+        invalid_edit: "field_errors.request_invalid"
+    };
+
+    const LEGACY_FIELD_ERROR_CODE_BY_MESSAGE = {
+        "Task label is required.": "label_required",
+        "Task label must be text.": "label_invalid",
+        "What to do is required.": "action_required",
+        "What to do must be text.": "action_invalid",
+        "Where to look must be text.": "hint_invalid",
+        "Enter one genre value.": "genre_required",
+        "Choose a valid description language.": "language_invalid",
+        "Select a statement to reference.": "statement_required",
+        "Invalid qid.": "qid_invalid",
+        "Invalid taskType.": "task_type_invalid",
+        "Invalid edit request.": "request_invalid",
+        "Invalid edit changes.": "changes_invalid",
+        "Invalid expected label.": "expected_label_invalid"
+    };
+
+    function errorTranslationKey(code, status) {
+        const normalized = typeof code === "string" ? code.trim() : "";
+        if (normalized && ERROR_CODE_TRANSLATION_KEYS[normalized]) {
+            return ERROR_CODE_TRANSLATION_KEYS[normalized];
+        }
+        if (status === 409) return ERROR_CODE_TRANSLATION_KEYS.conflict;
+        if (status === 502 || status === 503) {
+            return ERROR_CODE_TRANSLATION_KEYS.upstream_failure;
+        }
+        if (status === 400) return ERROR_CODE_TRANSLATION_KEYS.validation_error;
+        if (!status) return ERROR_CODE_TRANSLATION_KEYS.network_error;
+        return ERROR_CODE_TRANSLATION_KEYS.unknown;
+    }
+
+    function fieldErrorTranslationKey(
+        fieldErrorCodes,
+        fieldErrors,
+        fieldName
+    ) {
+        const code = (
+            fieldErrorCodes &&
+            typeof fieldErrorCodes[fieldName] === "string"
+                ? fieldErrorCodes[fieldName].trim()
+                : ""
+        );
+        if (code) {
+            return FIELD_ERROR_CODE_TRANSLATION_KEYS[code] || "";
+        }
+        const rawMessage = (
+            fieldErrors && typeof fieldErrors[fieldName] === "string"
+                ? fieldErrors[fieldName].trim()
+                : ""
+        );
+        const legacyCode = LEGACY_FIELD_ERROR_CODE_BY_MESSAGE[rawMessage];
+        return legacyCode
+            ? (FIELD_ERROR_CODE_TRANSLATION_KEYS[legacyCode] || "")
+            : "";
+    }
+
     function taskRequiresEntityData(task) {
         const registration = getTaskTypeEditor(task && task.taskType);
         return Boolean(registration && registration.requiresEntityData);
@@ -164,6 +261,7 @@
                 label: "Task label",
                 type: "text",
                 required: true,
+                requiredMessageKey: "field_errors.label_required",
                 help: "Shown as the task title in results."
             },
             {
@@ -172,6 +270,7 @@
                 type: "textarea",
                 rows: 2,
                 required: true,
+                requiredMessageKey: "field_errors.action_required",
                 help: actionHelp
             },
             {
@@ -208,7 +307,9 @@
                     )
                 },
                 buildPayload: createTaskPayloadBuilder("missing_birthdate"),
-                successMessage: task => (
+                successMessage: task => translateMessage(
+                    "success.missing_birthdate",
+                    { qid: task.qid },
                     `Date of birth task guidance saved for ${task.qid}.`
                 )
             },
@@ -241,7 +342,8 @@
                                 "submissions. Use the down arrow to browse " +
                                 "suggestions."
                             ),
-                            requiredMessage: "Enter one genre value."
+                            requiredMessage: "Enter one genre value.",
+                            requiredMessageKey: "field_errors.genre_required"
                         },
                         ...createCommonTaskFields(
                             "Tell editors which genre to add and where to " +
@@ -264,7 +366,9 @@
                         genre: genre || null
                     };
                 },
-                successMessage: task => (
+                successMessage: task => translateMessage(
+                    "success.missing_genre",
+                    { qid: task.qid },
                     `Genre task guidance saved for ${task.qid}.`
                 )
             },
@@ -301,7 +405,9 @@
                         language: language || null
                     };
                 },
-                successMessage: task => (
+                successMessage: task => translateMessage(
+                    "success.missing_description",
+                    { qid: task.qid },
                     `Description task guidance saved for ${task.qid}.`
                 )
             },
@@ -323,6 +429,9 @@
                             ),
                             requiredMessage: (
                                 "Select a statement to reference."
+                            ),
+                            requiredMessageKey: (
+                                "field_errors.statement_required"
                             )
                         },
                         ...createCommonTaskFields(
@@ -340,7 +449,9 @@
                         statementId: values.statement || null
                     };
                 },
-                successMessage: task => (
+                successMessage: task => translateMessage(
+                    "success.missing_reference",
+                    { qid: task.qid },
                     `Reference task guidance saved for ${task.qid}.`
                 )
             },
@@ -355,7 +466,9 @@
                 buildPayload: createTaskPayloadBuilder(
                     "missing_official_website"
                 ),
-                successMessage: task => (
+                successMessage: task => translateMessage(
+                    "success.missing_official_website",
+                    { qid: task.qid },
                     `Official website task guidance saved for ${task.qid}.`
                 )
             },
@@ -370,7 +483,9 @@
                 buildPayload: createTaskPayloadBuilder(
                     "missing_place_of_birth"
                 ),
-                successMessage: task => (
+                successMessage: task => translateMessage(
+                    "success.missing_place_of_birth",
+                    { qid: task.qid },
                     `Place of birth task guidance saved for ${task.qid}.`
                 )
             }
@@ -859,7 +974,12 @@
         summary.replaceChildren();
         const intro = document.createElement("p");
         intro.textContent = (
-            introText || "Please fix the following before saving:"
+            introText ||
+            translateMessage(
+                "errors.validation_summary",
+                {},
+                "Please fix the following before saving:"
+            )
         );
         summary.appendChild(intro);
         const list = document.createElement("ul");
@@ -906,9 +1026,16 @@
             const control = form.elements[field.name];
             if (!control) return;
             if (!String(control.value || "").trim()) {
-                const message = (
+                const fallback = (
                     field.requiredMessage || `${field.label} is required.`
                 );
+                const message = field.requiredMessageKey
+                    ? translateMessage(
+                        field.requiredMessageKey,
+                        { label: field.label },
+                        fallback
+                    )
+                    : fallback;
                 setFieldValidationError(editor, field, message);
                 messages.push(message);
             }
@@ -1643,28 +1770,6 @@
         }));
     }
 
-    function serverFailureMessage(status) {
-        if (status === 409) {
-            return (
-                "This task changed before your edit could be saved. " +
-                "Review the latest values and try again."
-            );
-        }
-        if (status === 502 || status === 503) {
-            return (
-                "Could not save changes because an upstream service is " +
-                "unavailable. Please try again."
-            );
-        }
-        if (!status) {
-            return (
-                "Could not reach Scout to save your changes. Check your " +
-                "connection and try again."
-            );
-        }
-        return "Could not save changes. Please try again.";
-    }
-
     function applyServerError(editor, task, status, payload) {
         clearEditorValidation(editor);
         const body = (
@@ -1681,23 +1786,46 @@
                 ? body.fieldErrors
                 : {}
         );
+        const fieldErrorCodes = (
+            body.fieldErrorCodes &&
+            typeof body.fieldErrorCodes === "object" &&
+            !Array.isArray(body.fieldErrorCodes)
+                ? body.fieldErrorCodes
+                : {}
+        );
         const fields = formFieldsForTask(task || {
             taskType: editor ? editor.dataset.taskType || "" : ""
         });
         const messages = [];
         const mappedFieldErrors = {};
-        Object.keys(fieldErrors).forEach(name => {
-            const message = (
-                typeof fieldErrors[name] === "string"
-                    ? fieldErrors[name].trim()
-                    : ""
-            );
-            if (!message) return;
-            mappedFieldErrors[name] = message;
+        const fieldNames = Array.from(new Set([
+            ...Object.keys(fieldErrorCodes),
+            ...Object.keys(fieldErrors)
+        ]));
+        fieldNames.forEach(name => {
             const field = fields.find(item => item.name === name) || {
                 name: name,
                 label: name
             };
+            const fieldLabel = field.label || name;
+            const genericFieldFallback = translateMessage(
+                "field_errors.fallback_labeled",
+                { label: fieldLabel },
+                "This value is not valid."
+            );
+            const translationKey = fieldErrorTranslationKey(
+                fieldErrorCodes,
+                fieldErrors,
+                name
+            );
+            const message = translationKey
+                ? translateMessage(
+                    translationKey,
+                    { label: fieldLabel },
+                    genericFieldFallback
+                )
+                : genericFieldFallback;
+            mappedFieldErrors[name] = message;
             const wrapper = Array.from(
                 editor.querySelectorAll("[data-task-editor-field]")
             ).find(item => (
@@ -1711,11 +1839,18 @@
             }
             messages.push(message);
         });
-        const errorText = (
-            typeof body.error === "string" ? body.error.trim() : ""
+        const code = typeof body.code === "string" ? body.code.trim() : "";
+        const translationKey = errorTranslationKey(code, status);
+        const generalFallback = translateMessage(
+            "errors.fallback",
+            {},
+            "Something went wrong. Please try again."
         );
-        const generalMessage = errorText || serverFailureMessage(status);
-        const code = typeof body.code === "string" ? body.code : "";
+        const generalMessage = translateMessage(
+            translationKey,
+            {},
+            generalFallback
+        );
         const isConflict = (
             status === 409 ||
             code === "conflict" ||
@@ -1725,7 +1860,11 @@
             showValidationSummary(editor, messages);
         } else {
             showEditorFormAlert(editor, generalMessage, isConflict ? {
-                actionLabel: "Reload",
+                actionLabel: translateMessage(
+                    "actions.reload",
+                    {},
+                    "Reload"
+                ),
                 onAction: function () {
                     reloadEditorAfterConflict(editor, task);
                 }

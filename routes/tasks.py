@@ -20,7 +20,7 @@ from services.edit_analytics import EditAnalyticsError, record_edit_event
 from services.task_edit_service import (
     InlineEditError,
     apply_inline_edit,
-    inline_edit_write_error,
+    inline_edit_write_error_response,
     validate_inline_edit_csrf_token,
     validate_inline_edit_request,
 )
@@ -396,14 +396,17 @@ def get_tasks() -> ResponseReturnValue:
 @task_routes.route('/edits', methods=['POST'])
 def submit_task_edit() -> ResponseReturnValue:
     """Validate and accept an inline task edit write request."""
-    write_error = inline_edit_write_error()
+    write_error = inline_edit_write_error_response()
     if write_error is not None:
-        status, message = write_error
-        return jsonify({"error": message}), status
+        status, message, code = write_error
+        return jsonify({"error": message, "code": code}), status
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        return jsonify({"error": "Invalid edit request."}), 400
+        return jsonify({
+            "error": "Invalid edit request.",
+            "code": "invalid_request",
+        }), 400
 
     submitted_token = (
         request.headers.get("X-CSRF-Token")
@@ -413,7 +416,10 @@ def submit_task_edit() -> ResponseReturnValue:
         or ""
     )
     if not validate_inline_edit_csrf_token(submitted_token):
-        return jsonify({"error": "Invalid or missing CSRF token."}), 400
+        return jsonify({
+            "error": "Invalid or missing CSRF token.",
+            "code": "invalid_csrf",
+        }), 400
 
     try:
         edit = validate_inline_edit_request(payload)
@@ -428,6 +434,8 @@ def submit_task_edit() -> ResponseReturnValue:
         }
         if exc.field_errors:
             body["fieldErrors"] = exc.field_errors
+        if exc.field_error_codes:
+            body["fieldErrorCodes"] = exc.field_error_codes
         return jsonify(body), exc.status_code
     except Exception:
         logger.exception("Inline task edit failed")
