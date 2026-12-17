@@ -9,6 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css?v=10">
+    <link rel="stylesheet" href="/static/task-editors.css?v=1">
     <script src="/static/task-labels.js?v=1" data-fallback-title="{{ t('scout-label-fallback') }}"></script>
 </head>
 <body>
@@ -578,6 +579,21 @@ async function init() {
 init();
 </script>
 
+<script src="/static/task-editors.js?v=2"
+    data-msg-open="{{ t('scout-editor-open') }}"
+    data-msg-description-title="{{ t('scout-editor-description-title') }}"
+    data-msg-language="{{ t('scout-editor-language') }}"
+    data-msg-description-guidance-phrase="{{ t('scout-editor-description-guidance-phrase') }}"
+    data-msg-description-guidance-case="{{ t('scout-editor-description-guidance-case') }}"
+    data-msg-description-guidance-verify="{{ t('scout-editor-description-guidance-verify') }}"
+    data-msg-description-label="{{ t('scout-editor-description-label') }}"
+    data-msg-counter="{{ t('scout-editor-counter') }}"
+    data-msg-description-submit="{{ t('scout-editor-description-submit') }}"
+    data-msg-cancel="{{ t('scout-editor-cancel') }}"
+    data-msg-description-empty="{{ t('scout-editor-description-empty') }}"
+    data-msg-description-too-long="{{ t('scout-editor-description-too-long') }}"
+    data-msg-description-done="{{ t('scout-editor-description-done') }}"
+    data-msg-open-wikidata="{{ t('scout-editor-open-wikidata') }}"></script>  
 <script src="/static/language-selector.js?v=3"></script>
 </body>
 </html>
