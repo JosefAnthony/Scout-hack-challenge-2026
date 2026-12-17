@@ -1,7 +1,7 @@
 from flask import Blueprint, abort, render_template, request
 
 from services.task_details import build_task_detail
-from services.task_edit_service import inline_edit_csrf_token
+from services.edit_request_security import inline_edit_csrf_token
 
 task_detail_routes = Blueprint("task_detail", __name__)
 

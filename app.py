@@ -32,7 +32,7 @@ from services.feature_flags import (
     inline_editing_enabled,
     read_only_mode,
 )
-from services.task_edit_service import inline_edit_csrf_token
+from services.edit_request_security import inline_edit_csrf_token
 from services.translations import (
     DEFAULT_LOCALE as DEFAULT_TRANSLATION_LOCALE,
     translation_bundles,

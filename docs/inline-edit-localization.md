@@ -26,8 +26,8 @@ pages by `services/translations.py` (injected as
 | `network_error` (client-side) | `errors.network_error` |
 | `unknown` (client-side) | `errors.unknown` |
 
-The canonical backend mapping is
-`EDIT_ERROR_TRANSLATION_KEYS` in `services/task_edit_service.py`.
+The canonical backend mapping is `EDIT_ERROR_TRANSLATION_KEYS` in
+`services/edit_service.py` (re-exported by `services/task_edit_service.py`).
 
 ## Field validation codes
 
