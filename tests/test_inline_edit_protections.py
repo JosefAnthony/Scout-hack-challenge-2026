@@ -52,6 +52,30 @@ def _csrf_token_from_home(client):
     return match.group(1)
 
 
+def _csrf_token_from_detail(client):
+    response = client.get("/tasks/Q42/missing_birthdate")
+    assert response.status_code == 200
+    match = re.search(
+        r'<meta name="csrf-token" content="([^"]+)"',
+        response.get_data(as_text=True),
+    )
+    assert match
+    with client.session_transaction() as session:
+        assert session["inline_edit_csrf"] == match.group(1)
+    return match.group(1)
+
+
+def test_inline_edit_csrf_token_is_session_scoped_and_available_to_editor(client):
+    home_token = _csrf_token_from_home(client)
+    detail_token = _csrf_token_from_detail(client)
+
+    assert detail_token == home_token
+
+    other_client = client.application.test_client()
+    other_token = _csrf_token_from_home(other_client)
+    assert other_token != home_token
+
+
 def test_inline_edit_rejects_missing_csrf_token(client):
     missing = client.post("/api/tasks/edits", json=_edit_payload())
 
