@@ -1566,6 +1566,8 @@ button.campaign-action:disabled { cursor: wait; }
 
 .task-editor-status[hidden] { display: none; }
 
+.task-editor-status:empty { display: none; }
+
 .task-editor-heading {
     font-family: var(--font-serif);
     font-size: 16px;

@@ -522,7 +522,7 @@
                 <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
                 ${control}
                 ${help}
-                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" aria-atomic="true" hidden></p>
             </div>`;
     }
 
@@ -533,8 +533,8 @@
         const fields = formFieldsForTask(task);
         return `
                 <form class="task-editor-form" data-task-editor-form data-submitting="false" novalidate${requiresPrerequisite ? " hidden" : ""}>
-                    <div class="task-editor-form-error" data-task-editor-form-error role="alert" aria-live="assertive" tabindex="-1" hidden></div>
-                    <div class="task-editor-validation" data-task-editor-validation role="alert" aria-live="assertive" tabindex="-1" hidden></div>
+                    <div class="task-editor-form-error" data-task-editor-form-error role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1" hidden></div>
+                    <div class="task-editor-validation" data-task-editor-validation role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1" hidden></div>
                     ${fields.map(field => renderFormField(field, editorAttrId)).join("")}
                     <div class="task-editor-actions">
                         <button type="submit" class="btn-primary task-editor-save" data-task-editor-submit>Save changes</button>
@@ -576,9 +576,9 @@
         const registration = getTaskTypeEditor(task.taskType);
         if (!registration) {
             return `
-            <section class="task-editor" id="${editorAttrId}" data-task-editor data-task-type="${taskType}" data-task-qid="${escapeHtml(task.qid)}" role="region" aria-label="Edit task: ${taskType} for ${label}" hidden>
-                <h3 class="task-editor-heading">Edit task: ${taskType}</h3>
-                <p class="task-editor-meta"><code>${escapeHtml(task.qid)}</code> · ${escapeHtml(task.property || "")}</p>
+            <section class="task-editor" id="${editorAttrId}" data-task-editor data-task-type="${taskType}" data-task-qid="${escapeHtml(task.qid)}" role="region" tabindex="-1" aria-label="Edit task: ${taskType} for ${label}" aria-labelledby="${editorAttrId}-heading ${editorAttrId}-context" aria-describedby="${editorAttrId}-meta" hidden>
+                <h3 class="task-editor-heading" id="${editorAttrId}-heading">Edit task: ${taskType}</h3><span class="sr-only" id="${editorAttrId}-context"> for ${label}</span>
+                <p class="task-editor-meta" id="${editorAttrId}-meta"><code>${escapeHtml(task.qid)}</code> · ${escapeHtml(task.property || "")}</p>
                 <div class="task-editor-unsupported" data-task-editor-unsupported role="status">
                     Inline editing is not available for task type <code>${taskType}</code>.
                 </div>
@@ -588,17 +588,17 @@
             </section>`;
         }
         return `
-            <section class="task-editor" id="${editorAttrId}" data-task-editor data-task-type="${taskType}" data-task-qid="${escapeHtml(task.qid)}" role="region" aria-label="Edit task: ${taskType} for ${label}" hidden>
-                <h3 class="task-editor-heading">Edit task: ${taskType}</h3>
-                <p class="task-editor-meta"><code>${escapeHtml(task.qid)}</code> · ${escapeHtml(task.property || "")}</p>
-                <div class="task-editor-loading" data-task-editor-loading role="status" aria-live="polite" hidden>
+            <section class="task-editor" id="${editorAttrId}" data-task-editor data-task-type="${taskType}" data-task-qid="${escapeHtml(task.qid)}" role="region" tabindex="-1" aria-label="Edit task: ${taskType} for ${label}" aria-labelledby="${editorAttrId}-heading ${editorAttrId}-context" aria-describedby="${editorAttrId}-meta" hidden>
+                <h3 class="task-editor-heading" id="${editorAttrId}-heading">Edit task: ${taskType}</h3><span class="sr-only" id="${editorAttrId}-context"> for ${label}</span>
+                <p class="task-editor-meta" id="${editorAttrId}-meta"><code>${escapeHtml(task.qid)}</code> · ${escapeHtml(task.property || "")}</p>
+                <div class="task-editor-loading" data-task-editor-loading role="status" aria-live="polite" aria-atomic="true" hidden>
                     <span class="task-editor-spinner" aria-hidden="true"></span>
                     <div>
                         <p class="task-editor-loading-title">Loading task data…</p>
                         <p class="task-editor-loading-detail" data-task-editor-loading-detail>Fetching current Wikidata information.</p>
                     </div>
                 </div>
-                <div class="task-editor-error" data-task-editor-error role="alert" hidden>
+                <div class="task-editor-error" data-task-editor-error role="alert" aria-live="assertive" aria-atomic="true" hidden>
                     <p data-task-editor-error-message>Could not load current Wikidata data for this task.</p>
                     <button type="button" class="task-editor-retry" data-task-editor-retry>Retry</button>
                 </div>
@@ -618,6 +618,35 @@
                 </div>
             </div>
         </div>`;
+    }
+
+    function trapDiscardDialogFocus(event) {
+        if (event.key !== "Tab") return;
+        const overlay = document.querySelector("[data-task-discard-overlay]");
+        if (!overlay || overlay.hidden) return;
+        const focusable = Array.from(
+            overlay.querySelectorAll(
+                "button, [href], input, select, textarea, " +
+                "[tabindex]:not([tabindex='-1'])"
+            )
+        ).filter(element => (
+            !element.disabled &&
+            !element.hidden &&
+            element.getAttribute("aria-hidden") !== "true"
+        ));
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+            if (active === first || !overlay.contains(active)) {
+                event.preventDefault();
+                last.focus({ preventScroll: true });
+            }
+        } else if (active === last || !overlay.contains(active)) {
+            event.preventDefault();
+            first.focus({ preventScroll: true });
+        }
     }
 
     function ensureOverlay() {
@@ -645,6 +674,7 @@
         if (discardButton) {
             discardButton.addEventListener("click", confirmDiscard);
         }
+        document.addEventListener("keydown", trapDiscardDialogFocus);
         return overlay;
     }
 
@@ -735,7 +765,10 @@
                 error.textContent = "";
             }
             const control = field.querySelector("input, textarea, select");
-            if (control) control.removeAttribute("aria-invalid");
+            if (control) {
+                control.removeAttribute("aria-invalid");
+                control.removeAttribute("aria-errormessage");
+            }
         });
     }
 
@@ -768,8 +801,13 @@
         if (!wrapper) return;
         wrapper.classList.add("is-invalid");
         const control = wrapper.querySelector("input, textarea, select");
-        if (control) control.setAttribute("aria-invalid", "true");
         const error = wrapper.querySelector("[data-field-error]");
+        if (control) {
+            control.setAttribute("aria-invalid", "true");
+            if (error && error.id) {
+                control.setAttribute("aria-errormessage", error.id);
+            }
+        }
         if (error) {
             error.textContent = message;
             error.hidden = false;
@@ -834,6 +872,7 @@
             error.textContent = "";
         }
         control.removeAttribute("aria-invalid");
+        control.removeAttribute("aria-errormessage");
         const form = control.form;
         if (form && !form.querySelector("[data-task-editor-field].is-invalid")) {
             const summary = form.querySelector(
@@ -849,10 +888,40 @@
     function focusFirstEditorField(editor) {
         const field = editor.querySelector(
             "[data-task-editor-statement]:not([disabled]), " +
-            "input, textarea, [data-task-editor-submit]"
+            "input:not([disabled]), textarea:not([disabled]), " +
+            "[data-task-editor-submit]:not([disabled])"
         );
         if (field && !field.disabled && !field.hidden) {
             field.focus({ preventScroll: true });
+        }
+    }
+
+    function focusEditorOnOpen(editor, options = {}) {
+        if (!editor || editor.hidden) return;
+        if (
+            !options.loading &&
+            editor.dataset.prerequisiteState === "ready"
+        ) {
+            focusFirstEditorField(editor);
+            return;
+        }
+        if (typeof editor.focus === "function") {
+            editor.focus({ preventScroll: true });
+        }
+    }
+
+    function focusEditorDuringSubmit(editor, form) {
+        if (!global.document) return;
+        const active = global.document.activeElement;
+        const submitButton = form
+            ? form.querySelector("[data-task-editor-submit]")
+            : null;
+        if (
+            !active ||
+            active === submitButton ||
+            !editor.contains(active)
+        ) {
+            editor.focus({ preventScroll: true });
         }
     }
 
@@ -870,6 +939,14 @@
         if (trigger) {
             trigger.setAttribute("aria-expanded", "false");
             trigger.focus({ preventScroll: true });
+        } else if (editor) {
+            const card = editor.closest("li, article, .task-detail-card");
+            if (card) {
+                if (!card.hasAttribute("tabindex")) {
+                    card.setAttribute("tabindex", "-1");
+                }
+                card.focus({ preventScroll: true });
+            }
         }
         if (scrollTarget !== null) {
             window.scrollTo({
@@ -973,13 +1050,21 @@
     function loadEditorPrerequisite(editor, task, options = {}) {
         if (!editor || !task) return Promise.resolve(false);
         const registration = getTaskTypeEditor(task.taskType);
-        if (!registration) return Promise.resolve(false);
+        if (!registration) {
+            if (options.focusFirst !== false) {
+                focusEditorOnOpen(editor, { loading: true });
+            }
+            return Promise.resolve(false);
+        }
         clearEditorValidation(editor);
         const required = taskRequiresEntityData(task);
         setPrerequisiteState(editor, required ? "loading" : "ready", required);
         if (!required) {
             if (options.focusFirst !== false) focusFirstEditorField(editor);
             return Promise.resolve(true);
+        }
+        if (options.focusFirst !== false) {
+            focusEditorOnOpen(editor, { loading: true });
         }
 
         const requestId = String(
@@ -1097,19 +1182,20 @@
             status = document.createElement("div");
             status.className = "task-editor-status";
             status.setAttribute("data-task-editor-status", "");
-            status.setAttribute("role", "status");
-            status.setAttribute("aria-live", "polite");
-            status.hidden = true;
             document.body.appendChild(status);
         }
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        status.setAttribute("aria-atomic", "true");
+        status.hidden = false;
         return status;
     }
 
     function showEditorStatus(message) {
         if (!message) return;
         const status = ensureStatusRegion();
+        status.textContent = "";
         status.textContent = message;
-        status.hidden = false;
     }
 
     function resolveSuccessMessage(registration, task, payload) {
@@ -1356,6 +1442,7 @@
             recordEditorEvent("editor_failed", task);
             return false;
         }
+        focusEditorDuringSubmit(editor, form);
         const response = await sendEditRequest(task, values);
         if (!response || !response.ok) {
             setEditorSubmitting(editor, false);
@@ -1392,11 +1479,30 @@
     function syncAccessibleLabels(editor, trigger, task) {
         const label = `Edit task: ${task.taskType} for ${task.label || task.qid}`;
         if (trigger) trigger.setAttribute("aria-label", label);
-        if (editor) editor.setAttribute("aria-label", label);
+        if (editor) {
+            editor.setAttribute("aria-label", label);
+            const context = editor.querySelector('[id$="-context"]');
+            if (context) {
+                context.textContent = ` for ${task.label || task.qid}`;
+            }
+        }
     }
 
     function showDiscardConfirmation(trigger, editor, task, intent, close) {
-        pendingClose = { trigger, editor, task, intent, close };
+        const returnFocus = (
+            document.activeElement &&
+            typeof document.activeElement.focus === "function"
+                ? document.activeElement
+                : null
+        );
+        pendingClose = {
+            trigger,
+            editor,
+            task,
+            intent,
+            close,
+            returnFocus
+        };
         const overlay = ensureOverlay();
         overlay.hidden = false;
         const continueButton = overlay.querySelector(
@@ -1419,12 +1525,19 @@
         pendingClose = null;
         hideDiscardConfirmation();
         if (pending && pending.editor && !pending.editor.hidden) {
-            const firstField = pending.editor.querySelector(
-                "input, textarea, button"
+            const returnFocus = pending.returnFocus;
+            const target = (
+                returnFocus &&
+                pending.editor.contains(returnFocus) &&
+                !returnFocus.disabled &&
+                typeof returnFocus.focus === "function"
+                    ? returnFocus
+                    : pending.editor.querySelector(
+                        "input:not([disabled]), textarea:not([disabled]), " +
+                        "select:not([disabled]), button:not([disabled])"
+                    )
             );
-            if (firstField && !firstField.disabled) {
-                firstField.focus({ preventScroll: true });
-            }
+            if (target) target.focus({ preventScroll: true });
         }
     }
 
@@ -1614,9 +1727,14 @@
         mountSingle
     };
 
-    if (document.body) {
+    function initializeEditorChrome() {
         ensureOverlay();
+        ensureStatusRegion();
+    }
+
+    if (document.body) {
+        initializeEditorChrome();
     } else {
-        document.addEventListener("DOMContentLoaded", ensureOverlay);
+        document.addEventListener("DOMContentLoaded", initializeEditorChrome);
     }
 })(window);

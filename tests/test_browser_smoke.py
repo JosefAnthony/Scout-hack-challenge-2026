@@ -3148,3 +3148,515 @@ async def _server_error_mapping_flow(base_url):
 
 def test_browser_smoke_inline_edit_server_error_mapping(live_server):
     _run_browser_scenario(_server_error_mapping_flow, live_server)
+
+
+async def _editor_accessibility_flow(base_url):
+    task = _task_payload(
+        qid="Q1301",
+        label="Accessibility Task",
+        task_type="missing_birthdate",
+        action="Original action",
+        hint="Original hint.",
+        difficulty="beginner",
+    )
+    payload = _response_payload([task], total=1)
+    mode = {"value": "conflict"}
+    request_started = asyncio.Event()
+    release = asyncio.Event()
+    edit_requests = []
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_edit(route):
+        edit_requests.append(route.request.post_data_json)
+        if mode["value"] == "conflict":
+            await route.fulfill(
+                status=409,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": (
+                        "This task changed since you opened it. Review the "
+                        "latest values and try again."
+                    ),
+                    "code": "conflict",
+                }),
+            )
+        elif mode["value"] == "delay_success":
+            request_started.set()
+            await release.wait()
+            await route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"status": "saved"}),
+            )
+        else:
+            await route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"status": "saved"}),
+            )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+            }""")
+            status = page.locator("[data-task-editor-status]")
+            assert await status.count() == 1
+            assert await status.get_attribute("role") == "status"
+            assert await status.get_attribute("aria-live") == "polite"
+            assert await status.get_attribute("aria-atomic") == "true"
+            assert not await status.is_visible()
+
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+            card = page.locator("#taskList > li").first
+            trigger = card.locator("[data-task-edit]")
+            editor = card.locator("[data-task-editor]")
+            await trigger.click()
+            await editor.wait_for(state="visible")
+
+            assert await editor.get_attribute("role") == "region"
+            assert await editor.get_attribute("tabindex") == "-1"
+            assert await trigger.get_attribute("aria-expanded") == "true"
+            assert await trigger.get_attribute("aria-controls") == (
+                await editor.get_attribute("id")
+            )
+            heading = editor.locator(".task-editor-heading")
+            heading_id = await heading.get_attribute("id")
+            context = editor.locator('[id$="-context"]')
+            context_id = await context.get_attribute("id")
+            meta_id = await editor.locator(".task-editor-meta").get_attribute(
+                "id"
+            )
+            assert await editor.get_attribute("aria-labelledby") == (
+                f"{heading_id} {context_id}"
+            )
+            assert await editor.get_attribute("aria-describedby") == meta_id
+            assert await context.inner_text() == "for Accessibility Task"
+            assert await page.get_by_role(
+                "region",
+                name="Edit task: missing_birthdate for Accessibility Task",
+            ).count() == 1
+            assert await page.evaluate("""() => {
+                const active = document.activeElement;
+                return Boolean(
+                    active &&
+                    active.matches(
+                        '#taskList [data-task-editor]:not([hidden]) ' +
+                        'input[name="label"]'
+                    )
+                );
+            }""")
+
+            controls = await editor.evaluate("""el => Array.from(
+                el.querySelectorAll("input, textarea, select")
+            ).map(control => ({
+                name: control.name,
+                id: control.id,
+                labels: Array.from(control.labels || []).map(
+                    label => label.textContent.trim()
+                ),
+                required: control.getAttribute("aria-required"),
+                describedBy: control.getAttribute("aria-describedby") || "",
+                helpExists: Boolean(
+                    document.getElementById(control.id + "-help")
+                ),
+                errorExists: Boolean(
+                    document.getElementById(control.id + "-error")
+                ),
+                errorRole: (
+                    document.getElementById(control.id + "-error") || {}
+                ).getAttribute
+                    ? document.getElementById(
+                        control.id + "-error"
+                    ).getAttribute("role")
+                    : null
+            }))""")
+            by_name = {item["name"]: item for item in controls}
+            assert set(by_name) == {"label", "action", "hint"}
+            for item in controls:
+                assert item["labels"], item
+                assert item["describedBy"], item
+                assert f"{item['id']}-help" in item["describedBy"]
+                assert f"{item['id']}-error" in item["describedBy"]
+                assert item["helpExists"] is True
+                assert item["errorExists"] is True
+                assert item["errorRole"] == "alert"
+            assert by_name["label"]["required"] == "true"
+            assert by_name["action"]["required"] == "true"
+            assert by_name["hint"]["required"] is None
+            assert "Task label" in by_name["label"]["labels"][0]
+
+            label_input = editor.locator('input[name="label"]')
+            action_input = editor.locator('textarea[name="action"]')
+            validation = editor.locator("[data-task-editor-validation]")
+            await label_input.fill("")
+            await action_input.fill("")
+            await editor.locator("[data-task-editor-submit]").click()
+            await validation.wait_for(state="visible")
+            assert await validation.get_attribute("role") == "alert"
+            assert await validation.get_attribute("aria-live") == "assertive"
+            assert await validation.get_attribute("aria-atomic") == "true"
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'#taskList [data-task-editor]:not([hidden]) "
+                "[data-task-editor-validation]')"
+            )
+            summary = await validation.inner_text()
+            assert "Task label is required." in summary
+            assert "What to do is required." in summary
+            label_error_id = await label_input.get_attribute(
+                "aria-errormessage"
+            )
+            assert label_error_id == (
+                f"{await label_input.get_attribute('id')}-error"
+            )
+            assert await label_input.get_attribute("aria-invalid") == "true"
+            assert await action_input.get_attribute("aria-invalid") == "true"
+            label_error = editor.locator(f"#{label_error_id}")
+            assert await label_error.is_visible()
+            assert await label_error.get_attribute("role") == "alert"
+            assert await label_error.get_attribute("aria-atomic") == "true"
+            assert await label_error.inner_text() == "Task label is required."
+
+            await label_input.fill("Accessible Task Updated")
+            assert await label_input.get_attribute("aria-invalid") is None
+            assert await label_input.get_attribute("aria-errormessage") is None
+            await action_input.fill("Updated accessible action")
+            await validation.wait_for(state="hidden")
+
+            mode["value"] = "conflict"
+            await editor.locator("[data-task-editor-submit]").click()
+            form_error = editor.locator("[data-task-editor-form-error]")
+            await form_error.wait_for(state="visible")
+            assert await form_error.get_attribute("role") == "alert"
+            assert await form_error.get_attribute("aria-live") == "assertive"
+            assert await form_error.get_attribute("aria-atomic") == "true"
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'#taskList [data-task-editor]:not([hidden]) "
+                "[data-task-editor-form-error]')"
+            )
+            assert "changed since you opened it" in await form_error.inner_text()
+            assert await validation.is_hidden()
+            assert await editor.is_visible()
+            assert await editor.get_attribute("data-submitting") == "false"
+            assert not await status.is_visible()
+
+            # Discard confirmation keeps focus trapped and returns focus on continue.
+            await label_input.focus()
+            await page.keyboard.press("Escape")
+            overlay = page.locator("[data-task-discard-overlay]")
+            await overlay.wait_for(state="visible")
+            dialog = overlay.locator('[role="alertdialog"]')
+            assert await dialog.get_attribute("aria-modal") == "true"
+            continue_button = overlay.locator(
+                "[data-task-discard-continue]"
+            )
+            discard_button = overlay.locator("[data-task-discard-confirm]")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'[data-task-discard-continue]')"
+            )
+            await page.keyboard.press("Tab")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'[data-task-discard-confirm]')"
+            )
+            await page.keyboard.press("Tab")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'[data-task-discard-continue]')"
+            )
+            await page.keyboard.press("Shift+Tab")
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'[data-task-discard-confirm]')"
+            )
+            await page.keyboard.press("Escape")
+            await overlay.wait_for(state="hidden")
+            assert await editor.is_visible()
+            assert await page.evaluate(
+                "() => document.activeElement === document.querySelector("
+                "'#taskList [data-task-editor]:not([hidden]) "
+                "input[name=\"label\"]')"
+            )
+
+            # Cancelling/discarding closes the editor and restores focus to the
+            # originating Edit button inside the task card.
+            await editor.locator("[data-task-editor-cancel]").click()
+            await overlay.wait_for(state="visible")
+            await discard_button.click()
+            await overlay.wait_for(state="hidden")
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.evaluate("""() => {
+                const trigger = document.querySelector(
+                    '#taskList > li [data-task-edit]'
+                );
+                return document.activeElement === trigger &&
+                    trigger.closest('li') === trigger.closest('#taskList > li');
+            }""")
+            assert await trigger.get_attribute("aria-expanded") == "false"
+            requests_after_cancel = len(edit_requests)
+
+            # Saving keeps focus in the editor while pending, then announces
+            # success and returns focus to the originating task card.
+            await trigger.click()
+            await editor.wait_for(state="visible")
+            await label_input.fill("Saved Accessible Task")
+            mode["value"] = "delay_success"
+            await editor.locator("[data-task-editor-submit]").click()
+            await asyncio.wait_for(request_started.wait(), timeout=5)
+            submit_button = editor.locator("[data-task-editor-submit]")
+            assert await submit_button.is_disabled()
+            assert await submit_button.get_attribute("aria-busy") == "true"
+            assert await editor.locator(
+                "[data-task-editor-form]"
+            ).get_attribute("aria-busy") == "true"
+            assert await editor.evaluate(
+                "el => el.contains(document.activeElement)"
+            )
+            assert await editor.evaluate(
+                "el => document.activeElement !== document.body"
+            )
+            release.set()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await status.is_visible()
+            assert await status.inner_text() == (
+                "Date of birth task guidance saved for Q1301."
+            )
+            assert await status.get_attribute("role") == "status"
+            assert await status.get_attribute("aria-live") == "polite"
+            assert await status.get_attribute("aria-atomic") == "true"
+            assert await page.evaluate("""() => {
+                const trigger = document.querySelector(
+                    '#taskList > li [data-task-edit]'
+                );
+                return document.activeElement === trigger;
+            }""")
+            assert await trigger.get_attribute("aria-expanded") == "false"
+            assert await trigger.get_attribute("aria-label") == (
+                "Edit task: missing_birthdate for Saved Accessible Task"
+            )
+            assert len(edit_requests) == requests_after_cancel + 1
+            assert await card.locator(".task-title").inner_text() == (
+                "Saved Accessible Task"
+            )
+            assert page_errors == []
+        finally:
+            release.set()
+            await browser.close()
+
+
+def test_browser_smoke_inline_editor_accessibility_and_focus(live_server):
+    _run_browser_scenario(_editor_accessibility_flow, live_server)
+
+
+async def _editor_loading_accessibility_flow(base_url):
+    tasks = [
+        _task_payload(
+            qid="Q1401",
+            label="Loading Accessibility Task",
+            task_type="missing_reference",
+            message="This item likely lacks references",
+            action="Add a reference",
+            property_label="Reference",
+            difficulty="beginner",
+        ),
+        _task_payload(
+            qid="Q1402",
+            label="Unsupported Accessibility Task",
+            task_type="missing_award",
+            message="Unsupported task",
+            action="Unsupported action",
+            property_label="Award",
+            difficulty="beginner",
+        ),
+    ]
+    payload = _response_payload(tasks, total=2)
+    entity_started = asyncio.Event()
+    release_entity = asyncio.Event()
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_entity(route):
+        entity_started.set()
+        await release_entity.wait()
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({
+                "qid": "Q1401",
+                "entity": {
+                    "id": "Q1401",
+                    "claims": {
+                        "P27": [{
+                            "id": "Q1401$statement-1",
+                            "mainsnak": {
+                                "datavalue": {"value": {"id": "Q1033"}}
+                            },
+                            "references": [],
+                        }]
+                    },
+                },
+            }),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(
+                re.compile(r".*/api/tasks/entities/Q1401"),
+                mock_entity,
+            )
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+            }""")
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            card_loading = page.locator("#taskList > li").nth(0)
+            trigger_loading = card_loading.locator("[data-task-edit]")
+            editor_loading = card_loading.locator("[data-task-editor]")
+            await trigger_loading.click()
+            await editor_loading.wait_for(state="visible")
+            await asyncio.wait_for(entity_started.wait(), timeout=5)
+            loading = editor_loading.locator("[data-task-editor-loading]")
+            await loading.wait_for(state="visible")
+            assert await loading.get_attribute("role") == "status"
+            assert await loading.get_attribute("aria-live") == "polite"
+            assert await loading.get_attribute("aria-atomic") == "true"
+            assert await editor_loading.get_attribute("aria-busy") == "true"
+            assert await editor_loading.evaluate(
+                "el => document.activeElement === el"
+            )
+            assert await editor_loading.locator(
+                "[data-task-editor-form]"
+            ).is_hidden()
+
+            release_entity.set()
+            form = editor_loading.locator("[data-task-editor-form]")
+            await form.wait_for(state="visible")
+            statement_select = editor_loading.locator(
+                "[data-task-editor-statement]"
+            )
+            await statement_select.wait_for(state="visible")
+            assert await editor_loading.evaluate(
+                "el => document.activeElement === "
+                "el.querySelector('[data-task-editor-statement]')"
+            )
+            assert await statement_select.get_attribute("aria-required") == (
+                "true"
+            )
+            select_labels = await statement_select.evaluate(
+                "el => Array.from(el.labels || []).map("
+                "label => label.textContent.trim())"
+            )
+            assert any(
+                "Statement to reference" in label for label in select_labels
+            )
+            described_by = await statement_select.get_attribute(
+                "aria-describedby"
+            )
+            assert described_by
+            assert "-help" in described_by
+            assert "-error" in described_by
+
+            await page.keyboard.press("Escape")
+            await editor_loading.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.evaluate("""() => {
+                const trigger = document.querySelectorAll(
+                    '#taskList > li [data-task-edit]'
+                )[0];
+                return document.activeElement === trigger;
+            }""")
+
+            card_unsupported = page.locator("#taskList > li").nth(1)
+            trigger_unsupported = card_unsupported.locator("[data-task-edit]")
+            editor_unsupported = card_unsupported.locator(
+                "[data-task-editor]"
+            )
+            await trigger_unsupported.click()
+            await editor_unsupported.wait_for(state="visible")
+            assert await editor_unsupported.get_attribute("role") == "region"
+            assert await page.get_by_role(
+                "region",
+                name=(
+                    "Edit task: missing_award for "
+                    "Unsupported Accessibility Task"
+                ),
+            ).count() == 1
+            assert await editor_unsupported.evaluate(
+                "el => document.activeElement === el"
+            )
+            unsupported = editor_unsupported.locator(
+                "[data-task-editor-unsupported]"
+            )
+            assert await unsupported.get_attribute("role") == "status"
+            await editor_unsupported.locator(
+                "[data-task-editor-cancel]"
+            ).click()
+            await editor_unsupported.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.evaluate("""() => {
+                const trigger = document.querySelectorAll(
+                    '#taskList > li [data-task-edit]'
+                )[1];
+                return document.activeElement === trigger;
+            }""")
+            assert page_errors == []
+        finally:
+            release_entity.set()
+            await browser.close()
+
+
+def test_browser_smoke_inline_editor_loading_accessibility(live_server):
+    _run_browser_scenario(_editor_loading_accessibility_flow, live_server)
