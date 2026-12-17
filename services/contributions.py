@@ -9,8 +9,9 @@ from urllib.parse import quote
 
 import requests
 
+from utils.user_agent import get_user_agent
+
 WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php"
-USER_AGENT = "Scout/1.0 (https://scout.toolforge.org)"
 TIMEOUT = 15
 PAGE_LIMIT = 500
 CONTRIBUTION_PAGE_LIMIT = 50
@@ -98,7 +99,7 @@ def fetch_contribution_page(
         response = requests.get(
             WIKIDATA_API_URL,
             params=dict(params),
-            headers={"User-Agent": USER_AGENT},
+            headers={"User-Agent": get_user_agent()},
             timeout=TIMEOUT,
         )
         response.raise_for_status()
@@ -234,7 +235,7 @@ def fetch_all_contributions(
         response = requests.get(
             WIKIDATA_API_URL,
             params=current_params,
-            headers={"User-Agent": USER_AGENT},
+            headers={"User-Agent": get_user_agent()},
             timeout=TIMEOUT,
         )
         response.raise_for_status()

@@ -12,13 +12,12 @@ import time
 
 import requests
 
+from utils.user_agent import user_agent_headers
+
 logger = logging.getLogger(__name__)
 
 API_URL = "https://www.wikidata.org/w/api.php"
 MAX_IDS_PER_BATCH = 50
-HEADERS = {
-    "User-Agent": "WikidataTaskFinder/1.0 (https://www.wikidata.org)"
-}
 
 
 def get_api_url():
@@ -60,7 +59,7 @@ def _fetch_batch(qids, props, languages):
 
         try:
             response = requests.get(
-                get_api_url(), params=params, headers=HEADERS, timeout=20
+                get_api_url(), params=params, headers=user_agent_headers(), timeout=20
             )
 
             if response.status_code == 200:

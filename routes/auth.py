@@ -22,6 +22,8 @@ from flask import (
     url_for,
 )
 
+from utils.user_agent import get_user_agent
+
 auth_routes = Blueprint("auth", __name__)
 
 
@@ -33,7 +35,6 @@ AUTHORIZE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/authorize"
 TOKEN_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/access_token"
 PROFILE_URL = "https://meta.wikimedia.org/w/rest.php/oauth2/resource/profile"
 WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php"
-USER_AGENT = "Scout/1.0 (https://scout.toolforge.org)"
 TIMEOUT = 15
 
 # The client id is public; the secret must come from the environment.
@@ -141,7 +142,7 @@ def _exchange_code(code):
             "redirect_uri": redirect_uri(),
         },
         auth=(client_id(), client_secret()),
-        headers={"User-Agent": USER_AGENT},
+        headers={"User-Agent": get_user_agent()},
         timeout=TIMEOUT,
     )
     response.raise_for_status()
@@ -154,7 +155,7 @@ def _exchange_code(code):
 def _fetch_profile(token):
     response = requests.get(
         PROFILE_URL,
-        headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
+        headers={"Authorization": f"Bearer {token}", "User-Agent": get_user_agent()},
         timeout=TIMEOUT,
     )
     response.raise_for_status()
@@ -177,7 +178,7 @@ def fetch_wikidata_editcount(username):
             "format": "json",
             "formatversion": "2",
         },
-        headers={"User-Agent": USER_AGENT},
+        headers={"User-Agent": get_user_agent()},
         timeout=TIMEOUT,
     )
     response.raise_for_status()
