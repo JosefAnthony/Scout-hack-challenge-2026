@@ -6,8 +6,14 @@
     "country": "nigeria",
     "geographic_scope": "Nigeria",
     "topic": "musicians",
+    "start_date": null,
+    "end_date": null,
     "status": "published",
-    "task_types": ["missing_genre", "missing_birthdate"]
+    "task_types": [
+      "missing_genre",
+      "missing_birthdate"
+    ],
+    "image_url": null
   },
   {
     "id": "african_writers",
@@ -16,8 +22,14 @@
     "country": "ghana",
     "geographic_scope": "Ghana",
     "topic": "writers",
+    "start_date": null,
+    "end_date": null,
     "status": "published",
-    "task_types": ["missing_birthdate", "missing_description"]
+    "task_types": [
+      "missing_birthdate",
+      "missing_description"
+    ],
+    "image_url": null
   },
   {
     "id": "politicians_cleanup",
@@ -26,8 +38,14 @@
     "country": "kenya",
     "geographic_scope": "Kenya",
     "topic": "politicians",
+    "start_date": null,
+    "end_date": null,
     "status": "draft",
-    "task_types": ["missing_description", "missing_reference"]
+    "task_types": [
+      "missing_description",
+      "missing_reference"
+    ],
+    "image_url": null
   },
   {
     "id": "women_in_science",
@@ -36,7 +54,14 @@
     "country": "africa",
     "geographic_scope": "Across Africa",
     "topic": "women_scientists",
+    "start_date": null,
+    "end_date": null,
     "status": "archived",
-    "task_types": ["missing_birthdate", "missing_description", "missing_reference"]
+    "task_types": [
+      "missing_birthdate",
+      "missing_description",
+      "missing_reference"
+    ],
+    "image_url": null
   }
 ]

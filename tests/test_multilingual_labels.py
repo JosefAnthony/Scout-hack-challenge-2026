@@ -289,8 +289,8 @@ def test_campaign_tasks_use_the_selected_language(client, monkeypatch):
 
     body = client.get("/api/tasks/campaign/nigerian_musicians?lang=ig").get_json()
 
-    assert body and all(t["label"] == "Naịjirịa" for t in body)
-    assert all(t["labelLanguage"] == "ig" for t in body)
+    assert body["tasks"] and all(t["label"] == "Naịjirịa" for t in body["tasks"])
+    assert all(t["labelLanguage"] == "ig" for t in body["tasks"])
 
 
 # ================= DISCOVERY =================

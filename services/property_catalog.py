@@ -25,6 +25,52 @@ logger = logging.getLogger(__name__)
 
 CATALOG_VERSION = 1
 
+# ================= QUERY LIMIT CONFIGURATION =================
+
+DEFAULT_QUERY_LIMIT = 20
+MAX_QUERY_LIMIT = 20
+QUERY_LIMIT_ENV = "SCOUT_QUERY_LIMIT"
+
+
+def _configured_query_limit() -> int:
+    """Read a safe query batch size from the environment.
+
+    Invalid, non-positive, or oversized values fall back to a safe limit so a
+    misconfiguration can never produce an unsafe WDQS request.
+    """
+    raw = os.environ.get(QUERY_LIMIT_ENV)
+
+    if raw is None or not raw.strip():
+        return DEFAULT_QUERY_LIMIT
+
+    try:
+        limit = int(raw)
+    except ValueError:
+        logger.warning(
+            "%s=%r is not a valid integer; using %s",
+            QUERY_LIMIT_ENV, raw, DEFAULT_QUERY_LIMIT,
+        )
+        return DEFAULT_QUERY_LIMIT
+
+    if limit < 1:
+        logger.warning(
+            "%s must be at least 1; using %s",
+            QUERY_LIMIT_ENV, DEFAULT_QUERY_LIMIT,
+        )
+        return DEFAULT_QUERY_LIMIT
+
+    if limit > MAX_QUERY_LIMIT:
+        logger.warning(
+            "%s=%s exceeds the maximum; using %s",
+            QUERY_LIMIT_ENV, limit, MAX_QUERY_LIMIT,
+        )
+        return MAX_QUERY_LIMIT
+
+    return limit
+
+
+QUERY_LIMIT = _configured_query_limit()
+
 CATEGORY_CLAIM = "claim"
 CATEGORY_DESCRIPTION = "description"
 CATEGORY_REFERENCE = "reference"
@@ -80,7 +126,7 @@ class GenerationRule:
 
     kind: str
     property_id: Optional[str] = None
-    language: str = "en"
+    language: Optional[str] = None
     value_variable: str = "gapValue"
     statement_variable: str = "statement"
 
@@ -90,9 +136,20 @@ class GenerationRule:
             return False
         if self.kind in (RULE_MISSING_CLAIM, RULE_MISSING_REFERENCE):
             return bool(self.property_id)
-        return bool(self.language)
+        return self.language is None or bool(_LANGUAGE_CODE.match(self.language))
 
-    def sparql_gap(self) -> str:
+    def gap_language(self, language: Optional[str] = None) -> Optional[str]:
+        if self.kind != RULE_MISSING_DESCRIPTION:
+            return None
+        return self.language or resolve_label_language(language)
+
+    def _sparql_language(self, language: Optional[str]) -> str:
+        code = self.gap_language(language)
+        if not code or not _LANGUAGE_CODE.match(code):
+            raise ValueError(f"Invalid description language: {code!r}")
+        return code
+
+    def sparql_gap(self, language: Optional[str] = None) -> str:
         """Return the SPARQL used for a specific missing-property query."""
         if self.kind == RULE_MISSING_CLAIM:
             if not self.property_id:
@@ -103,10 +160,11 @@ class GenerationRule:
             )
 
         if self.kind == RULE_MISSING_DESCRIPTION:
+            code = self._sparql_language(language)
             return (
                 "FILTER NOT EXISTS {\n"
                 "    ?item schema:description ?itemDescription.\n"
-                f'    FILTER(LANG(?itemDescription) = "{self.language}")\n'
+                f'    FILTER(LANG(?itemDescription) = "{code}")\n'
                 "  }"
             )
 
@@ -121,7 +179,7 @@ class GenerationRule:
 
         raise ValueError(f"Unknown generation rule: {self.kind}")
 
-    def sparql_condition(self) -> str:
+    def sparql_condition(self, language: Optional[str] = None) -> str:
         """Return a boolean expression for `any` task-type assignment."""
         if self.kind == RULE_MISSING_CLAIM:
             if not self.property_id:
@@ -132,10 +190,11 @@ class GenerationRule:
             )
 
         if self.kind == RULE_MISSING_DESCRIPTION:
+            code = self._sparql_language(language)
             return (
                 "NOT EXISTS {\n"
                 "  ?item schema:description ?itemDescription.\n"
-                f'  FILTER(LANG(?itemDescription) = "{self.language}")\n'
+                f'  FILTER(LANG(?itemDescription) = "{code}")\n'
                 "}"
             )
 
@@ -152,7 +211,8 @@ class GenerationRule:
 
         raise ValueError(f"Unknown generation rule: {self.kind}")
 
-    def is_gap_open(self, entity: dict[str, Any]) -> bool:
+    def is_gap_open(self, entity: dict[str, Any],
+                    language: Optional[str] = None) -> bool:
         """Validate the cached task against a wbgetentities response."""
         claims = entity.get("claims", {}) or {}
 
@@ -161,7 +221,8 @@ class GenerationRule:
 
         if self.kind == RULE_MISSING_DESCRIPTION:
             descriptions = entity.get("descriptions", {}) or {}
-            return not descriptions.get(self.language)
+            value = (descriptions.get(self.gap_language(language)) or {}).get("value")
+            return not str(value or "").strip()
 
         if self.kind == RULE_MISSING_REFERENCE:
             statements = claims.get(self.property_id or "", []) or []
@@ -304,7 +365,7 @@ PROPERTIES: dict[str, PropertyDef] = {
     "missing_description": PropertyDef(
         key="missing_description",
         label="Description",
-        description="The short English description stored on the item.",
+        description="The short description stored on the item in the selected language.",
         category=CATEGORY_DESCRIPTION,
         property_id="schema:description",
         display_label="Description",
@@ -318,10 +379,7 @@ PROPERTIES: dict[str, PropertyDef] = {
         entity_types=("person",),
         topics=None,
         sort_order=30,
-        generation=GenerationRule(
-            kind=RULE_MISSING_DESCRIPTION,
-            language="en",
-        ),
+        generation=GenerationRule(kind=RULE_MISSING_DESCRIPTION),
     ),
     "missing_reference": PropertyDef(
         key="missing_reference",
@@ -369,6 +427,54 @@ PROPERTIES: dict[str, PropertyDef] = {
             value_variable="officialWebsite",
         ),
     ),
+    "missing_place_of_birth": PropertyDef(
+        key="missing_place_of_birth",
+        label="Place of birth",
+        description="The person's place of birth (P19).",
+        category=CATEGORY_CLAIM,
+        property_id="P19",
+        display_label="Place of birth (P19)",
+        message="Missing place of birth",
+        action="Find and add the person's place of birth from a reliable source",
+        difficulty="beginner",
+        hint=(
+            "Check the person's Wikipedia article, obituaries, interviews, "
+            "or official biographies. Use the specific city or town and cite "
+            "the source."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=60,
+        generation=GenerationRule(
+            kind=RULE_MISSING_CLAIM,
+            property_id="P19",
+            value_variable="placeOfBirth",
+        ),
+    ),
+    "missing_place_of_death": PropertyDef(
+        key="missing_place_of_death",
+        label="Place of death",
+        description="The person's place of death (P20).",
+        category=CATEGORY_CLAIM,
+        property_id="P20",
+        display_label="Place of death (P20)",
+        message="Missing place of death",
+        action="Find and add the person's place of death from a reliable source",
+        difficulty="beginner",
+        hint=(
+            "Check the person's Wikipedia article, obituaries, death "
+            "certificates, or official biographies. Use the specific city or "
+            "town and cite the source."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=70,
+        generation=GenerationRule(
+            kind=RULE_MISSING_CLAIM,
+            property_id="P20",
+            value_variable="placeOfDeath",
+        ),
+    ),
 }
 
 
@@ -406,10 +512,35 @@ def topic_options() -> list[tuple[str, str]]:
     ]
 
 
+def topic_metadata() -> list[dict[str, Any]]:
+    """Public selector/API metadata derived from the topic catalog."""
+    return [
+        {
+            "key": topic.key,
+            "label": topic.label,
+            "description": topic.description,
+            "entity_types": [
+                {
+                    "key": entity_type,
+                    "label": ENTITY_TYPES[entity_type]["label"],
+                }
+                for entity_type in topic.entity_types
+            ],
+        }
+        for topic in TOPICS.values()
+    ]
+
+
 def property_options() -> list[tuple[str, str]]:
     return [("any", "Any missing property")] + [
         (prop.key, prop.label) for prop in implemented_properties()
     ]
+
+
+def property_descriptions() -> dict[str, str]:
+    return {
+        prop.key: prop.description for prop in implemented_properties()
+    }
 
 
 def task_labels() -> dict[str, str]:
@@ -492,7 +623,26 @@ def validate_selection(topic: str, task_type: str) -> None:
         )
 
 
-def gap_sparql(task_type: str) -> str:
+def validate_selection_multi(topic: str, task_types: list[str]) -> None:
+    """Validate a single or multi-select task type selection."""
+    if topic != "all" and not get_topic(topic):
+        raise ValueError(
+            f"Unknown topic: '{topic}'. Supported: all, {', '.join(sorted(TOPICS))}"
+        )
+
+    if not task_types:
+        raise ValueError("At least one task type must be selected")
+
+    if "any" in task_types:
+        if len(task_types) > 1:
+            raise ValueError("'any' cannot be combined with other task types")
+        return
+
+    for task_type in task_types:
+        validate_selection(topic, task_type)
+
+
+def gap_sparql(task_type: str, language: Optional[str] = None) -> str:
     prop = get_property(task_type)
     if not prop:
         raise ValueError(f"Unknown task type: '{task_type}'")
@@ -500,15 +650,21 @@ def gap_sparql(task_type: str) -> str:
         raise ValueError(
             f"Task type '{task_type}' is registered but not implemented yet."
         )
-    return prop.generation.sparql_gap()
+    return prop.generation.sparql_gap(language)
 
 
-def is_gap_open(task_type: str, entity: dict[str, Any]) -> bool:
+def is_gap_open(task_type: str, entity: dict[str, Any],
+                language: Optional[str] = None) -> bool:
     prop = get_property(task_type)
     if not prop:
         # Unknown task types are kept so they are not silently dropped.
         return True
-    return prop.generation.is_gap_open(entity)
+    return prop.generation.is_gap_open(entity, language)
+
+
+def gap_language(task_type: str, language: Optional[str] = None) -> Optional[str]:
+    prop = get_property(task_type or "")
+    return prop.generation.gap_language(language) if prop else None
 
 
 def campaign_task_types_are_valid(campaigns: Iterable[dict[str, Any]]) -> bool:
@@ -611,10 +767,10 @@ def label_language_chain(language: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(chain))
 
 
-def validation_languages() -> tuple[str, ...]:
-    """Languages wbgetentities must return for gap validation to work."""
+def validation_languages(language: Optional[str] = None) -> tuple[str, ...]:
+    """Languages wbgetentities must return for the selected gap language."""
     return tuple(dict.fromkeys(
-        prop.generation.language
+        prop.generation.gap_language(language)
         for prop in implemented_properties()
         if prop.generation.kind == RULE_MISSING_DESCRIPTION
     ))
@@ -622,4 +778,21 @@ def validation_languages() -> tuple[str, ...]:
 
 def entity_languages(language: str) -> tuple[str, ...]:
     """Every language one wbgetentities call needs for labels and validation."""
-    return tuple(dict.fromkeys(label_language_chain(language) + validation_languages()))
+    return tuple(dict.fromkeys(
+        label_language_chain(language) + validation_languages(language)
+    ))
+
+
+POOL_LANGUAGE = LABEL_FALLBACK_LANGUAGE
+
+
+def _validate_rule_languages() -> None:
+    for prop in PROPERTIES.values():
+        code = prop.generation.language
+        if code is not None and code not in LABEL_LANGUAGES:
+            raise ValueError(
+                f"{prop.key}: pinned language {code!r} is not in LABEL_LANGUAGES"
+            )
+
+
+_validate_rule_languages()

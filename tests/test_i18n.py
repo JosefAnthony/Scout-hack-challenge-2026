@@ -322,6 +322,96 @@ def test_each_shipped_language_renders(client, code):
     assert f">{translate('scout-finder-submit', code)}</button>" in body
 
 
+def test_finder_strings_are_translated_without_template_changes(client):
+    client.set_cookie(COOKIE_NAME, "fr")
+    body = client.get("/").get_data(as_text=True)
+
+    for expected in (
+        "Difficulté",
+        "Toutes les difficultés",
+        "Chargement des tâches…",
+        "Tâches",
+    ):
+        assert expected in body
+
+    # Task-card guidance is rendered by JavaScript from the same catalog.
+    for expected in (
+        "Manquant :",
+        "À faire :",
+        "Où chercher :",
+        "Ouvrir dans Wikidata ↗",
+    ):
+        assert json.dumps(expected, ensure_ascii=True)[1:-1] in body
+
+    for english in (
+        "Any difficulty",
+        "Loading tasks…",
+        "What to do:",
+        "Where to look:",
+        "Open in Wikidata ↗",
+    ):
+        assert english not in body
+
+
+def test_login_notices_are_translated(client):
+    client.set_cookie(COOKIE_NAME, "fr")
+
+    denied = client.get("/?login=denied").get_data(as_text=True)
+    assert "La connexion a été annulée." in denied
+    assert "Sign-in was cancelled." not in denied
+
+    not_configured = client.get("/?login=not-configured").get_data(as_text=True)
+    assert "La connexion n’est pas configurée sur ce serveur." in not_configured
+
+    failed = client.get("/?login=error").get_data(as_text=True)
+    assert "La connexion n’a pas abouti. Veuillez réessayer." in failed
+
+
+def test_account_links_use_the_translation_catalog(client):
+    client.set_cookie(COOKIE_NAME, "fr")
+    body = client.get("/").get_data(as_text=True)
+
+    for key in (
+        "scout-account-login",
+        "scout-account-oauth-help",
+    ):
+        assert translate(key, "fr") in body
+    assert "Why does Scout request Wikimedia access?" not in body
+
+
+def test_default_language_keeps_the_english_wording(client):
+    body = client.get("/?login=denied").get_data(as_text=True)
+
+    assert "Sign-in was cancelled." in body
+    assert "Why does Scout request Wikimedia access?" in body
+
+
+def test_finder_templates_do_not_hardcode_login_or_account_text():
+    templates = TRANSLATIONS_DIR.parent / "templates"
+
+    for phrase in (
+        "Sign-in was cancelled.",
+        "Sign-in is not configured on this server.",
+        "Sign-in did not complete.",
+        "Your Wikidata user page",
+        "Wikimedia editor",
+        "Why does Scout request Wikimedia access?",
+    ):
+        assert phrase not in (templates / "index.html").read_text(encoding="utf-8")
+        assert phrase not in (templates / "_account.html").read_text(encoding="utf-8")
+
+
+def test_topic_help_text_comes_from_the_translation_catalog():
+    template = (TRANSLATIONS_DIR.parent / "templates" / "index.html").read_text(
+        encoding="utf-8"
+    )
+
+    assert "t('scout-topic-all-help')" in template
+    assert "t('scout-topic-entity-types')" in template
+    assert "Search tasks across all supported topics." not in template
+    assert "Entity type:" not in template
+
+
 def test_switching_language_keeps_the_finder_search(client):
     search = "/?country=Q1033&topic=musicians&type=missing_birthdate"
     body = client.get(search).get_data(as_text=True)

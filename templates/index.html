@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Explore Wikidata items missing information, find tasks by topic or country, and get practical guidance to help improve the data.">
+    <meta name="csrf-token" content="{{ inline_edit_csrf_token }}">
     <title>{{ t('scout-page-title') }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,30 +12,38 @@
     <link rel="stylesheet" href="/static/style.css?v=10">
     <link rel="stylesheet" href="/static/task-editors.css?v=1">
     <script src="/static/task-labels.js?v=1" data-fallback-title="{{ t('scout-label-fallback') }}"></script>
+    <link rel="stylesheet" href="/static/style.css?v=22">
+    <script src="/static/task-labels.js?v=2" data-fallback-title="{{ t('scout-label-fallback') }}" data-gap-title="{{ t('scout-gap-language') }}"></script>
 </head>
-<body>
-
+<body data-inline-editing-enabled="{{ 'true' if inline_editing_available else 'false' }}">
+{% include "_task_icons.html" %}
 <header class="site-header">
+    <a class="skip-link" href="#main-content">Skip to content</a>
     <div class="inner">
         <a class="brand" href="/">Scout</a>
         <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
             <a href="#finder">{{ t('scout-nav-finder') }}</a>
+            <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+            {% if is_campaign_maintainer %}
+            <a href="/campaigns/manage">{{ t('scout-nav-manage-campaigns') }}</a>
+            {% endif %}
+            {% include "_account.html" %}
             {% include "_language_selector.html" %}
         </nav>
     </div>
 </header>
 
-<main>
+<main id="main-content" tabindex="-1">
 
     {% set login_status = request.args.get('login') %}
     {% if login_status %}
     <div class="notice{% if login_status != 'denied' %} notice--error{% endif %}" role="alert">
         {% if login_status == 'denied' %}
-        Sign-in was cancelled.
+        {{ t('scout-login-cancelled') }}
         {% elif login_status == 'not-configured' %}
-        Sign-in is not configured on this server.
+        {{ t('scout-login-not-configured') }}
         {% else %}
-        Sign-in did not complete. Please try again.
+        {{ t('scout-login-failed') }}
         {% endif %}
     </div>
     {% endif %}
@@ -48,27 +57,72 @@
     <section id="finder" aria-labelledby="finder-heading">
         <h2 id="finder-heading">{{ t('scout-finder-heading') }}</h2>
 
+        <p class="finder-help">
+            New to Wikidata? Read the
+            <a href="https://github.com/JosefAnthony/Scout-hack-challenge-2026#wikidata-glossary">
+                Wikidata Glossary
+            </a>
+            to understand common editing terms.
+        </p>
         <form id="taskForm">
             <div>
                 <label for="country">{{ t('scout-finder-country') }}</label>
                 <select id="country" name="country">
-                    <option value="all" selected>All countries</option>
+                    <option value="all" selected>{{ t('scout-finder-all-countries') }}</option>
                 </select>
             </div>
             <div>
                 <label for="topic">{{ t('scout-finder-topic') }}</label>
-                <select id="topic" name="topic">
+                <select id="topic" name="topic" aria-describedby="topicMetadata">
                     {% for value, label in topic_options %}
                     <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                 </select>
+                <p id="topicMetadata" class="topic-metadata" role="status" aria-live="polite"></p>
             </div>
             <div>
-                <label for="type">{{ t('scout-finder-property') }}</label>
-                <select id="type" name="type">
-                    {% for value, label in property_options %}
-                    <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
+                <label for="type" id="typeLabel"><span class="field-icon" id="typeIcon" aria-hidden="true"></span>{{ t('scout-finder-property') }}</label>
+                <div class="dropdown-checkboxes" id="typeDropdown">
+                    <button type="button" class="dropdown-toggle" id="typeToggle"
+                            aria-haspopup="true" aria-expanded="false"
+                            aria-labelledby="typeLabel typeToggleText">
+                        <span class="dropdown-selected" id="typeToggleText">{{ property_options[0][1] }}</span>
+                        <svg class="dropdown-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                            <path fill="currentColor" d="M7 10l5 5 5-5z"/>
+                        </svg>
+                    </button>
+                    <div class="dropdown-menu" id="typeMenu" role="group" aria-labelledby="typeLabel" hidden>
+                        {% for value, label in property_options %}
+                        <div class="dropdown-item">
+                            <input type="checkbox" id="type_option_{{ value }}" data-task-type="true"
+                                   value="{{ value }}"{% if loop.first %} checked{% endif %}>
+                            <label for="type_option_{{ value }}">{{ label }}</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <select id="type" name="type" multiple class="native-select-fallback">
+                        {% for value, label in property_options %}
+                        <option value="{{ value }}"{% if loop.first %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div>
+                <label for="difficulty">{{ t('scout-finder-difficulty') }}</label>
+                <select id="difficulty" name="difficulty">
+                    <option value="">{{ t('scout-difficulty-any') }}</option>
+                    <option value="beginner">{{ t('scout-difficulty-beginner') }}</option>
+                    <option value="intermediate">{{ t('scout-difficulty-intermediate') }}</option>
+                    <option value="general">{{ t('scout-difficulty-general') }}</option>
+                </select>
+            </div>
+            <div>
+                <label for="sort">{{ t('scout-finder-sort') }}</label>
+                <select id="sort" name="sort">
+                    <option value="">{{ t('scout-sort-default') }}</option>
+                    <option value="title">{{ t('scout-sort-title') }}</option>
+                    <option value="difficulty">{{ t('scout-sort-difficulty') }}</option>
+                    <option value="freshness">{{ t('scout-sort-freshness') }}</option>
                 </select>
             </div>
             <div>
@@ -76,41 +130,59 @@
             </div>
         </form>
     </section>
+    <div class="difficulty-guide" aria-label="Task difficulty explanations">
+    <h3>Understanding task difficulty</h3>
+
+    <ul>
+        <li>
+            <strong>Beginner:</strong>
+            A straightforward task suitable for contributors who are getting started.
+        </li>
+        <li>
+            <strong>Intermediate:</strong>
+            A task requiring some experience and familiarity with Wikidata.
+        </li>
+        <li>
+            <strong>Difficult:</strong>
+            A task requiring more advanced knowledge, research or problem-solving.
+        </li>
+    </ul>
+    </div>
 
     <!-- ================= RESULTS ================= -->
     <section id="results" aria-labelledby="results-heading" aria-live="polite">
         <div class="results-bar" id="resultsBar" hidden>
-            <h2 id="results-heading">Tasks</h2>
+            <h2 id="results-heading">{{ t('scout-results-heading') }}</h2>
             <span class="results-context" id="resultsContext"></span>
             <span class="task-count" id="taskCount"></span>
             <div class="toolbar-actions">
-                <button type="button" id="clearFiltersBtn" class="filter-group" aria-label="Clear all filters">Clear filters</button>
+                <button type="button" id="clearFiltersBtn" class="filter-group" aria-label="{{ t('scout-results-clear') }}">{{ t('scout-results-clear') }}</button>
             </div>
         </div>
 
-        <ul class="task-list" id="taskList"></ul>
+        <ul class="task-list{% if user_preferences.task_density == 'compact' %} is-compact{% endif %}" id="taskList"></ul>
 
-        <nav class="pagination" id="pagination" aria-label="Task result pages" hidden>
-            <button type="button" id="previousPageBtn">Previous</button>
+        <nav class="pagination" id="pagination" aria-label="{{ t('scout-pagination-label') }}" hidden>
+            <button type="button" id="previousPageBtn">{{ t('scout-pagination-previous') }}</button>
             <span id="pageStatus" aria-live="polite"></span>
-            <button type="button" id="nextPageBtn">Next</button>
+            <button type="button" id="nextPageBtn">{{ t('scout-pagination-next') }}</button>
         </nav>
 
         <p class="results-note" id="resultsNote" hidden></p>
 
         <div class="state" id="loadingState" role="status" aria-live="polite" hidden>
-            <p>Loading tasks…</p>
+            <p>{{ t('scout-finder-loading') }}</p>
         </div>
 
         <div class="state" id="emptyState" hidden>
-            <p id="emptyMessage">No tasks found for these filters.</p>
-            <p>Scout checks Wikidata in the background, so a new combination
-               may take a few moments to appear.</p>
+            <img src="/static/empty-state.svg" alt="{{ t('scout-finder-empty-alt') }}" class="empty-state-illustration" width="160" height="100">
+            <p id="emptyMessage">{{ t('scout-finder-empty') }}</p>
+            <p>{{ t('scout-finder-empty-hint') }}</p>
         </div>
 
         <div class="state" id="errorState" hidden>
-            <p id="errorMessage">Could not load tasks.</p>
-            <button type="button" id="retryBtn">Retry</button>
+            <p id="errorMessage">{{ t('scout-finder-error') }}</p>
+            <button type="button" id="retryBtn">{{ t('scout-finder-retry') }}</button>
         </div>
     </section>
 
@@ -123,7 +195,10 @@
     </div>
 </footer>
 
+<script src="/static/edit-analytics.js"></script>
+<script src="/static/task-editor.js"></script>
 <script>
+const INLINE_EDITING_AVAILABLE = {{ inline_editing_available | tojson }};
 let currentTasks = [];
 let currentPage = 0;
 const PAGE_SIZE = 20;
@@ -137,6 +212,44 @@ let paging = {
     capped: false, sampled: false, discovering: false
 };
 
+// Finder text comes from translations/en.json and its translations.
+const SCOUT_MESSAGES = {
+    allCountries: {{ t('scout-finder-all-countries') | tojson }},
+    allTopicsHelp: {{ t('scout-topic-all-help') | tojson }},
+    topicEntityTypes: {{ t('scout-topic-entity-types') | tojson }},
+    difficultyBeginner: {{ t('scout-difficulty-beginner') | tojson }},
+    difficultyIntermediate: {{ t('scout-difficulty-intermediate') | tojson }},
+    difficultyGeneral: {{ t('scout-difficulty-general') | tojson }},
+    loadingTasks: {{ t('scout-finder-loading') | tojson }},
+    loadingCampaignTasks: {{ t('scout-finder-loading-campaign') | tojson }},
+    findingTasks: {{ t('scout-finder-finding') | tojson }},
+    retrying: {{ t('scout-finder-retrying') | tojson }},
+    empty: {{ t('scout-finder-empty') | tojson }},
+    error: {{ t('scout-finder-error') | tojson }},
+    requestFailed: {{ t('scout-finder-request-failed') | tojson }},
+    discovering: {{ t('scout-finder-discovering') | tojson }},
+    countMany: {{ t('scout-results-count') | tojson }},
+    countOne: {{ t('scout-results-count-one') | tojson }},
+    countOf: {{ t('scout-results-count-of') | tojson }},
+    batch: {{ t('scout-pagination-batch') | tojson }},
+    loadingMore: {{ t('scout-loading-more') | tojson }},
+    resultsDiscovering: {{ t('scout-results-discovering') | tojson }},
+    resultsSampled: {{ t('scout-results-sampled') | tojson }},
+    checked: {{ t('scout-task-checked') | tojson }},
+    missing: {{ t('scout-task-missing') | tojson }},
+    action: {{ t('scout-task-action') | tojson }},
+    hint: {{ t('scout-task-hint') | tojson }},
+    openInWikidata: {{ t('scout-task-open') | tojson }}
+};
+
+function message(key, ...params) {
+    let text = SCOUT_MESSAGES[key] || key;
+    params.forEach((value, index) => {
+        text = text.replace(`$${index + 1}`, value);
+    });
+    return text;
+}
+
 const FALLBACK_COUNTRIES = [
     { qid: "Q1033", name: "Nigeria", iso2: null },
     { qid: "Q117", name: "Ghana", iso2: null },
@@ -148,6 +261,95 @@ function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, ch => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     }[ch]));
+}
+const TASK_ICON_RULES = [
+    [/place|birthplace/, "pin"],
+    [/birth.?date|birthday|dob/, "calendar"],
+    [/genre/, "tag"],
+    [/desc/, "text"],
+    [/web|url|site/, "link"],
+    [/ref|citizen|country/, "flag"]
+];
+
+function taskIconName(type) {
+    const key = String(type || "").toLowerCase();
+    if (key === "any") return "any";
+    const rule = TASK_ICON_RULES.find(([pattern]) => pattern.test(key));
+    return rule ? rule[1] : "default";
+}
+
+function taskIconSvg(type) {
+    return `<svg class="task-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ti-${taskIconName(type)}"></use></svg>`;
+}
+
+function taskTypeCheckboxes() {
+    return Array.from(document.querySelectorAll('#typeMenu input[data-task-type]'));
+}
+
+function selectedTaskTypes() {
+    return taskTypeCheckboxes()
+        .filter(checkbox => checkbox.checked)
+        .map(checkbox => checkbox.value);
+}
+
+function syncNativeTypeSelect() {
+    const selected = new Set(selectedTaskTypes());
+    const select = document.getElementById("type");
+    if (!select) return;
+    Array.from(select.options).forEach(option => {
+        option.selected = selected.has(option.value);
+    });
+}
+
+function updateTypeToggleText() {
+    const checkboxes = taskTypeCheckboxes();
+    const checked = checkboxes.filter(checkbox => checkbox.checked);
+    const summary = document.getElementById("typeToggleText");
+    if (!summary) return;
+
+    const anyCheckbox = checkboxes.find(checkbox => checkbox.value === "any");
+    if (!checked.length || (anyCheckbox && anyCheckbox.checked)) {
+        const anyLabel = document.querySelector('#typeMenu label[for="type_option_any"]');
+        summary.textContent = anyLabel ? anyLabel.textContent.trim() : "Any missing property";
+        return;
+    }
+
+    const labels = checked.map(checkbox => {
+        const label = document.querySelector(`#typeMenu label[for="${checkbox.id}"]`);
+        return label ? label.textContent.trim() : checkbox.value;
+    });
+    summary.textContent = labels.length <= 2
+        ? labels.join(", ")
+        : `${labels.length} properties selected`;
+}
+
+function setSelectedTaskTypes(values) {
+    const wanted = new Set(Array.isArray(values) ? values : [values]);
+    const checkboxes = taskTypeCheckboxes();
+    const available = checkboxes.filter(checkbox =>
+        !checkbox.disabled && !checkbox.closest(".dropdown-item").hidden
+    );
+    const availableValues = new Set(available.map(checkbox => checkbox.value));
+    let chosen = Array.from(wanted).filter(value => availableValues.has(value));
+    if (!chosen.length) {
+        chosen = availableValues.has("any")
+            ? ["any"]
+            : (available[0] ? [available[0].value] : ["any"]);
+    }
+    if (chosen.includes("any") && chosen.length > 1) chosen = ["any"];
+
+    checkboxes.forEach(checkbox => {
+        checkbox.checked = chosen.includes(checkbox.value);
+    });
+    syncNativeTypeSelect();
+    updateTypeToggleText();
+    updateTypeIcon();
+}
+
+function updateTypeIcon() {
+    const types = selectedTaskTypes();
+    const iconType = types.length === 1 ? types[0] : "any";
+    document.getElementById("typeIcon").innerHTML = taskIconSvg(iconType);
 }
 
 function formatDate(iso) {
@@ -167,8 +369,221 @@ function selectedText(id) {
     return option ? option.textContent : "";
 }
 
+function taskDifficultyLabel(difficulty) {
+    return {
+        beginner: message("difficultyBeginner"),
+        intermediate: message("difficultyIntermediate"),
+        general: message("difficultyGeneral")
+    }[difficulty] || difficulty;
+}
+
+function taskDetailUrl(task) {
+    const params = new URLSearchParams();
+    if (task.label) params.set("label", task.label);
+    if (task.country) params.set("country", task.country);
+    if (task.topic) params.set("topic", task.topic);
+    const query = params.toString();
+    const path = `/tasks/${encodeURIComponent(task.qid)}/${encodeURIComponent(task.taskType)}`;
+    return query ? `${path}?${query}` : path;
+}
+
+const FINDER_STATE_KEY = "scoutFinderState.v1";
+
+function finderFilters() {
+    return {
+        country: document.getElementById("country").value,
+        topic: document.getElementById("topic").value,
+        type: selectedTaskTypes().join(",") || "any",
+        difficulty: document.getElementById("difficulty").value,
+        sort: document.getElementById("sort").value
+    };
+}
+
+function applyFinderFilters(filters) {
+    if (!filters || typeof filters !== "object") return;
+    const setSelect = (id, value) => {
+        const select = document.getElementById(id);
+        if (!select || value === undefined || value === null) return;
+        if (Array.from(select.options).some(option => option.value === value)) {
+            select.value = value;
+        }
+    };
+    setSelect("country", filters.country);
+    const topic = document.getElementById("topic");
+    if (
+        topic &&
+        filters.topic &&
+        Array.from(topic.options).some(option => option.value === filters.topic)
+    ) {
+        topic.value = filters.topic;
+        topic.dispatchEvent(new Event("change"));
+    }
+    if (filters.type) {
+        const types = Array.isArray(filters.type)
+            ? filters.type
+            : String(filters.type).split(",").map(value => value.trim()).filter(Boolean);
+        if (types.length) setSelectedTaskTypes(types);
+    }
+    setSelect("difficulty", filters.difficulty);
+    setSelect("sort", filters.sort);
+}
+
+function saveFinderSnapshot() {
+    const snapshot = {
+        filters: finderFilters(),
+        tasks: currentTasks,
+        paging: { ...paging },
+        cursorHistory: cursorHistory.slice(),
+        currentPage,
+        lastRequest: lastRequest ? { ...lastRequest } : null,
+        resultsContext: document.getElementById("resultsContext").textContent,
+        scrollY: window.scrollY
+    };
+    try {
+        window.sessionStorage.setItem(FINDER_STATE_KEY, JSON.stringify(snapshot));
+    } catch (error) {
+        console.debug("Could not persist finder state", error);
+    }
+    return snapshot;
+}
+
+function finderSnapshotMatchesLocation(snapshot) {
+    const params = new URLSearchParams(window.location.search);
+    if (!SEARCH_FIELDS.every(field => params.get(field))) return true;
+    const filters = snapshot.filters || {};
+    if (!SEARCH_FIELDS.every(
+        field => String(filters[field] || "") === params.get(field)
+    )) {
+        return false;
+    }
+    return OPTIONAL_SEARCH_FIELDS.every(
+        field => String(filters[field] || "") === (params.get(field) || "")
+    );
+}
+
+function restoreFinderSnapshot() {
+    let snapshot;
+    try {
+        const raw = window.sessionStorage.getItem(FINDER_STATE_KEY);
+        if (!raw) return false;
+        snapshot = JSON.parse(raw);
+    } catch (error) {
+        console.debug("Could not restore finder state", error);
+        return false;
+    }
+    if (!snapshot || !Array.isArray(snapshot.tasks)) return false;
+    if (!finderSnapshotMatchesLocation(snapshot)) return false;
+
+    applyFinderFilters(snapshot.filters);
+    currentTasks = snapshot.tasks;
+    paging = { ...paging, ...(snapshot.paging || {}) };
+    cursorHistory = (
+        Array.isArray(snapshot.cursorHistory) && snapshot.cursorHistory.length
+            ? snapshot.cursorHistory.slice()
+            : [null]
+    );
+    currentPage = Number.isInteger(snapshot.currentPage) ? snapshot.currentPage : 0;
+    lastRequest = snapshot.lastRequest ? { ...snapshot.lastRequest } : null;
+    document.getElementById("resultsContext").textContent = (
+        snapshot.resultsContext || ""
+    );
+
+    if (!currentTasks.length) {
+        setState("empty");
+        hideResultsBar();
+        return true;
+    }
+
+    setState("none");
+    showResultsBar();
+    renderTasks();
+    const scrollY = Number(snapshot.scrollY);
+    if (Number.isFinite(scrollY) && scrollY > 0) {
+        window.scrollTo({ top: scrollY, left: 0, behavior: "instant" });
+    }
+    saveFinderSnapshot();
+    return true;
+}
+
+function editorFromLocation() {
+    const value = new URLSearchParams(window.location.search).get("editor");
+    if (!value) return null;
+    const separator = value.indexOf(":");
+    if (separator <= 0 || separator === value.length - 1) return null;
+    return {
+        qid: value.slice(0, separator),
+        taskType: value.slice(separator + 1)
+    };
+}
+
+function editorFromHistoryState(state) {
+    if (!state || typeof state !== "object") return null;
+    const editor = state.scoutEditor;
+    if (
+        !editor ||
+        typeof editor.qid !== "string" ||
+        !editor.qid ||
+        typeof editor.taskType !== "string" ||
+        !editor.taskType
+    ) {
+        return null;
+    }
+    return { qid: editor.qid, taskType: editor.taskType };
+}
+
+function urlWithEditor(editor) {
+    const url = new URL(window.location.href);
+    if (editor) {
+        url.searchParams.set(
+            "editor",
+            `${editor.qid}:${editor.taskType}`
+        );
+    } else {
+        url.searchParams.delete("editor");
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function currentHistoryState(editor, options = {}) {
+    const base = (
+        history.state && typeof history.state === "object"
+            ? { ...history.state }
+            : {}
+    );
+    base.scoutEditor = editor || null;
+    if (editor) {
+        base.scoutEditorPushed = (
+            options.pushed !== undefined
+                ? Boolean(options.pushed)
+                : Boolean(history.state && history.state.scoutEditorPushed)
+        );
+    } else {
+        base.scoutEditorPushed = false;
+    }
+    return base;
+}
+
+function findEditorTrigger(editor) {
+    if (!editor) return null;
+    return Array.from(
+        document.querySelectorAll("#taskList [data-task-edit]")
+    ).find(trigger =>
+        trigger.dataset.taskQid === editor.qid &&
+        trigger.dataset.taskType === editor.taskType
+    ) || null;
+}
+
 function formContext() {
-    return [selectedText("country"), selectedText("topic"), selectedText("type")]
+    const difficulty = document.getElementById("difficulty").value;
+    const sort = document.getElementById("sort").value;
+    const typeSummary = document.getElementById("typeToggleText");
+    return [
+        selectedText("country"),
+        selectedText("topic"),
+        typeSummary ? typeSummary.textContent.trim() : "",
+        ...(difficulty ? [selectedText("difficulty")] : []),
+        ...(sort ? [selectedText("sort")] : [])
+    ]
         .filter(Boolean)
         .join(" · ");
 }
@@ -224,7 +639,7 @@ async function loadCountries() {
 
     const allOption = document.createElement("option");
     allOption.value = "all";
-    allOption.textContent = "All countries";
+    allOption.textContent = message("allCountries");
     allOption.selected = true;
     select.appendChild(allOption);
 
@@ -264,7 +679,7 @@ async function runWithButtonLoader(button, action, loadingLabel) {
 
 document.getElementById("taskForm").addEventListener("submit", function (e) {
     e.preventDefault();
-    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
+    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), message("findingTasks"));
 });
 
 document.getElementById("retryBtn").addEventListener("click", function () {
@@ -274,29 +689,35 @@ document.getElementById("retryBtn").addEventListener("click", function () {
                                                context: lastRequest.context });
         }
         return fetchFormTasks(false);
-    }, "Retrying");
+    }, message("retrying"));
 });
 
 document.getElementById("clearFiltersBtn").addEventListener("click", function () {
     document.getElementById("country").value = "all";
     document.getElementById("topic").value = "all";
-    document.getElementById("type").value = "any";
+    setSelectedTaskTypes(["any"]);
+    document.getElementById("difficulty").value = "";
+    document.getElementById("sort").value = "";
     document.getElementById("topic").dispatchEvent(new Event("change"));
-    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
+    runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), message("findingTasks"));
 });
 
 function fetchFormTasks(live, opts = {}) {
     if (!opts.auto) discoveryPollCount = 0;
     const country = document.getElementById("country").value;
     const topic = document.getElementById("topic").value;
-    const type = document.getElementById("type").value;
+    const type = selectedTaskTypes().join(",") || "any";
+    const difficulty = document.getElementById("difficulty").value;
+    const sort = document.getElementById("sort").value;
 
     const params = new URLSearchParams({
         country, topic, type, meta: "1", limit: String(BATCH_SIZE),
         lang: ScoutLabels.language()
     });
+    if (difficulty) params.set("difficulty", difficulty);
+    if (sort) params.set("sort", sort);
     if (live) params.set("live", "1");
-    rememberSearch({ country, topic, type });
+    rememberSearch({ country, topic, type, difficulty, sort });
 
     return fetchUrl(`/api/tasks/?${params}`, {
         live,
@@ -324,7 +745,7 @@ async function fetchUrl(url, options = {}) {
     hideResultsBar();
     setState("loading");
     document.querySelector("#loadingState p").textContent = options.mode === "campaign"
-        ? "Loading campaign tasks…" : "Loading tasks…";
+        ? message("loadingCampaignTasks") : message("loadingTasks");
     if (options.scroll !== false) {
         document.getElementById("results").scrollIntoView({ block: "start" });
     }
@@ -336,7 +757,7 @@ async function fetchUrl(url, options = {}) {
         if (!res.ok || data.error) {
             setState("error");
             document.getElementById("errorMessage").textContent =
-                data.error || `Request failed (${res.status}).`;
+                data.error || message("requestFailed", res.status);
             return;
         }
 
@@ -368,12 +789,11 @@ async function fetchUrl(url, options = {}) {
             if (paging.discovering && lastRequest.mode === "form") {
                 discoveryPollCount += 1;
                 emptyMessage.textContent =
-                    `Scout is discovering tasks for these filters — `
-                    + `checking again shortly (${Math.min(discoveryPollCount, 10)}/10).`;
+                    message("discovering", Math.min(discoveryPollCount, 10));
                 scheduleDiscoveryPoll();
             } else {
                 discoveryPollCount = 0;
-                emptyMessage.textContent = "No tasks found for these filters.";
+                emptyMessage.textContent = message("empty");
             }
             setState("empty");
             return;
@@ -388,7 +808,7 @@ async function fetchUrl(url, options = {}) {
 
     } catch (err) {
         setState("error");
-        document.getElementById("errorMessage").textContent = "Could not load tasks.";
+        document.getElementById("errorMessage").textContent = message("error");
         console.error(err);
     }
 }
@@ -404,25 +824,40 @@ function renderTasks() {
 
     const countEl = document.getElementById("taskCount");
     countEl.textContent = paging.total > currentTasks.length
-        ? `${currentTasks.length} of ${paging.total} tasks`
-        : `${currentTasks.length} task${currentTasks.length === 1 ? "" : "s"}`;
+        ? message("countOf", currentTasks.length, paging.total)
+        : (currentTasks.length === 1
+            ? message("countOne", currentTasks.length)
+            : message("countMany", currentTasks.length));
 
     visible.forEach(task => {
         const li = document.createElement("li");
+        const editorId = ScoutTaskEditor.editorId(task);
+        li.dataset.taskQid = task.qid || "";
+        li.dataset.taskType = task.taskType || "";
 
         const checked = formatDate(task.fetchedAt);
         const metaBits = [`<code>${esc(task.qid)}</code>`];
         if (task.country) metaBits.push(esc(task.country));
         if (task.topic) metaBits.push(esc(task.topic).replace(/_/g, " "));
-        if (checked) metaBits.push(`checked ${esc(checked)}`);
+        if (checked) metaBits.push(esc(message("checked", checked)));
+        const editAction = INLINE_EDITING_AVAILABLE
+            ? `<button type="button" class="task-edit" data-task-edit data-task-type="${esc(task.taskType)}" data-task-qid="${esc(task.qid)}" aria-controls="${esc(editorId)}" aria-expanded="false" aria-label="Edit task: ${esc(task.taskType)} for ${esc(task.label || task.qid)}">Edit task</button>`
+            : "";
+        const editorMarkup = INLINE_EDITING_AVAILABLE
+            ? ScoutTaskEditor.editorMarkup(task)
+            : "";
 
         li.innerHTML = `
             <div class="task-head">
-                <a class="task-title" href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener"${ScoutLabels.titleAttributes(task)}>${esc(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
-                <span class="badge badge-${esc(task.difficulty)}">${esc(task.difficulty)}</span>
+                <a class="task-title" href="${esc(taskDetailUrl(task))}" data-scout-qid="${esc(task.qid)}"${ScoutLabels.titleAttributes(task)}>${esc(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
+                <div class="task-head-actions">
+                    <span class="badge badge-${esc(task.difficulty)}">${esc(taskDifficultyLabel(task.difficulty))}</span>
+                    <button type="button" class="copy-task-link" data-copy-task-link data-task-type="${esc(task.taskType)}" data-task-qid="${esc(task.qid)}" aria-label="Copy link to task ${esc(task.label || task.qid)}">Copy task link</button>
+                    ${editAction}
+                </div>
             </div>
             <p class="task-meta">${metaBits.join(" · ")}</p>
-            <p class="task-missing"><span class="label">Missing: </span>${esc(task.property)}</p>
+            <p class="task-missing">${taskIconSvg(task.taskType)}<span class="label">${esc(message("missing"))} </span>${esc(task.property)}${ScoutLabels.gapLanguage(task)}</p>
             ${task.taskType === "missing_reference"
                 ? `<p class="task-message">${esc(task.message)}</p>` : ""}
             <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
@@ -430,6 +865,11 @@ function renderTasks() {
             <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
             ${window.ScoutTaskEditors && ScoutTaskEditors.has(task.taskType)
                 ? `<div class="task-edit"><button type="button" class="task-edit-btn">${esc(ScoutTaskEditors.message("open"))}</button><div class="task-editor-slot"></div></div>` : ""}
+            <p class="task-detail"><span class="label">${esc(message("action"))} </span><strong>${esc(task.action)}</strong></p>
+            ${task.hint ? `<p class="task-hint"><span class="label">${esc(message("hint"))} </span>${esc(task.hint)}</p>` : ""}
+            <p class="task-open"><a href="${esc(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">${esc(message("openInWikidata"))}</a></p>
+            ${editorMarkup}
+            <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
         `;
 
         const editBtn = li.querySelector(".task-edit-btn");
@@ -451,19 +891,460 @@ function renderTasks() {
     pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
     document.getElementById("previousPageBtn").disabled = cursorHistory.length <= 1;
     document.getElementById("nextPageBtn").disabled = !paging.nextCursor;
-    document.getElementById("pageStatus").textContent = `Batch ${cursorHistory.length}`;
+    document.getElementById("pageStatus").textContent = message("batch", cursorHistory.length);
 
     const note = document.getElementById("resultsNote");
     if (paging.discovering) {
-        note.textContent = "Scout is discovering more tasks for these filters in the background. This page will update automatically.";
+        note.textContent = message("resultsDiscovering");
         note.hidden = false;
     } else if (paging.sampled && document.getElementById("country").value === "all") {
-        note.textContent = "Worldwide results are a sample of available gaps. Choose Africa or a specific country for denser results.";
+        note.textContent = message("resultsSampled");
         note.hidden = false;
     } else {
         note.hidden = true;
     }
+    saveFinderSnapshot();
 }
+function setupTypeDropdown() {
+    const toggle = document.getElementById("typeToggle");
+    const menu = document.getElementById("typeMenu");
+    const checkboxes = taskTypeCheckboxes();
+    const select = document.getElementById("type");
+    if (!toggle || !menu) return;
+
+    toggle.addEventListener("click", function (event) {
+        event.stopPropagation();
+        const opening = menu.hidden;
+        menu.hidden = !opening;
+        toggle.setAttribute("aria-expanded", String(opening));
+    });
+
+    document.addEventListener("click", function (event) {
+        if (!event.target.closest("#typeDropdown")) {
+            menu.hidden = true;
+            toggle.setAttribute("aria-expanded", "false");
+        }
+    });
+
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && !menu.hidden) {
+            menu.hidden = true;
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.focus();
+        }
+    });
+
+    checkboxes.forEach(checkbox => {
+        checkbox.addEventListener("change", function () {
+            if (this.checked && this.value === "any") {
+                checkboxes.forEach(other => {
+                    if (other !== this) other.checked = false;
+                });
+            } else if (this.checked) {
+                const anyCheckbox = checkboxes.find(other => other.value === "any");
+                if (anyCheckbox) anyCheckbox.checked = false;
+            }
+
+            const remaining = taskTypeCheckboxes().filter(item => item.checked && !item.disabled);
+            if (!remaining.length) this.checked = true;
+
+            syncNativeTypeSelect();
+            updateTypeToggleText();
+            updateTypeIcon();
+        });
+    });
+
+    if (select) {
+        select.addEventListener("change", function () {
+            const values = Array.from(this.selectedOptions).map(option => option.value);
+            setSelectedTaskTypes(values.length ? values : ["any"]);
+        });
+    }
+
+    updateTypeToggleText();
+    updateTypeIcon();
+    syncNativeTypeSelect();
+}
+
+async function copyTextToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand("copy");
+    textarea.remove();
+    if (!copied) throw new Error("Copy command was rejected");
+}
+
+document.getElementById("taskList").addEventListener("click", async function (event) {
+    const copyButton = event.target.closest("[data-copy-task-link]");
+    if (!copyButton) return;
+    const task = currentTasks.find(item =>
+        item.qid === copyButton.dataset.taskQid &&
+        item.taskType === copyButton.dataset.taskType
+    );
+    if (!task) return;
+    const status = copyButton.closest("li")?.querySelector("[data-copy-status]");
+    const link = new URL(taskDetailUrl(task), window.location.origin).href;
+    try {
+        await copyTextToClipboard(link);
+        copyButton.textContent = "Link copied";
+        if (status) status.textContent = "Task link copied to clipboard.";
+    } catch (error) {
+        copyButton.textContent = "Copy failed";
+        if (status) status.textContent = "Could not copy the task link.";
+    }
+    window.setTimeout(() => {
+        copyButton.textContent = "Copy task link";
+        if (status) status.textContent = "";
+    }, 2000);
+});
+
+let closingEditorWithHistory = false;
+
+function taskFromTrigger(trigger) {
+    return currentTasks.find(item =>
+        item.qid === trigger.dataset.taskQid &&
+        item.taskType === trigger.dataset.taskType
+    );
+}
+
+function taskEditorTrigger(editor) {
+    if (!editor) return null;
+    return Array.from(
+        document.querySelectorAll("#taskList [data-task-edit]")
+    ).find(trigger => trigger.getAttribute("aria-controls") === editor.id) || null;
+}
+
+function closeTaskEditor(trigger, editor, options = {}) {
+    const wasOpen = Boolean(editor && !editor.hidden);
+    const result = ScoutTaskEditor.closeEditor(trigger, editor, options);
+    if (wasOpen && options.source !== "saved") {
+        ScoutTaskEditor.recordEditorEvent(
+            "editor_cancelled",
+            trigger ? taskFromTrigger(trigger) : null
+        );
+    }
+    return result;
+}
+
+function isEditorDirty(editor) {
+    const trigger = taskEditorTrigger(editor);
+    return ScoutTaskEditor.isEditorDirty(
+        editor,
+        trigger ? taskFromTrigger(trigger) : null
+    );
+}
+
+function syncEditorFields(editor) {
+    const trigger = taskEditorTrigger(editor);
+    ScoutTaskEditor.syncEditorFields(
+        editor,
+        trigger ? taskFromTrigger(trigger) : null
+    );
+}
+
+function loadEditorPrerequisite(editor) {
+    const trigger = taskEditorTrigger(editor);
+    return ScoutTaskEditor.loadEditorPrerequisite(
+        editor,
+        trigger ? taskFromTrigger(trigger) : null
+    );
+}
+
+function closeEditorFromGuard(trigger, editor, task, intent = {}) {
+    if (intent && intent.nextTrigger) {
+        closeTaskEditor(trigger, editor, intent);
+        openTaskEditor(intent.nextTrigger);
+        return;
+    }
+    performCloseEditor(trigger, editor, intent);
+}
+
+function closeEditorHistory() {
+    const state = history.state;
+    const hasEditorState = Boolean(editorFromHistoryState(state));
+    if (hasEditorState && state.scoutEditorPushed) {
+        closingEditorWithHistory = true;
+        history.back();
+        return;
+    }
+    if (hasEditorState || editorFromLocation()) {
+        history.replaceState(currentHistoryState(null), "", urlWithEditor(null));
+    }
+}
+
+function performCloseEditor(trigger, editor, options = {}) {
+    closeTaskEditor(trigger, editor, options);
+    if (options.updateHistory !== false) closeEditorHistory();
+}
+
+function requestCloseEditor(trigger, editor, intent = {}) {
+    const task = trigger ? taskFromTrigger(trigger) : null;
+    return ScoutTaskEditor.requestClose(
+        trigger,
+        editor,
+        task,
+        intent,
+        closeEditorFromGuard
+    );
+}
+
+function requestOpenTaskEditor(trigger) {
+    if (!INLINE_EDITING_AVAILABLE) return;
+    if (trigger.getAttribute("aria-expanded") === "true") {
+        requestCloseEditor(trigger, document.getElementById(
+            trigger.getAttribute("aria-controls")
+        ), { source: "toggle" });
+        return;
+    }
+    const openTrigger = document.querySelector(
+        "#taskList [data-task-edit][aria-expanded='true']"
+    );
+    if (openTrigger) {
+        const openEditor = document.getElementById(
+            openTrigger.getAttribute("aria-controls")
+        );
+        if (openEditor && isEditorDirty(openEditor)) {
+            ScoutTaskEditor.requestClose(
+                openTrigger,
+                openEditor,
+                taskFromTrigger(openTrigger),
+                { source: "switch", nextTrigger: trigger },
+                closeEditorFromGuard
+            );
+            return;
+        }
+    }
+    openTaskEditor(trigger);
+}
+
+function openTaskEditor(trigger, options = {}) {
+    if (!INLINE_EDITING_AVAILABLE) return;
+    const updateHistory = options.updateHistory !== false;
+    const editorId = trigger.getAttribute("aria-controls");
+    const editor = editorId ? document.getElementById(editorId) : null;
+    if (!editor) return;
+
+    const isOpen = trigger.getAttribute("aria-expanded") === "true";
+    if (isOpen) {
+        requestCloseEditor(trigger, editor, { source: "toggle" });
+        return;
+    }
+
+    document.querySelectorAll("#taskList [data-task-editor]").forEach(other => {
+        if (other === editor) return;
+        const otherTrigger = taskEditorTrigger(other);
+        if (otherTrigger && !other.hidden) {
+            ScoutTaskEditor.recordEditorEvent(
+                "editor_cancelled",
+                taskFromTrigger(otherTrigger)
+            );
+        }
+        other.hidden = true;
+        delete other.dataset.returnScroll;
+        if (otherTrigger) otherTrigger.setAttribute("aria-expanded", "false");
+    });
+
+    syncEditorFields(editor);
+    saveFinderSnapshot();
+    editor.dataset.returnScroll = String(window.scrollY);
+    editor.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+
+    if (updateHistory) {
+        const descriptor = {
+            qid: trigger.dataset.taskQid,
+            taskType: trigger.dataset.taskType
+        };
+        const existingEditor = (
+            editorFromHistoryState(history.state) || editorFromLocation()
+        );
+        if (existingEditor) {
+            const pushed = Boolean(
+                history.state && history.state.scoutEditorPushed
+            );
+            history.replaceState(
+                currentHistoryState(descriptor, { pushed }),
+                "",
+                urlWithEditor(descriptor)
+            );
+        } else {
+            history.pushState(
+                currentHistoryState(descriptor, { pushed: true }),
+                "",
+                urlWithEditor(descriptor)
+            );
+        }
+    }
+
+    const task = taskFromTrigger(trigger);
+    ScoutTaskEditor.recordEditorEvent("editor_opened", task);
+    ScoutTaskEditor.loadEditorPrerequisite(editor, task);
+}
+
+function saveTaskEditor(form) {
+    const editor = form.closest("[data-task-editor]");
+    const trigger = taskEditorTrigger(editor);
+    if (!editor || !trigger) return;
+    const task = taskFromTrigger(trigger);
+    if (!task) return;
+    if (!ScoutTaskEditor.commitEditorForm(editor, task)) return;
+
+    const card = editor.closest("li");
+    if (card) {
+        const title = card.querySelector(".task-title");
+        if (title) {
+            title.textContent = task.label || task.qid;
+            title.href = taskDetailUrl(task);
+        }
+        const action = card.querySelector(".task-detail strong");
+        if (action) action.textContent = task.action;
+        let hint = card.querySelector(".task-hint");
+        if (task.hint) {
+            if (!hint) {
+                hint = document.createElement("p");
+                hint.className = "task-hint";
+                const open = card.querySelector(".task-open");
+                card.insertBefore(hint, open || null);
+            }
+            hint.innerHTML = `<span class="label">${esc(message("hint"))} </span>${esc(task.hint)}`;
+        } else if (hint) {
+            hint.remove();
+        }
+    }
+
+    ScoutTaskEditor.syncAccessibleLabels(editor, trigger, task);
+    saveFinderSnapshot();
+    performCloseEditor(trigger, editor, { source: "saved" });
+}
+
+document.getElementById("taskList").addEventListener("input", function (event) {
+    ScoutTaskEditor.clearFieldError(event.target);
+});
+
+document.getElementById("taskList").addEventListener("change", function (event) {
+    ScoutTaskEditor.clearFieldError(event.target);
+});
+
+document.getElementById("taskList").addEventListener("click", function (event) {
+    const trigger = event.target.closest("[data-task-edit]");
+    if (trigger) {
+        event.preventDefault();
+        requestOpenTaskEditor(trigger);
+        const task = taskFromTrigger(trigger);
+        if (task && trigger.getAttribute("aria-expanded") === "true") {
+            trigger.dispatchEvent(new CustomEvent("scout:edit-task", {
+                bubbles: true,
+                detail: { task, trigger }
+            }));
+        }
+        return;
+    }
+
+    const retry = event.target.closest("[data-task-editor-retry]");
+    if (retry) {
+        event.preventDefault();
+        const editor = retry.closest("[data-task-editor]");
+        if (editor) loadEditorPrerequisite(editor);
+        return;
+    }
+
+    const cancel = event.target.closest("[data-task-editor-cancel]");
+    if (cancel) {
+        event.preventDefault();
+        const editor = cancel.closest("[data-task-editor]");
+        requestCloseEditor(
+            taskEditorTrigger(editor),
+            editor,
+            { source: "cancel" }
+        );
+    }
+});
+
+document.getElementById("taskList").addEventListener("submit", function (event) {
+    const form = event.target.closest("[data-task-editor-form]");
+    if (!form) return;
+    event.preventDefault();
+    saveTaskEditor(form);
+});
+
+window.addEventListener("popstate", function (event) {
+    if (closingEditorWithHistory) {
+        closingEditorWithHistory = false;
+        if (!editorFromHistoryState(event.state) && !editorFromLocation()) {
+            return;
+        }
+    }
+    const editorState = (
+        editorFromHistoryState(event.state) || editorFromLocation()
+    );
+    if (editorState) {
+        const trigger = findEditorTrigger(editorState);
+        if (!trigger) return;
+        const editor = document.getElementById(
+            trigger.getAttribute("aria-controls")
+        );
+        if (editor && editor.hidden) {
+            openTaskEditor(trigger, { updateHistory: false });
+        }
+        return;
+    }
+    const openTrigger = document.querySelector(
+        "#taskList [data-task-edit][aria-expanded='true']"
+    );
+    if (openTrigger) {
+        const editor = document.getElementById(
+            openTrigger.getAttribute("aria-controls")
+        );
+        if (editor && isEditorDirty(editor)) {
+            const descriptor = {
+                qid: openTrigger.dataset.taskQid,
+                taskType: openTrigger.dataset.taskType
+            };
+            history.pushState(
+                currentHistoryState(descriptor, { pushed: true }),
+                "",
+                urlWithEditor(descriptor)
+            );
+            ScoutTaskEditor.requestClose(
+                openTrigger,
+                editor,
+                taskFromTrigger(openTrigger),
+                { source: "history-back" },
+                closeEditorFromGuard
+            );
+        } else if (editor) {
+            closeTaskEditor(openTrigger, editor);
+        }
+    }
+});
+
+document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    if (ScoutTaskEditor.hasPendingDiscard()) {
+        event.preventDefault();
+        ScoutTaskEditor.continueEditing();
+        return;
+    }
+    const openTrigger = document.querySelector(
+        "#taskList [data-task-edit][aria-expanded='true']"
+    );
+    if (!openTrigger) return;
+    event.preventDefault();
+    const editor = document.getElementById(
+        openTrigger.getAttribute("aria-controls")
+    );
+    requestCloseEditor(openTrigger, editor, { source: "escape" });
+});
+
 // ================= PAGINATION =================
 async function fetchPageAtCursor(cursor, pushHistory) {
     if (!lastRequest || lastRequest.mode !== "form") return;
@@ -505,7 +1386,7 @@ document.getElementById("nextPageBtn").addEventListener("click", async function 
     this.setAttribute("aria-busy", "true");
     this.classList.add("is-loading");
     const original = this.textContent;
-    this.textContent = "Loading…";
+    this.textContent = message("loadingMore");
     try {
         await fetchPageAtCursor(target, true);
     } catch (error) {
@@ -521,6 +1402,22 @@ document.getElementById("nextPageBtn").addEventListener("click", async function 
 // ================= TOPIC-AWARE PROPERTY OPTIONS =================
 // Applicability comes from the central property catalog rendered by Flask.
 const PROPERTY_TOPICS = {{ property_topics_json | tojson }};
+const TOPIC_METADATA = {{ topic_metadata_json | tojson }};
+const TOPIC_METADATA_BY_KEY = Object.fromEntries(
+    TOPIC_METADATA.map(topic => [topic.key, topic])
+);
+
+function updateTopicMetadata(topicKey) {
+    const help = document.getElementById("topicMetadata");
+    const topic = TOPIC_METADATA_BY_KEY[topicKey];
+    if (!topic) {
+        help.textContent = message("allTopicsHelp");
+        return;
+    }
+
+    const entityTypes = topic.entity_types.map(type => type.label).join(", ");
+    help.textContent = `${topic.description} ${message("topicEntityTypes", entityTypes)}`;
+}
 
 function propertyAvailableForTopic(type, topic) {
     const allowed = PROPERTY_TOPICS[type];
@@ -530,20 +1427,23 @@ function propertyAvailableForTopic(type, topic) {
 }
 
 document.getElementById("topic").addEventListener("change", function () {
-    const typeSelect = document.getElementById("type");
+    updateTopicMetadata(this.value);
+    const checkboxes = taskTypeCheckboxes();
 
-    Array.from(typeSelect.options).forEach(option => {
-        if (option.value === "any") return;
-        const available = propertyAvailableForTopic(option.value, this.value);
-        option.hidden = !available;
-        option.disabled = !available;
+    checkboxes.forEach(checkbox => {
+        const available = checkbox.value === "any"
+            || propertyAvailableForTopic(checkbox.value, this.value);
+        checkbox.disabled = !available;
+        const item = checkbox.closest(".dropdown-item");
+        if (item) item.hidden = !available;
     });
 
-    if (!propertyAvailableForTopic(typeSelect.value, this.value)) {
-        const fallback = Array.from(typeSelect.options)
-            .find(option => !option.disabled && !option.hidden);
-        typeSelect.value = fallback ? fallback.value : "any";
-    }
+    const current = selectedTaskTypes();
+    const valid = current.filter(value => {
+        const checkbox = checkboxes.find(item => item.value === value);
+        return checkbox && !checkbox.disabled;
+    });
+    setSelectedTaskTypes(valid.length ? valid : ["any"]);
 });
 document.getElementById("topic").dispatchEvent(new Event("change"));
 
@@ -551,10 +1451,15 @@ document.getElementById("topic").dispatchEvent(new Event("change"));
 // The current search lives in the address bar (?country=…&topic=…&type=…),
 // so a reload, a language switch or a shared link shows the same results.
 const SEARCH_FIELDS = ["country", "topic", "type"];
+const OPTIONAL_SEARCH_FIELDS = ["difficulty", "sort"];
 
 function rememberSearch(search) {
     const url = new URL(window.location.href);
     SEARCH_FIELDS.forEach(field => url.searchParams.set(field, search[field]));
+    OPTIONAL_SEARCH_FIELDS.forEach(field => {
+        if (search[field]) url.searchParams.set(field, search[field]);
+        else url.searchParams.delete(field);
+    });
     url.searchParams.delete("login");  // one-off sign-in notice
     url.hash = "";
     history.replaceState(history.state, "", url);
@@ -577,15 +1482,57 @@ function restoreSearch() {
     if (!selectIfAvailable("topic", params.get("topic"))) return false;
     // The topic decides which properties are offered.
     document.getElementById("topic").dispatchEvent(new Event("change"));
-    return selectIfAvailable("type", params.get("type"));
+
+    const requestedTypes = params.get("type")
+        .split(",")
+        .map(value => value.trim())
+        .filter(Boolean);
+    if (!requestedTypes.length) return false;
+    if (requestedTypes.includes("any") && requestedTypes.length > 1) return false;
+    const availableTypes = new Set(
+        taskTypeCheckboxes()
+            .filter(checkbox => !checkbox.disabled && !checkbox.closest(".dropdown-item").hidden)
+            .map(checkbox => checkbox.value)
+    );
+    if (!requestedTypes.every(value => availableTypes.has(value))) return false;
+    setSelectedTaskTypes(requestedTypes);
+
+    selectIfAvailable("difficulty", params.get("difficulty"));
+    selectIfAvailable("sort", params.get("sort"));
+    return true;
 }
 
 // ================= INIT =================
 async function init() {
     await loadCountries();
-    if (restoreSearch()) {
+    setupTypeDropdown();
+    const restoredSnapshot = restoreFinderSnapshot();
+    if (!restoredSnapshot && restoreSearch()) {
         runWithButtonLoader(document.getElementById("findBtn"),
-                            () => fetchFormTasks(false), "Finding tasks");
+                            () => fetchFormTasks(false), message("findingTasks"));
+    }
+    updateTypeIcon();
+    const editorState = (
+        editorFromHistoryState(history.state) || editorFromLocation()
+    );
+    if (editorState) {
+        const trigger = findEditorTrigger(editorState);
+        if (trigger) {
+            const editor = document.getElementById(
+                trigger.getAttribute("aria-controls")
+            );
+            if (editor && editor.hidden) {
+                openTaskEditor(trigger, { updateHistory: false });
+            }
+        } else {
+            if (editorFromHistoryState(history.state)) {
+                history.replaceState(
+                    currentHistoryState(null),
+                    "",
+                    urlWithEditor(null)
+                );
+            }
+        }
     }
 }
 

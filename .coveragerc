@@ -1,0 +1,45 @@
+[run]
+branch = True
+source = .
+omit =
+    venv/*
+    */venv/*
+    .venv/*
+    */.venv/*
+    */site-packages/*
+    tests/*
+    */tests/*
+    __pycache__/*
+    */__pycache__/*
+    .pytest_cache/*
+    */.pytest_cache/*
+    .mypy_cache/*
+    */.mypy_cache/*
+    htmlcov/*
+    */htmlcov/*
+    coverage.xml
+    .coverage
+    .coverage.*
+    data/*
+    */data/*
+    static/*
+    */static/*
+    templates/*
+    */templates/*
+    translations/*
+    */translations/*
+    docs/*
+    */docs/*
+    migrations/*
+    */migrations/*
+    */generated/*
+    *_generated.py
+
+[report]
+show_missing = True
+skip_covered = False
+precision = 2
+fail_under = 1
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
