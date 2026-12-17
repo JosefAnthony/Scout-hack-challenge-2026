@@ -349,14 +349,39 @@
             missing_place_of_birth: {
                 label: "Place of birth",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors which place of birth to add and that " +
-                        "it needs a reliable source."
-                    )
+                    fields: [
+                        {
+                            name: "placeOfBirth",
+                            label: "Place of birth",
+                            type: "entity",
+                            required: true,
+                            placeholder: "Search for a city, town or village",
+                            help: (
+                                "Search Wikidata for the city, town or " +
+                                "village where the person was born. Pick the " +
+                                "most specific place and check the " +
+                                "description so you do not choose a different " +
+                                "place with the same name."
+                            ),
+                            requiredMessage: (
+                                "Select the place of birth from the suggestions."
+                            )
+                        },
+                        ...createCommonTaskFields(
+                            "Tell editors which place of birth to add and " +
+                            "that it needs a reliable source."
+                        )
+                    ]
                 },
-                buildPayload: createTaskPayloadBuilder(
-                    "missing_place_of_birth"
-                ),
+                buildPayload: function buildPlaceOfBirthPayload(task, values) {
+                    return {
+                        ...createTaskPayloadBuilder(
+                            "missing_place_of_birth"
+                        )(task, values),
+                        placeOfBirth: values.placeOfBirth,
+                        placeOfBirthLabel: values.placeOfBirthLabel
+                    };
+                },
                 successMessage: task => (
                     `Place of birth task guidance saved for ${task.qid}.`
                 )
@@ -469,6 +494,19 @@
                 classes,
                 prerequisiteAttrs
             );
+        }
+        if (field.type === "entity" && window.ScoutEntityAutocomplete) {
+            const help = field.help
+                ? `<p class="task-editor-field-help" id="${helpId}">` +
+                  `${escapeHtml(field.help)}</p>`
+                : "";
+            return `
+            <div class="${classes.join(" ")} task-editor-entity-field" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
+                ${window.ScoutEntityAutocomplete.markup(field, fieldId, describedBy, requiredAttrs)}
+                ${help}
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
         }
         let control;
         if (field.type === "textarea") {
