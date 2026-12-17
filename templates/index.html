@@ -9,6 +9,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=10">
+    <link rel="stylesheet" href="/static/task-editors.css?v=1">
+    <script src="/static/task-labels.js?v=1" data-fallback-title="{{ t('scout-label-fallback') }}"></script>
     <link rel="stylesheet" href="/static/style.css?v=22">
     <script src="/static/task-labels.js?v=2" data-fallback-title="{{ t('scout-label-fallback') }}" data-gap-title="{{ t('scout-gap-language') }}"></script>
 </head>
@@ -857,12 +860,29 @@ function renderTasks() {
             <p class="task-missing">${taskIconSvg(task.taskType)}<span class="label">${esc(message("missing"))} </span>${esc(task.property)}${ScoutLabels.gapLanguage(task)}</p>
             ${task.taskType === "missing_reference"
                 ? `<p class="task-message">${esc(task.message)}</p>` : ""}
+            <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
+            ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
+            <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+            ${window.ScoutTaskEditors && ScoutTaskEditors.has(task.taskType)
+                ? `<div class="task-edit"><button type="button" class="task-edit-btn">${esc(ScoutTaskEditors.message("open"))}</button><div class="task-editor-slot"></div></div>` : ""}
             <p class="task-detail"><span class="label">${esc(message("action"))} </span><strong>${esc(task.action)}</strong></p>
             ${task.hint ? `<p class="task-hint"><span class="label">${esc(message("hint"))} </span>${esc(task.hint)}</p>` : ""}
             <p class="task-open"><a href="${esc(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">${esc(message("openInWikidata"))}</a></p>
             ${editorMarkup}
             <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
         `;
+
+        const editBtn = li.querySelector(".task-edit-btn");
+        if (editBtn) {
+            const slot = li.querySelector(".task-editor-slot");
+            editBtn.addEventListener("click", () => {
+                editBtn.hidden = true;
+                ScoutTaskEditors.open(task, slot, {
+                    language: ScoutLabels.language(),
+                    onClose: () => { editBtn.hidden = false; }
+                });
+            });
+        }
 
         list.appendChild(li);
     });
@@ -1519,6 +1539,21 @@ async function init() {
 init();
 </script>
 
+<script src="/static/task-editors.js?v=2"
+    data-msg-open="{{ t('scout-editor-open') }}"
+    data-msg-description-title="{{ t('scout-editor-description-title') }}"
+    data-msg-language="{{ t('scout-editor-language') }}"
+    data-msg-description-guidance-phrase="{{ t('scout-editor-description-guidance-phrase') }}"
+    data-msg-description-guidance-case="{{ t('scout-editor-description-guidance-case') }}"
+    data-msg-description-guidance-verify="{{ t('scout-editor-description-guidance-verify') }}"
+    data-msg-description-label="{{ t('scout-editor-description-label') }}"
+    data-msg-counter="{{ t('scout-editor-counter') }}"
+    data-msg-description-submit="{{ t('scout-editor-description-submit') }}"
+    data-msg-cancel="{{ t('scout-editor-cancel') }}"
+    data-msg-description-empty="{{ t('scout-editor-description-empty') }}"
+    data-msg-description-too-long="{{ t('scout-editor-description-too-long') }}"
+    data-msg-description-done="{{ t('scout-editor-description-done') }}"
+    data-msg-open-wikidata="{{ t('scout-editor-open-wikidata') }}"></script>  
 <script src="/static/language-selector.js?v=3"></script>
 </body>
 </html>
