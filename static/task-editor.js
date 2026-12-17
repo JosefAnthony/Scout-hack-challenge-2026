@@ -601,6 +601,13 @@
                     <p data-task-editor-error-message>Could not load current Wikidata data for this task.</p>
                     <button type="button" class="task-editor-retry" data-task-editor-retry>Retry</button>
                 </div>
+                <div class="task-editor-success" data-task-editor-success role="status" aria-live="polite" hidden>
+                    <p class="task-editor-success-message" data-task-editor-success-message tabindex="-1"></p>
+                    <div class="task-editor-success-actions">
+                        <button type="button" class="btn-primary task-editor-next-task" data-task-editor-next-task>Edit next task</button>
+                        <button type="button" class="task-editor-done" data-task-editor-done>Done</button>
+                    </div>
+                </div>
                 ${renderFormScaffold(task, editorAttrId)}
             </section>`;
     }
@@ -672,6 +679,10 @@
     function syncEditorFields(editor, task) {
         const form = editorForm(editor);
         if (!form || !task) return;
+        const successState = editor.querySelector("[data-task-editor-success]");
+        if (successState) successState.hidden = true;
+        form.hidden = false;
+        delete editor.dataset.lastSuccessMessage;
         const registration = getTaskTypeEditor(task.taskType);
         const fields = registration ? registration.form.fields : [];
         fields.forEach(field => {
@@ -1239,6 +1250,41 @@
         }
     }
 
+    function showSuccessState(editor, task, options) {
+        if (!editor || !task) return;
+        const form = editorForm(editor);
+        const successState = editor.querySelector("[data-task-editor-success]");
+        const successMessage = editor.querySelector("[data-task-editor-success-message]");
+        const nextButton = editor.querySelector("[data-task-editor-next-task]");
+        const loading = editor.querySelector("[data-task-editor-loading]");
+        const error = editor.querySelector("[data-task-editor-error]");
+        const action = (
+            editor.dataset.lastSuccessMessage || "Changes saved successfully"
+        ).replace(/[.!?]+$/, "");
+        if (form) form.hidden = true;
+        if (loading) loading.hidden = true;
+        if (error) error.hidden = true;
+        if (successMessage) {
+            successMessage.textContent = `${action} for ${task.label || task.qid} (${task.taskType}).`;
+            successMessage.focus({ preventScroll: true });
+        }
+        if (nextButton) nextButton.hidden = typeof options.onNextTask !== "function";
+        if (successState) successState.hidden = false;
+    }
+
+    function setSuccessMessage(editor, message) {
+        if (!editor) return;
+        const successMessage = editor.querySelector("[data-task-editor-success-message]");
+        const nextButton = editor.querySelector("[data-task-editor-next-task]");
+        const successState = editor.querySelector("[data-task-editor-success]");
+        if (successMessage) {
+            successMessage.textContent = message;
+            successMessage.focus({ preventScroll: true });
+        }
+        if (nextButton) nextButton.hidden = true;
+        if (successState) successState.hidden = false;
+    }
+
     function confirmDiscard() {
         const pending = pendingClose;
         pendingClose = null;
@@ -1338,6 +1384,20 @@
             if (cancel) {
                 event.preventDefault();
                 requestEditorClose({ source: "cancel" });
+                return;
+            }
+            const nextTask = event.target.closest("[data-task-editor-next-task]");
+            if (nextTask) {
+                event.preventDefault();
+                if (typeof options.onNextTask === "function") {
+                    options.onNextTask(task, editor, trigger);
+                }
+                return;
+            }
+            const done = event.target.closest("[data-task-editor-done]");
+            if (done) {
+                event.preventDefault();
+                finishClose({ source: "saved" });
             }
         });
 
@@ -1356,7 +1416,7 @@
             if (!commitEditorForm(editor, task)) return;
             syncAccessibleLabels(editor, trigger, task);
             if (options.onSave) options.onSave(task, editor);
-            finishClose({ source: "saved" });
+            showSuccessState(editor, task, options);
         });
 
         document.addEventListener("keydown", function (event) {
@@ -1402,6 +1462,8 @@
         clearFieldError,
         setEditorSubmitting,
         showEditorStatus,
+        showSuccessState,
+        setSuccessMessage,
         ensureOverlay,
         isEditorDirty,
         syncEditorFields,
