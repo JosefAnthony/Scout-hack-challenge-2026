@@ -31,6 +31,7 @@ from services.edit_request_security import (
     inline_edit_write_error_response,
     validate_inline_edit_csrf_token,
 )
+from services.entity_search import search_entities
 from services.edit_service import (
     InlineEditError,
     TaskEditService,
@@ -240,6 +241,47 @@ def get_task_entity(qid: str) -> ResponseReturnValue:
     response = jsonify({"qid": qid, "entity": entity})
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+@task_routes.route('/entities/search', methods=['GET'])
+def search_entities_endpoint() -> ResponseReturnValue:
+    """Search Wikidata entities for the inline editor autocomplete.
+
+    Accepts ?search=<query> and ?language=<lang> parameters.
+    Returns a JSON list of entity suggestions with QID, label, and description.
+
+    * Queries are validated for length (1-200 characters).
+    * Language defaults to en if not supplied or invalid.
+    * Upstream API errors are returned as structured error responses.
+    * The response format is compatible with the frontend autocomplete
+      component's expected data shape.
+    """
+    query = request.args.get('search', '')
+    language = request.args.get('language', '')
+
+    # Validate query
+    if not query or not query.strip():
+        return jsonify({"error": "Search query is required."}), 400
+
+    validated_query = query.strip()
+    if len(validated_query) > 200:
+        return jsonify({"error": "Search query is too long (max 200 characters)."}), 400
+
+    # Perform the search
+    from services.entity_search import search_entities as _search
+
+    result = _search(validated_query, language)
+
+    if result.get("error"):
+        return jsonify({"error": result["error"]}), 502
+
+    # Format entities for the autocomplete component
+    from services.entity_search import format_entity_for_autocomplete as _format
+
+    entities_list = result.get("entities", [])
+    formatted = [_format(e) for e in entities_list]
+
+    return jsonify({"entities": formatted})
 
 
 # ================= NORMAL TASK GENERATOR =================
