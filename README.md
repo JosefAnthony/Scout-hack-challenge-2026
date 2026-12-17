@@ -105,7 +105,11 @@ Tests can inject `FakeTaskEditService` through `set_task_edit_service()` or the
 Flask `TASK_EDIT_SERVICE` config value. Edit requests validate canonical
 Wikidata item IDs, catalog-recognized task types, and optional requested
 `topic`/`property` metadata against the property catalog's applicability rules
-before invoking the edit service or any Wikidata API. Set
+before invoking the edit service or any Wikidata API. Reference editor values
+are mapped to Wikibase reference snaks by `services/reference_mapping.py`:
+reference URLs use P854 string values, optional source titles use P1476
+monolingual text, and optional retrieval dates use P813 Wikibase time values
+with year/month/day precision. Set
 `SCOUT_INLINE_EDITING_ENABLED=0` to hide edit actions and reject edit writes, or
 `SCOUT_READ_ONLY=1` to put Scout in read-only mode and reject inline edit
 writes. Repeated Save submissions are guarded on the client so only one edit

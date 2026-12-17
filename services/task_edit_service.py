@@ -15,6 +15,19 @@ from typing import Any, Optional
 
 from database.db import ensure_schema, get_connection
 
+from services.reference_mapping import (
+    ReferenceEditorModel,
+    ReferenceMappingError,
+    build_reference,
+    build_reference_snak_list,
+    build_reference_snaks,
+    build_reference_url_snak,
+    build_retrieval_date_snak,
+    build_source_title_snak,
+    build_wikibase_reference,
+    build_wikibase_time_value,
+    parse_reference_model,
+)
 from services import edit_service as _edit_service_module
 from services.edit_service import (
     OUTCOME_NOT_APPLIED,
