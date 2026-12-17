@@ -1619,7 +1619,21 @@ button.campaign-action:disabled { cursor: wait; }
 .task-editor-meta {
     color: var(--muted);
     font-size: 13px;
+    margin: 0 0 4px;
+}
+
+.task-editor-context {
     margin: 0 0 12px;
+}
+
+.task-editor-item {
+    font-size: 14px;
+    margin: 0 0 4px;
+}
+
+.task-editor-guidance {
+    font-size: 13px;
+    margin: 4px 0 0;
 }
 
 .task-editor-loading {

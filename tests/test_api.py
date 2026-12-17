@@ -1217,6 +1217,24 @@ def test_unknown_campaign_detail_is_404(client):
     assert client.get("/campaigns/not-a-published-campaign").status_code == 404
 
 
+def test_inline_editor_header_shows_task_context():
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parent.parent / "static" / "task-editor.js"
+    ).read_text(encoding="utf-8")
+
+    assert script.count("${editorContextMarkup(task)}") == 2
+    assert "data-task-editor-item-label>${label}</strong> <code>${escapeHtml(task.qid)}</code>" in script
+    assert "Missing: <span data-task-editor-property>${escapeHtml(task.property)}</span>" in script
+    assert "Difficulty: <span data-task-editor-difficulty>${escapeHtml(difficulty)}</span>" in script
+    assert "if (task.country) contextBits.push(escapeHtml(task.country));" in script
+    assert "if (task.topic) contextBits.push(" in script
+    assert "What to do: <span data-task-editor-action>${escapeHtml(task.action)}</span>" in script
+    assert 'editor.querySelector("[data-task-editor-item-label]")' in script
+    assert 'editor.querySelector("[data-task-editor-action]")' in script
+
+
 def test_finder_task_cards_expose_accessible_edit_task_action(client):
     response = client.get("/")
     html = response.get_data(as_text=True)
