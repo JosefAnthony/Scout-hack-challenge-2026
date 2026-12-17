@@ -714,8 +714,7 @@
             if (control) control.removeAttribute("aria-invalid");
         });
     }
-
-    function setFieldValidationError(editor, field, message) {
+function setFieldValidationError(editor, field, message) {
         const wrapper = editor.querySelector(
             `[data-task-editor-field="${field.name}"]`
         );
@@ -730,7 +729,83 @@
         }
     }
 
+    function setReferenceValidationError(editor, field, result) {
+        const wrapper = editor.querySelector(
+            `[data-task-editor-field="${field.name}"]`
+        );
+        if (!wrapper) return;
+        wrapper.classList.add("is-invalid");
+        const names = window.ScoutReferenceEditor.FIELD_NAMES || {};
+        const inputName = names[result.field];
+        const control = (
+            (inputName
+                ? wrapper.querySelector(`[name="${inputName}"]`)
+                : null) ||
+            wrapper.querySelector("input")
+        );
+        if (control) control.setAttribute("aria-invalid", "true");
+        const error = wrapper.querySelector("[data-field-error]");
+        if (error) {
+            error.textContent = result.message;
+            error.hidden = false;
+        }
+    }
+
     function validateEditorForm(editor, task) {
+        clearEditorValidation(editor);
+        const form = editorForm(editor);
+        if (!form) return false;
+        const fields = formFieldsForTask(task || {
+            taskType: editor.dataset.taskType || ""
+        });
+        const messages = [];
+        fields.forEach(field => {
+            if (field.type === "reference") {
+                if (!window.ScoutReferenceEditor) return;
+                const wrapper = editor.querySelector(
+                    `[data-task-editor-field="${field.name}"]`
+                );
+                if (!wrapper) return;
+                const result = window.ScoutReferenceEditor.read(wrapper, {
+                    required: Boolean(field.required)
+                });
+                if (!result.ok) {
+                    setReferenceValidationError(editor, field, result);
+                    messages.push(result.message);
+                }
+                return;
+            }
+            if (!field.required) return;
+            const control = form.elements[field.name];
+            if (!control) return;
+            if (!String(control.value || "").trim()) {
+                const message = (
+                    field.requiredMessage || `${field.label} is required.`
+                );
+                setFieldValidationError(editor, field, message);
+                messages.push(message);
+            }
+        });
+        if (!messages.length) return true;
+        const summary = editor.querySelector("[data-task-editor-validation]");
+        if (summary) {
+            summary.replaceChildren();
+            const intro = document.createElement("p");
+            intro.textContent = "Please fix the following before saving:";
+            summary.appendChild(intro);
+            const list = document.createElement("ul");
+            messages.forEach(message => {
+                const item = document.createElement("li");
+                item.textContent = message;
+                list.appendChild(item);
+            });
+            summary.appendChild(list);
+            summary.hidden = false;
+            summary.focus({ preventScroll: true });
+        }
+        return false
+        
+        function validateEditorForm(editor, task) {
         clearEditorValidation(editor);
         const form = editorForm(editor);
         if (!form) return false;
