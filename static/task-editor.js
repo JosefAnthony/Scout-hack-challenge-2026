@@ -440,7 +440,84 @@
                 ${help}
             </div>`;
     }
+const DATE_MONTH_NAMES = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    ];
 
+    function readDateField(wrapper) {
+        const api = global.ScoutWikidataTime;
+        if (!api) {
+            return { ok: false, message: "Date entry is not available." };
+        }
+        const read = name => {
+            const input = wrapper.querySelector(`[name="${name}"]`);
+            return input ? input.value : "";
+        };
+        return api.fromParts({
+            year: read("year"),
+            month: read("month"),
+            day: read("day")
+        });
+    }
+
+    function refreshDateField(control) {
+        if (!control || !control.closest) return;
+        const wrapper = control.closest(".task-editor-date-field");
+        if (!wrapper) return;
+        const result = readDateField(wrapper);
+        const time = wrapper.querySelector('[name="dateTime"]');
+        const precision = wrapper.querySelector('[name="datePrecision"]');
+        const note = wrapper.querySelector(
+            "[data-task-editor-date-precision]"
+        );
+        if (time) time.value = result.ok ? result.value.time : "";
+        if (precision) {
+            precision.value = result.ok ? String(result.value.precision) : "";
+        }
+        if (note) note.textContent = result.ok ? result.summary : "";
+    }
+
+    function renderDateField(field, fieldId, classes, prerequisiteAttrs) {
+        const helpId = `${fieldId}-help`;
+        const precisionId = `${fieldId}-precision`;
+        const errorId = `${fieldId}-error`;
+        const monthOptions = DATE_MONTH_NAMES.map((name, index) =>
+            `<option value="${index + 1}">${escapeHtml(name)}</option>`
+        ).join("");
+        const help = field.help
+            ? `<p class="task-editor-field-help" id="${helpId}">` +
+              `${escapeHtml(field.help)}</p>`
+            : "";
+        return `
+            <div class="${classes.join(" ")} task-editor-date-field" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <fieldset class="task-editor-date" aria-describedby="${helpId} ${precisionId} ${errorId}">
+                    <legend>${escapeHtml(field.label)} <span class="task-editor-required" aria-hidden="true">*</span><span class="sr-only"> (year required)</span></legend>
+                    <div class="task-editor-date-parts">
+                        <div>
+                            <label for="${fieldId}-year">Year</label>
+                            <input id="${fieldId}-year" name="year" type="text" inputmode="numeric" maxlength="4" autocomplete="off" required aria-required="true">
+                        </div>
+                        <div>
+                            <label for="${fieldId}-month">Month (optional)</label>
+                            <select id="${fieldId}-month" name="month">
+                                <option value="">Not known</option>
+                                ${monthOptions}
+                            </select>
+                        </div>
+                        <div>
+                            <label for="${fieldId}-day">Day (optional)</label>
+                            <input id="${fieldId}-day" name="day" type="text" inputmode="numeric" maxlength="2" autocomplete="off">
+                        </div>
+                    </div>
+                    <input type="hidden" name="dateTime" value="">
+                    <input type="hidden" name="datePrecision" value="">
+                </fieldset>
+                ${help}
+                <p class="task-editor-date-precision" id="${precisionId}" data-task-editor-date-precision aria-live="polite"></p>
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
+            }
     function renderFormField(field, editorAttrId) {
         const fieldId = `${editorAttrId}-${field.name}`;
         const helpId = field.help ? `${fieldId}-help` : "";
