@@ -218,6 +218,17 @@
         }, options);
     }
 
+    // Turns the flat map from readEditorValues(form) into the same
+    // result as read(). Use it inside a task type's buildPayload.
+    function fromValues(values, options) {
+        const source = values || {};
+        return fromParts({
+            url: source[FIELD_NAMES.url],
+            title: source[FIELD_NAMES.title],
+            date: source[FIELD_NAMES.date]
+        }, options);
+    }
+
     return {
         PROPERTY_IDS: PROPERTY_IDS,
         FIELD_NAMES: FIELD_NAMES,
@@ -226,6 +237,7 @@
         MIN_RETRIEVAL_YEAR: MIN_RETRIEVAL_YEAR,
         fromParts: fromParts,
         markup: markup,
-        read: read
+        read: read,
+        fromValues: fromValues
     };
 });
