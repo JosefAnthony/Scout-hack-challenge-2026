@@ -201,3 +201,48 @@ def build_place_of_birth_claim(entity_id, place_qid, references=None):
         entity_id, "P19", "wikibase-item", _build_entity_value(place_qid), references
     )
 
+
+def build_url_reference(source_url):
+    """Build a P854 reference block from an optional HTTP(S) source URL."""
+    if source_url is None:
+        return None
+
+    try:
+        url_value = _build_url_value(source_url)["value"]
+    except ClaimPayloadError as exc:
+        raise ClaimPayloadError(
+            "Reference URL must be a valid HTTP or HTTPS URL"
+        ) from exc
+
+    return {
+        "snaks": {
+            "P854": [{
+                "snaktype": "value",
+                "property": "P854",
+                "datatype": "url",
+                "datavalue": {
+                    "value": url_value,
+                    "type": "string",
+                },
+            }]
+        },
+        "snaks-order": ["P854"],
+    }
+
+
+def build_task_claim(entity_id, task_type, value, source_url=None):
+    """Build a supported task claim with an optional URL reference."""
+    builders = {
+        "missing_birthdate": build_birthdate_claim,
+        "missing_genre": build_genre_claim,
+        "missing_official_website": build_official_website_claim,
+    }
+
+    builder = builders.get(task_type)
+    if builder is None:
+        raise ClaimPayloadError("Unsupported claim task type")
+
+    reference = build_url_reference(source_url)
+    references = [reference] if reference is not None else None
+
+    return builder(entity_id, value, references=references)

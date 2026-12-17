@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from routes import tasks as tasks_routes
@@ -626,4 +628,223 @@ def test_signed_in_home_page_enables_visit_tracking(client):
 def test_signed_out_home_page_does_not_enable_visit_tracking(client):
     html = client.get("/").get_data(as_text=True)
 
+
     assert "data-track-visits" not in html
+
+
+
+def claim_csrf_headers(client):
+    response = client.get("/api/tasks/claims/csrf")
+    assert response.status_code == 200
+    return {"X-CSRF-Token": response.get_json()["csrf_token"]}
+
+
+def test_prepare_claim_requires_sign_in(client):
+    response = client.post("/api/tasks/claims/prepare", json={
+        "qid": "Q42",
+        "task_type": "missing_birthdate",
+        "value": "1980-01-01",
+    })
+    assert response.status_code == 401
+
+
+def test_prepare_claim_rejects_invalid_csrf(client):
+    sign_in(client)
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers={"X-CSRF-Token": "invalid"},
+        json={
+            "qid": "Q42",
+            "task_type": "missing_birthdate",
+            "value": "1980-01-01",
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_prepare_claim_with_reference(client, monkeypatch):
+    sign_in(client)
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        lambda qids: {qid: {"claims": {}} for qid in qids},
+    )
+
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": "missing_birthdate",
+            "value": "1980-01-01",
+            "source_url": "https://example.org/source",
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.get_json()
+    assert result["status"] == "prepared"
+    assert result["submission_enabled"] is False
+
+    payload = result["payload"]
+    data = json.loads(payload["data"])
+    statement = data["claims"]["P569"][0]
+    assert statement["references"][0]["snaks"]["P854"][0]["datavalue"]["value"] == (
+        "https://example.org/source"
+    )
+
+
+def test_prepare_claim_without_reference(client, monkeypatch):
+    sign_in(client)
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        lambda qids: {qid: {"claims": {}} for qid in qids},
+    )
+
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": "missing_birthdate",
+            "value": "1980-01-01",
+        },
+    )
+
+    assert response.status_code == 200
+    data = json.loads(response.get_json()["payload"]["data"])
+    statement = data["claims"]["P569"][0]
+    assert "references" not in statement
+
+
+def test_prepare_claim_rejects_invalid_reference_url(client, monkeypatch):
+    sign_in(client)
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        lambda qids: {qid: {"claims": {}} for qid in qids},
+    )
+
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": "missing_birthdate",
+            "value": "1980-01-01",
+            "source_url": "ftp://example.org/source",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "Reference URL" in response.get_json()["error"]
+
+
+def test_prepare_claim_rejects_unsupported_task_type(client):
+    sign_in(client)
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": "missing_reference",
+            "value": "Q30",
+        },
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("task_type", [[], {}, 123, None])
+def test_prepare_claim_rejects_non_string_task_type(client, task_type):
+    sign_in(client)
+
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": task_type,
+            "value": "1980-01-01",
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Unsupported claim task type"
+
+
+def test_prepare_claim_rejects_nonexistent_entity(client, monkeypatch):
+    sign_in(client)
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        lambda qids: {},
+    )
+
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": "missing_birthdate",
+            "value": "1980-01-01",
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.get_json()["error"] == "Wikidata item was not found"
+
+
+def test_prepare_claim_rejects_resolved_task(client, monkeypatch):
+    sign_in(client)
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        lambda qids: {
+            qid: {
+                "claims": {
+                    "P569": [{"id": "Q42$existing-statement"}]
+                }
+            }
+            for qid in qids
+        },
+    )
+
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": "missing_birthdate",
+            "value": "1980-01-01",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "This task is already resolved"
+
+
+def test_prepare_claim_handles_wikidata_api_error(client, monkeypatch):
+    sign_in(client)
+
+    def raise_api_error(qids):
+        raise tasks_routes.WikidataApiError("Wikidata unavailable")
+
+    monkeypatch.setattr(
+        tasks_routes,
+        "get_entities",
+        raise_api_error,
+    )
+
+    response = client.post(
+        "/api/tasks/claims/prepare",
+        headers=claim_csrf_headers(client),
+        json={
+            "qid": "Q42",
+            "task_type": "missing_birthdate",
+            "value": "1980-01-01",
+        },
+    )
+
+    assert response.status_code == 503
+    assert "Could not verify" in response.get_json()["error"]

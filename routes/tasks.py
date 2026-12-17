@@ -1,10 +1,17 @@
 import logging
+import re
+import secrets
 
 from flask import Blueprint, jsonify, request, session
 
 from services.campaigns import get_campaigns
 from services.country_service import get_countries, resolve_country
-from services.property_catalog import resolve_label_language, validate_selection
+from services.property_catalog import (
+    CATEGORY_CLAIM, get_property, is_gap_open,
+    resolve_label_language, validate_selection,
+)
+from services.claim_payload_service import ClaimPayloadError, build_task_claim
+from utils.wikidata_api import WikidataApiError, get_entities
 from services.sparql_builder import QUERY_LIMIT, build_query
 from services.task_types import build_tasks
 from services.cache_service import (
@@ -425,3 +432,81 @@ def refresh_campaign(campaign_id):
     except Exception:
         logger.exception("Campaign refresh failed")
         return jsonify({"error": "Failed to refresh campaign tasks"}), 500
+
+
+# ================= CLAIM PAYLOAD PREPARATION =================
+CLAIM_TASK_TYPES = {
+    "missing_birthdate",
+    "missing_genre",
+    "missing_official_website",
+}
+
+
+@task_routes.route("/claims/csrf", methods=["GET"])
+def claim_csrf():
+    if not session.get("user"):
+        return jsonify({"error": "Sign in required"}), 401
+
+    token = session.get("claim_csrf")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["claim_csrf"] = token
+
+    return jsonify({"csrf_token": token})
+
+
+@task_routes.route("/claims/prepare", methods=["POST"])
+def prepare_claim():
+    if not session.get("user"):
+        return jsonify({"error": "Sign in required"}), 401
+
+    submitted_token = request.headers.get("X-CSRF-Token", "")
+    expected_token = session.get("claim_csrf", "")
+    if not submitted_token or not secrets.compare_digest(
+        submitted_token, expected_token
+    ):
+        return jsonify({"error": "Invalid CSRF token"}), 400
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "A JSON request body is required"}), 400
+
+    qid = body.get("qid")
+    task_type = body.get("task_type")
+    value = body.get("value")
+    source_url = body.get("source_url")
+
+    if not isinstance(qid, str) or not re.fullmatch(r"Q[1-9][0-9]*", qid):
+        return jsonify({"error": "A valid Wikidata item ID is required"}), 400
+
+    if not isinstance(task_type, str) or task_type not in CLAIM_TASK_TYPES:
+        return jsonify({"error": "Unsupported claim task type"}), 400
+
+    prop = get_property(task_type)
+    if not prop or prop.category != CATEGORY_CLAIM:
+        return jsonify({"error": "This task does not support claim editing"}), 400
+
+    try:
+        entities = get_entities([qid])
+    except WikidataApiError:
+        logger.exception("Could not verify claim target on Wikidata")
+        return jsonify({"error": "Could not verify the Wikidata item; try again"}), 503
+
+    entity = entities.get(qid)
+    if not entity:
+        return jsonify({"error": "Wikidata item was not found"}), 404
+
+    if not is_gap_open(task_type, entity):
+        return jsonify({"error": "This task is already resolved"}), 409
+
+    try:
+        payload = build_task_claim(qid, task_type, value, source_url)
+    except ClaimPayloadError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    return jsonify({
+        "status": "prepared",
+        "submission_enabled": False,
+        "message": "Payload prepared. Live Wikidata editing is not configured.",
+        "payload": payload,
+    })

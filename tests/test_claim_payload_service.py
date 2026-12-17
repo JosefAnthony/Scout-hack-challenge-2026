@@ -1,4 +1,4 @@
-﻿import json
+import json
 
 import pytest
 
@@ -8,6 +8,8 @@ from services.claim_payload_service import (
     build_genre_claim,
     build_official_website_claim,
     build_place_of_birth_claim,
+    build_task_claim,
+    build_url_reference,
 )
 
 
@@ -196,3 +198,81 @@ def test_claim_builder_rejects_invalid_target_entity(entity_id):
 def test_claim_builder_rejects_malformed_reference_values(reference):
     with pytest.raises(ClaimPayloadError):
         build_genre_claim("Q42", "Q188451", [reference])
+
+
+def test_build_url_reference_creates_p854_reference():
+    reference = build_url_reference("https://example.org/source")
+
+    assert reference == {
+        "snaks": {
+            "P854": [{
+                "snaktype": "value",
+                "property": "P854",
+                "datatype": "url",
+                "datavalue": {
+                    "value": "https://example.org/source",
+                    "type": "string",
+                },
+            }]
+        },
+        "snaks-order": ["P854"],
+    }
+
+
+def test_build_url_reference_allows_missing_source_url():
+    assert build_url_reference(None) is None
+
+
+@pytest.mark.parametrize("url", ["", "example.org", "ftp://example.org", "https://"])
+def test_build_url_reference_rejects_invalid_urls(url):
+    with pytest.raises(ClaimPayloadError, match="Reference URL"):
+        build_url_reference(url)
+
+
+@pytest.mark.parametrize(
+    ("task_type", "value", "property_id"),
+    [
+        ("missing_birthdate", "1980-04-15", "P569"),
+        ("missing_genre", "Q188451", "P136"),
+        ("missing_official_website", "https://example.org", "P856"),
+    ],
+)
+def test_build_task_claim_without_reference(task_type, value, property_id):
+    payload = build_task_claim("Q42", task_type, value)
+    statement = get_statement(payload)[property_id][0]
+
+    assert "references" not in statement
+
+
+@pytest.mark.parametrize(
+    ("task_type", "value", "property_id"),
+    [
+        ("missing_birthdate", "1980-04-15", "P569"),
+        ("missing_genre", "Q188451", "P136"),
+        ("missing_official_website", "https://example.org", "P856"),
+    ],
+)
+def test_build_task_claim_attaches_source_to_intended_statement(
+    task_type, value, property_id
+):
+    payload = build_task_claim(
+        "Q42", task_type, value, "https://example.org/source"
+    )
+    statement = get_statement(payload)[property_id][0]
+
+    assert statement["references"][0]["snaks"]["P854"][0]["datavalue"]["value"] == (
+        "https://example.org/source"
+    )
+
+
+@pytest.mark.parametrize("task_type", ["missing_description", "missing_reference", "unknown"])
+def test_build_task_claim_rejects_unsupported_task_types(task_type):
+    with pytest.raises(ClaimPayloadError, match="Unsupported claim task type"):
+        build_task_claim("Q42", task_type, "1980")
+
+
+def test_build_task_claim_rejects_invalid_source_url():
+    with pytest.raises(ClaimPayloadError, match="Reference URL"):
+        build_task_claim(
+            "Q42", "missing_genre", "Q188451", "not-a-valid-url"
+        )
