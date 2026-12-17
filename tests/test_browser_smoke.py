@@ -164,6 +164,11 @@ def live_server_editing_disabled(tmp_path_factory):
         log_file.close()
 
 
+async def _fill_valid_birthdate(editor):
+    await editor.locator('select[name="birthdatePrecision"]').select_option("day")
+    await editor.locator('input[name="birthdate"]').fill("1980-02-05")
+
+
 async def _launch_browser(playwright):
     attempts = (
         ("bundled Chromium", {}),
@@ -787,6 +792,7 @@ async def _discard_guard_flow(base_url):
             # Saving closes immediately without confirmation and updates the card.
             await trigger_one.click()
             await editor_one.wait_for(state="visible")
+            await _fill_valid_birthdate(editor_one)
             await label_input.fill("Saved label")
             await editor_one.locator(".task-editor-save").click()
             await editor_one.wait_for(state="hidden")
@@ -1118,6 +1124,7 @@ async def _task_detail_shared_editor_flow(base_url):
                 "Edit task: missing_birthdate"
             )
             assert await editor.locator("[data-task-editor-form]").is_visible()
+            await _fill_valid_birthdate(editor)
             label_input = editor.locator('input[name="label"]')
             await label_input.fill("Updated Person")
             await editor.locator('textarea[name="action"]').fill(
@@ -1251,6 +1258,7 @@ async def _form_scaffold_validation_flow(base_url):
                 "Cancel"
             )
 
+            await _fill_valid_birthdate(editor)
             await label_input.fill("")
             await action_input.fill("")
             await submit_button.click()
@@ -1514,6 +1522,7 @@ async def _task_type_registry_flow(base_url):
             await card_known.locator("[data-task-edit]").click()
             editor_known = card_known.locator("[data-task-editor]")
             await editor_known.wait_for(state="visible")
+            await _fill_valid_birthdate(editor_known)
             await editor_known.locator("[data-task-editor-submit]").click()
             await editor_known.wait_for(state="hidden")
             await page.wait_for_function(
@@ -2137,6 +2146,7 @@ async def _inline_edit_funnel_analytics_flow(base_url):
 
             await trigger_birthdate.click()
             await editor_birthdate.wait_for(state="visible")
+            await _fill_valid_birthdate(editor_birthdate)
             await editor_birthdate.locator('input[name="label"]').fill(
                 "Secret Private Label Value"
             )
@@ -2387,6 +2397,7 @@ async def _duplicate_submit_request_flow(base_url):
             editor = card.locator("[data-task-editor]")
             await card.locator("[data-task-edit]").click()
             await editor.wait_for(state="visible")
+            await _fill_valid_birthdate(editor)
             await editor.locator('input[name="label"]').fill(
                 "Rapid Save Label"
             )
