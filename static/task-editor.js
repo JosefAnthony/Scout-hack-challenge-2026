@@ -157,10 +157,32 @@
         return entry;
     }
 
+    const GENERIC_ERROR = "Something went wrong. Please try again.";
+
+    // Messages come from the page; the fallback keeps text safe and readable
+    // when a key is missing. Server error text is never used.
+    function editText(key, fallback, param) {
+        const messages = global.ScoutEditMessages || {};
+        const text = typeof messages[key] === "string" && messages[key]
+            ? messages[key]
+            : fallback;
+        return param === undefined ? text : text.replace("$1", () => param);
+    }
+
+    function editErrorText(code) {
+        const generic = editText("scout-edit-error-generic", GENERIC_ERROR);
+        if (typeof code !== "string" || !/^[a-z_]+$/.test(code)) return generic;
+        return editText(
+            `scout-edit-error-${code.replace(/_/g, "-")}`,
+            generic
+        );
+    }
+
     function createCommonTaskFields(actionHelp) {
         return [
             {
                 name: "label",
+                requiredKey: "scout-edit-required-label",
                 label: "Task label",
                 type: "text",
                 required: true,
@@ -168,6 +190,7 @@
             },
             {
                 name: "action",
+                requiredKey: "scout-edit-required-action",
                 label: "What to do",
                 type: "textarea",
                 rows: 2,
@@ -209,7 +232,11 @@
                 },
                 buildPayload: createTaskPayloadBuilder("missing_birthdate"),
                 successMessage: task => (
-                    `Date of birth task guidance saved for ${task.qid}.`
+                    editText(
+                        "scout-edit-saved-birthdate",
+                        "Date of birth task guidance saved for $1.",
+                        task.qid
+                    )
                 )
             },
             missing_genre: {
@@ -228,7 +255,8 @@
                                 "Q1234). Add additional genres in separate " +
                                 "submissions."
                             ),
-                            requiredMessage: "Enter one genre value."
+                            requiredMessage: "Enter one genre value.",
+                            requiredKey: "scout-edit-required-genre"
                         },
                         ...createCommonTaskFields(
                             "Tell editors which genre to add and where to " +
@@ -252,7 +280,11 @@
                     };
                 },
                 successMessage: task => (
-                    `Genre task guidance saved for ${task.qid}.`
+                    editText(
+                        "scout-edit-saved-genre",
+                        "Genre task guidance saved for $1.",
+                        task.qid
+                    )
                 )
             },
             missing_description: {
@@ -289,7 +321,11 @@
                     };
                 },
                 successMessage: task => (
-                    `Description task guidance saved for ${task.qid}.`
+                    editText(
+                        "scout-edit-saved-description",
+                        "Description task guidance saved for $1.",
+                        task.qid
+                    )
                 )
             },
             missing_reference: {
@@ -310,7 +346,8 @@
                             ),
                             requiredMessage: (
                                 "Select a statement to reference."
-                            )
+                            ),
+                            requiredKey: "scout-edit-required-statement"
                         },
                         ...createCommonTaskFields(
                             "Tell editors which source should support the " +
@@ -328,7 +365,11 @@
                     };
                 },
                 successMessage: task => (
-                    `Reference task guidance saved for ${task.qid}.`
+                    editText(
+                        "scout-edit-saved-reference",
+                        "Reference task guidance saved for $1.",
+                        task.qid
+                    )
                 )
             },
             missing_official_website: {
@@ -343,7 +384,11 @@
                     "missing_official_website"
                 ),
                 successMessage: task => (
-                    `Official website task guidance saved for ${task.qid}.`
+                    editText(
+                        "scout-edit-saved-website",
+                        "Official website task guidance saved for $1.",
+                        task.qid
+                    )
                 )
             },
             missing_place_of_birth: {
@@ -358,7 +403,11 @@
                     "missing_place_of_birth"
                 ),
                 successMessage: task => (
-                    `Place of birth task guidance saved for ${task.qid}.`
+                    editText(
+                        "scout-edit-saved-birthplace",
+                        "Place of birth task guidance saved for $1.",
+                        task.qid
+                    )
                 )
             }
         };
@@ -743,7 +792,8 @@
             const control = form.elements[field.name];
             if (!control) return;
             if (!String(control.value || "").trim()) {
-                const message = (
+                const message = editText(
+                    field.requiredKey,
                     field.requiredMessage || `${field.label} is required.`
                 );
                 setFieldValidationError(editor, field, message);
@@ -755,7 +805,10 @@
         if (summary) {
             summary.replaceChildren();
             const intro = document.createElement("p");
-            intro.textContent = "Please fix the following before saving:";
+            intro.textContent = editText(
+            "scout-edit-validation-intro",
+            "Please fix the following before saving:"
+        );
             summary.appendChild(intro);
             const list = document.createElement("ul");
             messages.forEach(message => {
@@ -980,12 +1033,9 @@
                     payload = null;
                 }
                 if (!response.ok) {
-                    const detail = (
-                        payload && payload.error
-                            ? payload.error
-                            : `Request failed (${response.status}).`
-                    );
-                    throw new Error(detail);
+                    const failure = new Error("Entity request failed.");
+                    failure.code = payload && payload.code;
+                    throw failure;
                 }
                 if (!payload || typeof payload !== "object") {
                     throw new Error("Empty Wikidata response.");
@@ -1019,15 +1069,14 @@
                 ) {
                     return false;
                 }
-                const detail = (
-                    error && error.message
-                        ? error.message
-                        : "Please try again."
-                );
                 if (errorMessage) {
+                    const summary = editText(
+                        "scout-edit-load-failed",
+                        "Could not load current Wikidata data for $1.",
+                        `${task.taskType} (${task.qid})`
+                    );
                     errorMessage.textContent = (
-                        `Could not load current Wikidata data for ` +
-                        `${task.taskType} (${task.qid}). ${detail}`
+                        `${summary} ${editErrorText(error && error.code)}`
                     );
                 }
                 setPrerequisiteState(editor, "error", true);
@@ -1158,6 +1207,35 @@
         return recordEditorEvent(eventName, task);
     }
 
+    function reportEditResult(request, task, successMessage) {
+        function fail(code) {
+            showEditorStatus(editErrorText(code));
+            recordEditorOutcome(task, (
+                code === "edit_conflict" ? "conflict"
+                    : code === "already_resolved" ? "already_resolved"
+                        : "failed"
+            ));
+        }
+        if (!request || typeof request.then !== "function") {
+            fail();
+            return null;
+        }
+        return request.then(async response => {
+            let payload = null;
+            try {
+                payload = await response.json();
+            } catch (error) {
+                payload = null;
+            }
+            if (response.ok && payload && payload.status === "saved") {
+                showEditorStatus(successMessage);
+                recordEditorOutcome(task, "succeeded");
+            } else {
+                fail(payload && payload.code);
+            }
+        }).catch(() => fail());
+    }
+
     function commitEditorForm(editor, task) {
         if (!editor || !task) return false;
         if (editor.dataset.submitting === "true") return false;
@@ -1188,10 +1266,8 @@
             );
             if (message) {
                 editor.dataset.lastSuccessMessage = message;
-                showEditorStatus(message);
             }
-            sendEditRequest(task, values);
-            recordEditorEvent("editor_succeeded", task);
+            reportEditResult(sendEditRequest(task, values), task, message);
             return true;
         } catch (error) {
             setEditorSubmitting(editor, false);
