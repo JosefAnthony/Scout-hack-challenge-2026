@@ -2354,6 +2354,47 @@ button.campaign-action:disabled { cursor: wait; }
 
 }
 
+/* Finder, task cards, pagination and notices from 320px to 768px:
+   no horizontal scrolling. */
+@media (max-width: 768px) {
+    main { padding-left: 16px; padding-right: 16px; }
+
+    #taskForm {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+    }
+
+    .notice,
+    .results-bar,
+    .task-list > li,
+    .pagination {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .pagination { flex-wrap: wrap; }
+}
+
+@media (max-width: 600px) {
+    #taskForm { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+
+    #findBtn { width: 100%; min-height: 44px; }
+
+    .task-list > li { padding: 14px; }
+
+    .task-head { align-items: flex-start; }
+
+    .pagination { gap: 8px; }
+
+    .pagination button { flex: 1 1 0; min-height: 44px; }
+
+    .pagination span {
+        flex-basis: 100%;
+        order: -1;
+        text-align: center;
+    }
+}
+
 @media (prefers-reduced-motion: no-preference) {
     html { scroll-behavior: smooth; }
 }
