@@ -567,6 +567,35 @@
         );
     }
 
+    function unsupportedTaskLinksMarkup(task) {
+        const links = [];
+        const qid = String(task.qid || "");
+        if (/^Q[0-9]+$/.test(qid) && task.taskType) {
+            const detailPath = (
+                `/tasks/${encodeURIComponent(qid)}/` +
+                encodeURIComponent(task.taskType)
+            );
+            const onDetailPage = (
+                global.location && global.location.pathname === detailPath
+            );
+            if (!onDetailPage) {
+                links.push(
+                    `<a href="${escapeHtml(detailPath)}" data-task-editor-detail-link>View task details</a>`
+                );
+            }
+        }
+        const wikidataUrl = task.wikidataUrl || (
+            /^Q[0-9]+$/.test(qid) ? `https://www.wikidata.org/wiki/${qid}` : ""
+        );
+        if (wikidataUrl) {
+            links.push(
+                `<a href="${escapeHtml(wikidataUrl)}" target="_blank" rel="noopener" data-task-editor-unsupported-wikidata-link>Open on Wikidata ↗</a>`
+            );
+        }
+        if (!links.length) return "";
+        return `<p class="task-editor-unsupported-links">${links.join(" · ")}</p>`;
+    }
+
     function editorMarkup(task, options = {}) {
         const editorIdValue = options.editorId || editorId(task);
         const label = escapeHtml(task.label || task.qid);
@@ -579,7 +608,9 @@
                 <h3 class="task-editor-heading">Edit task: ${taskType}</h3>
                 <p class="task-editor-meta"><code>${escapeHtml(task.qid)}</code> · ${escapeHtml(task.property || "")}</p>
                 <div class="task-editor-unsupported" data-task-editor-unsupported role="status">
-                    Inline editing is not available for task type <code>${taskType}</code>.
+                    <p>Inline editing is not available yet for <code>${taskType}</code> tasks.</p>
+                    <p>You can still complete this task using the links below.</p>
+                    ${unsupportedTaskLinksMarkup(task)}
                 </div>
                 <div class="task-editor-actions">
                     <button type="button" class="task-editor-cancel" data-task-editor-cancel>Close</button>
