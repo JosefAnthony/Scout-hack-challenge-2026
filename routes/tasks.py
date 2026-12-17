@@ -28,7 +28,11 @@ from services.property_catalog import (
 )
 from services.sparql_builder import build_query
 from services.task_edit_service import (
+    detect_edit_conflict,
     inline_edit_write_error,
+    remember_inline_edit_baseline,
+    remember_inline_edit_baselines,
+    resolve_inline_edit_baseline,
     validate_inline_edit_csrf_token,
     validate_inline_edit_request,
 )
@@ -107,7 +111,7 @@ def _label_language() -> str:
 
 def _filter_open_tasks_with_metadata(tasks, **kwargs):
     try:
-        return filter_open_tasks(
+        open_tasks, resolved, metadata = filter_open_tasks(
             tasks,
             return_metadata=True,
             **kwargs,
@@ -116,10 +120,12 @@ def _filter_open_tasks_with_metadata(tasks, **kwargs):
         if "return_metadata" not in str(exc):
             raise
         open_tasks, resolved = filter_open_tasks(tasks, **kwargs)
-        return open_tasks, resolved, {
+        metadata = {
             "labelHydrationFallback": False,
             "gapValidationFallback": False,
         }
+    remember_inline_edit_baselines(metadata.get("entityBaselines"))
+    return open_tasks, resolved, metadata
 
 
 def _localize_labels_with_metadata(tasks, language):
@@ -296,6 +302,11 @@ def get_task_entity(qid: str) -> ResponseReturnValue:
         return jsonify({
             "error": "Wikidata data is unavailable for this item."
         }), 404
+    task_type = request.args.get("taskType")
+    if task_type and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", task_type):
+        remember_inline_edit_baseline(
+            qid, task_type, entity, _label_language()
+        )
     response = jsonify({"qid": qid, "entity": entity})
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -570,6 +581,27 @@ def submit_task_edit() -> ResponseReturnValue:
         edit = validate_inline_edit_request(payload)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+
+    baseline = resolve_inline_edit_baseline(edit)
+    if baseline is not None:
+        language = edit["changes"].get("language")
+        if not isinstance(language, str):
+            language = None
+        try:
+            entities = get_entities([edit["qid"]])
+        except WikidataApiError as exc:
+            logger.warning(
+                "Could not check current revision for edit %s: %s",
+                edit["qid"], exc,
+            )
+        else:
+            current_entity = entities.get(edit["qid"])
+            if current_entity is not None:
+                conflict = detect_edit_conflict(
+                    edit, current_entity, baseline, language
+                )
+                if conflict is not None:
+                    return jsonify(conflict), 409
 
     return jsonify({
         "status": "saved",

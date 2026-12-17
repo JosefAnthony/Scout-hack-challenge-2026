@@ -30,7 +30,7 @@ class WikidataApiError(Exception):
     """Raised when the Wikidata API could not be queried successfully."""
 
 
-def get_entities(qids, props="claims|descriptions|labels", languages="en"):
+def get_entities(qids, props="claims|descriptions|labels|info", languages="en"):
     """Return a dict of qid -> entity for the requested items.
 
     Missing or deleted items are omitted. Callers should treat a missing entry
