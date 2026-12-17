@@ -1295,9 +1295,9 @@ async def _form_scaffold_validation_flow(base_url):
             assert await page.locator("#taskList .task-title").inner_text() == (
                 "Updated Scaffold Task"
             )
-            assert await editor.get_attribute("data-submitting") == "true"
-            assert await submit_button.inner_text() == "Saving…"
-            assert await submit_button.is_disabled()
+            # The editor closes after the edit response, which ends submitting.
+            assert await editor.get_attribute("data-submitting") == "false"
+            assert await submit_button.inner_text() == "Save changes"
             assert urllib.parse.urlparse(page.url).path == "/"
 
             await trigger.click()
