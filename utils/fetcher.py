@@ -4,6 +4,8 @@ import time
 
 import requests
 
+from utils.user_agent import get_user_agent
+
 logger = logging.getLogger(__name__)
 
 WDQS_URL = "https://query.wikidata.org/sparql"
@@ -100,7 +102,7 @@ def run_query(query):
 
     headers = {
         "Accept": "application/sparql-results+json",
-        "User-Agent": "WikidataTaskFinder/1.0 (https://www.wikidata.org)"
+        "User-Agent": get_user_agent()
     }
 
     retries = QUERY_RETRIES
