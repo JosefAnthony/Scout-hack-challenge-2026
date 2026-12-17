@@ -110,6 +110,8 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").lower()
     in {"1", "true", "yes"},
+    INLINE_EDIT_RATE_LIMIT_MAX=None,
+    INLINE_EDIT_RATE_WINDOW_SECONDS=None,
 )
 
 # Toolforge terminates TLS in front of gunicorn, so trust its forwarded
