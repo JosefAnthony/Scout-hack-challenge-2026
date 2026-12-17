@@ -714,20 +714,31 @@
             if (control) control.removeAttribute("aria-invalid");
         });
     }
-function setFieldValidationError(editor, field, message) {
-        const wrapper = editor.querySelector(
-            `[data-task-editor-field="${field.name}"]`
-        );
-        if (!wrapper) return;
-        wrapper.classList.add("is-invalid");
-        const control = wrapper.querySelector("input, textarea, select");
-        if (control) control.setAttribute("aria-invalid", "true");
-        const error = wrapper.querySelector("[data-field-error]");
-        if (error) {
-            error.textContent = message;
-            error.hidden = false;
+function clearEditorValidation(editor) {
+        const summary = editor ? editor.querySelector(
+            "[data-task-editor-validation]"
+        ) : null;
+        if (summary) {
+            summary.hidden = true;
+            summary.replaceChildren();
         }
-    }
+        if (!editor) return;
+        Array.from(
+            editor.querySelectorAll("[data-task-editor-field]")
+        ).forEach(field => {
+            field.classList.remove("is-invalid");
+            const error = field.querySelector("[data-field-error]");
+            if (error) {
+                error.hidden = true;
+                error.textContent = "";
+            }
+            Array.from(
+                field.querySelectorAll("input, textarea, select")
+            ).forEach(control => {
+                control.removeAttribute("aria-invalid");
+            });
+        });
+        }
 
     function setReferenceValidationError(editor, field, result) {
         const wrapper = editor.querySelector(
