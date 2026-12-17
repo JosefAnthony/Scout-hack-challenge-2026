@@ -4772,6 +4772,11 @@ async def _network_retry_guidance_flow(base_url):
             assert len(edit_requests) == 1
             release_timeout.set()
             await close_editor()
+            # Later scenarios return real responses; avoid racing the client
+            # timeout under full-suite load.
+            await page.evaluate(
+                "() => { window.SCOUT_EDIT_REQUEST_TIMEOUT_MS = 5000; }"
+            )
 
             # Immediate network failure: also treated as unknown.
             mode["value"] = "network_error"
@@ -4856,3 +4861,584 @@ async def _network_retry_guidance_flow(base_url):
 
 def test_browser_smoke_inline_edit_network_retry_guidance(live_server):
     _run_browser_scenario(_network_retry_guidance_flow, live_server)
+
+
+async def _results_refresh_helper_unit_flow(base_url):
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.goto(base_url, wait_until="domcontentloaded")
+            contract = await page.evaluate("""async () => {
+                const api = window.ScoutResultsRefresh;
+                const sourceHistory = [null, 42];
+                const sourcePaging = {
+                    cursor: 42,
+                    nextCursor: 84,
+                    limit: 20,
+                    total: 120,
+                    capped: true,
+                    sampled: true,
+                    discovering: false
+                };
+                const state = api.captureState({
+                    filters: {
+                        country: "Q1033",
+                        topic: "writers",
+                        type: "missing_description",
+                        difficulty: "intermediate",
+                        sort: "title"
+                    },
+                    cursorHistory: sourceHistory,
+                    currentPage: 1,
+                    paging: sourcePaging,
+                    context: "Nigeria · Writers · Description · Intermediate · Title",
+                    limit: 20
+                });
+                sourceHistory.push(99);
+                sourcePaging.total = 0;
+                const firstUrl = api.buildRefreshUrl(state);
+                const secondUrl = api.buildRefreshUrl(api.captureState({
+                    filters: {
+                        country: "all",
+                        topic: "all",
+                        type: "any",
+                        difficulty: "",
+                        sort: ""
+                    },
+                    cursorHistory: [null],
+                    currentPage: 0,
+                    paging: {},
+                    context: "All · All · Any",
+                    live: true,
+                    limit: 20
+                }));
+                const requests = [];
+                const fetchImpl = async (url, init) => {
+                    requests.push({ url, init });
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            tasks: [
+                                {
+                                    qid: "Q42",
+                                    taskType: "missing_description",
+                                    label: "Server Label",
+                                    action: "Server Action",
+                                    hint: "Server Hint"
+                                },
+                                {
+                                    qid: "Q43",
+                                    taskType: "missing_birthdate",
+                                    label: "Other"
+                                }
+                            ],
+                            total: 45,
+                            nextCursor: 84,
+                            capped: false,
+                            sampled: true,
+                            discovering: false
+                        })
+                    };
+                };
+                const fetched = await api.fetchFilteredResults({
+                    state,
+                    fetchImpl,
+                    updatedTasks: [{
+                        qid: "Q42",
+                        taskType: "missing_description",
+                        label: "Local Updated Label"
+                    }]
+                });
+                const errorResult = await api.fetchFilteredResults({
+                    state,
+                    fetchImpl: async () => ({
+                        ok: false,
+                        status: 503,
+                        json: async () => ({ error: "down" })
+                    })
+                });
+                const merged = api.applyUpdatedTasks(
+                    [{ qid: "Q1", taskType: "t", label: "Old" }],
+                    { qid: "Q1", taskType: "t", label: "New" }
+                );
+                return {
+                    state,
+                    firstUrl,
+                    secondUrl,
+                    requests,
+                    fetched,
+                    errorResult,
+                    merged
+                };
+            }""")
+            state = contract["state"]
+            assert state["filters"] == {
+                "country": "Q1033",
+                "topic": "writers",
+                "type": "missing_description",
+                "difficulty": "intermediate",
+                "sort": "title",
+            }
+            assert state["cursorHistory"] == [None, 42]
+            assert state["currentCursor"] == 42
+            assert state["currentPage"] == 1
+            assert state["paging"]["total"] == 120
+            assert state["context"] == (
+                "Nigeria · Writers · Description · Intermediate · Title"
+            )
+            first = urllib.parse.parse_qs(
+                urllib.parse.urlparse(contract["firstUrl"]).query
+            )
+            assert first == {
+                "country": ["Q1033"],
+                "topic": ["writers"],
+                "type": ["missing_description"],
+                "meta": ["1"],
+                "limit": ["20"],
+                "difficulty": ["intermediate"],
+                "sort": ["title"],
+                "cursor": ["42"],
+            }
+            second = urllib.parse.parse_qs(
+                urllib.parse.urlparse(contract["secondUrl"]).query
+            )
+            assert second == {
+                "country": ["all"],
+                "topic": ["all"],
+                "type": ["any"],
+                "meta": ["1"],
+                "limit": ["20"],
+                "live": ["1"],
+            }
+            fetched = contract["fetched"]
+            assert fetched["ok"] is True
+            assert fetched["context"] == state["context"]
+            assert fetched["cursorHistory"] == [None, 42]
+            assert fetched["currentPage"] == 1
+            assert fetched["filters"] == state["filters"]
+            assert fetched["paging"] == {
+                "total": 45,
+                "cursor": 42,
+                "nextCursor": 84,
+                "capped": False,
+                "sampled": True,
+                "discovering": False,
+            }
+            assert fetched["tasks"][0]["label"] == "Local Updated Label"
+            assert fetched["tasks"][0]["action"] == "Server Action"
+            assert fetched["tasks"][1]["label"] == "Other"
+            assert contract["errorResult"]["ok"] is False
+            assert contract["errorResult"]["status"] == 503
+            assert contract["merged"] == [{
+                "qid": "Q1",
+                "taskType": "t",
+                "label": "New",
+            }]
+            assert len(contract["requests"]) == 1
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_results_refresh_helper_contracts(live_server):
+    _run_browser_scenario(_results_refresh_helper_unit_flow, live_server)
+
+
+async def _filtered_results_refresh_flow(base_url):
+    finder_requests = []
+    phase = {"value": "page_one"}
+
+    def make_writer_task(index):
+        task = _task_payload(
+            qid=f"Q{4000 + index}",
+            label=f"Refresh Writer {index}",
+            task_type="missing_description",
+            message="Missing description",
+            action=f"Write refresh description {index}",
+            property_label="Description",
+            difficulty="beginner",
+            hint=f"Use refresh source {index}.",
+        )
+        task["country"] = "Nigeria"
+        task["topic"] = "writers"
+        task["language"] = "en"
+        return task
+
+    async def mock_finder(route):
+        parsed = urllib.parse.urlparse(route.request.url)
+        params = urllib.parse.parse_qs(parsed.query)
+        finder_requests.append(params)
+        cursor = params.get("cursor", [None])[0]
+        if cursor == "20":
+            tasks = [make_writer_task(20), make_writer_task(21)]
+            payload = _response_payload(tasks, total=22)
+            payload["nextCursor"] = None
+            payload["cursor"] = 20
+        else:
+            tasks = [make_writer_task(i) for i in range(1, 21)]
+            payload = _response_payload(tasks, total=40)
+            payload["nextCursor"] = 20
+            payload["cursor"] = None
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            assert await page.evaluate(
+                "() => Boolean(window.ScoutResultsRefresh && "
+                "window.ScoutTaskFinder && window.refreshFilteredResults)"
+            )
+            await page.select_option("#topic", "writers")
+            await page.select_option("#type", "missing_description")
+            await page.select_option("#difficulty", "beginner")
+            await page.select_option("#sort", "title")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+            await page.click("#nextPageBtn")
+            await page.wait_for_function(
+                "document.getElementById('pageStatus').textContent === 'Batch 2'"
+            )
+            await page.wait_for_function(
+                "document.querySelectorAll('#taskList > li').length === 2"
+            )
+            filters_before = {
+                selector: await page.input_value(selector)
+                for selector in (
+                    "#country", "#topic", "#type", "#difficulty", "#sort"
+                )
+            }
+            context_before = await page.inner_text("#resultsContext")
+            count_before = await page.inner_text("#taskCount")
+            assert filters_before == {
+                "#country": "Q1033",
+                "#topic": "writers",
+                "#type": "missing_description",
+                "#difficulty": "beginner",
+                "#sort": "title",
+            }
+            assert "Batch 2" == await page.inner_text("#pageStatus")
+            assert not await page.is_disabled("#previousPageBtn")
+
+            # Refresh uses the active filters, sort, cursor, context, and page.
+            requests_before = len(finder_requests)
+            refreshed = await page.evaluate(
+                "() => window.refreshFilteredResults()"
+            )
+            assert refreshed["ok"] is True
+            assert refreshed["context"] == context_before
+            assert len(finder_requests) == requests_before + 1
+            refresh_params = finder_requests[-1]
+            assert refresh_params["country"] == ["Q1033"]
+            assert refresh_params["topic"] == ["writers"]
+            assert refresh_params["type"] == ["missing_description"]
+            assert refresh_params["difficulty"] == ["beginner"]
+            assert refresh_params["sort"] == ["title"]
+            assert refresh_params["cursor"] == ["20"]
+            assert refresh_params["meta"] == ["1"]
+            assert refresh_params["limit"] == ["20"]
+            assert await page.inner_text("#resultsContext") == context_before
+            assert await page.input_value("#topic") == "writers"
+            assert await page.input_value("#type") == "missing_description"
+            assert await page.input_value("#difficulty") == "beginner"
+            assert await page.input_value("#sort") == "title"
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.inner_text("#pageStatus") == "Batch 2"
+            assert not await page.is_disabled("#previousPageBtn")
+            assert await page.is_disabled("#nextPageBtn")
+
+            # Cursor history remains usable after refresh.
+            await page.click("#previousPageBtn")
+            await page.wait_for_function(
+                "document.getElementById('pageStatus').textContent === 'Batch 1'"
+            )
+            assert finder_requests[-1].get("cursor") is None
+
+            # A second configuration with different sort/no difficulty stays
+            # intact when refreshed.
+            await page.select_option("#difficulty", "")
+            await page.select_option("#sort", "freshness")
+            await page.click("#findBtn")
+            await page.wait_for_function(
+                "document.querySelectorAll('#taskList > li').length === 20"
+            )
+            filters_second = {
+                selector: await page.input_value(selector)
+                for selector in (
+                    "#country", "#topic", "#type", "#difficulty", "#sort"
+                )
+            }
+            context_second = await page.inner_text("#resultsContext")
+            await page.evaluate("() => window.ScoutTaskFinder.refreshFilteredResults()")
+            second_refresh = finder_requests[-1]
+            assert second_refresh["sort"] == ["freshness"]
+            assert "difficulty" not in second_refresh
+            assert second_refresh.get("cursor") is None
+            assert second_refresh["type"] == ["missing_description"]
+            assert {
+                selector: await page.input_value(selector)
+                for selector in (
+                    "#country", "#topic", "#type", "#difficulty", "#sort"
+                )
+            } == filters_second
+            assert await page.inner_text("#resultsContext") == context_second
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_filtered_results_refresh_preserves_state(live_server):
+    _run_browser_scenario(_filtered_results_refresh_flow, live_server)
+
+
+async def _edit_refresh_and_conflict_recovery_flow(base_url):
+    finder_requests = []
+    server_state = {
+        "Q3001": {
+            "label": "Initial Edit Task",
+            "action": "Initial edit action",
+        },
+        "Q3002": {
+            "label": "Second Edit Task",
+            "action": "Second edit action",
+        },
+    }
+
+    def make_page_tasks(cursor):
+        if cursor == "20":
+            specs = [
+                ("Q3001", "missing_description", "Description"),
+                ("Q3002", "missing_birthdate", "Date of Birth (P569)"),
+            ]
+        else:
+            specs = [
+                (f"Q{3100 + i}", "missing_birthdate", "Date of Birth (P569)")
+                for i in range(1, 21)
+            ]
+        tasks = []
+        for qid, task_type, property_label in specs:
+            state = server_state.get(qid, {})
+            task = _task_payload(
+                qid=qid,
+                label=state.get("label", f"Page One Task {qid}"),
+                task_type=task_type,
+                message="Missing data",
+                action=state.get("action", "Add sourced guidance"),
+                property_label=property_label,
+                difficulty="beginner",
+                hint="Use a reliable source.",
+            )
+            task["country"] = "Nigeria"
+            task["topic"] = "writers"
+            if qid == "Q3001":
+                task["language"] = "en"
+            tasks.append(task)
+        return tasks
+
+    async def mock_finder(route):
+        parsed = urllib.parse.urlparse(route.request.url)
+        params = urllib.parse.parse_qs(parsed.query)
+        finder_requests.append(params)
+        cursor = params.get("cursor", [None])[0]
+        tasks = make_page_tasks(cursor)
+        payload = _response_payload(tasks, total=22)
+        payload["cursor"] = 20 if cursor == "20" else None
+        payload["nextCursor"] = 20 if cursor != "20" else None
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_edit(route):
+        body = route.request.post_data_json
+        if body["taskType"] == "missing_description":
+            server_state["Q3001"] = {
+                "label": "Server Latest Label",
+                "action": "Server latest action",
+            }
+            await route.fulfill(
+                status=409,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "Conflict",
+                    "code": "conflict",
+                    "outcome": "not_applied",
+                    "retryable": False,
+                }),
+            )
+        else:
+            await route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"status": "saved"}),
+            )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                analytics.setEditEventRecorder(
+                    analytics.createFakeEditEventRecorder()
+                );
+            }""")
+            await page.select_option("#topic", "writers")
+            await page.select_option("#type", "missing_description")
+            await page.select_option("#difficulty", "beginner")
+            await page.select_option("#sort", "title")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+            await page.click("#nextPageBtn")
+            await page.wait_for_function(
+                "document.getElementById('pageStatus').textContent === 'Batch 2'"
+            )
+            await page.wait_for_function(
+                "document.querySelectorAll('#taskList > li').length === 2"
+            )
+            filters_before = {
+                selector: await page.input_value(selector)
+                for selector in (
+                    "#country", "#topic", "#type", "#difficulty", "#sort"
+                )
+            }
+            context_before = await page.inner_text("#resultsContext")
+            count_before = await page.inner_text("#taskCount")
+
+            # Conflict recovery refreshes server results while preserving the
+            # editor, filters, sort, cursor history, context, and results page.
+            card_conflict = page.locator(
+                '#taskList > li[data-task-qid="Q3001"]'
+            )
+            await card_conflict.locator("[data-task-edit]").click()
+            editor_conflict = card_conflict.locator("[data-task-editor]")
+            await editor_conflict.wait_for(state="visible")
+            await editor_conflict.locator("[data-task-editor-submit]").click()
+            form_error = editor_conflict.locator(
+                "[data-task-editor-form-error]"
+            )
+            await form_error.wait_for(state="visible")
+            requests_before_conflict = len(finder_requests)
+            await editor_conflict.locator("[data-task-editor-reload]").click()
+            await page.wait_for_function(
+                "document.querySelector("
+                "'#taskList > li[data-task-qid=\"Q3001\"] "
+                "[data-task-editor]:not([hidden]) input[name=\"label\"]')"
+                "?.value === 'Server Latest Label'"
+            )
+            assert len(finder_requests) == requests_before_conflict + 1
+            conflict_refresh = finder_requests[-1]
+            assert conflict_refresh["country"] == ["Q1033"]
+            assert conflict_refresh["topic"] == ["writers"]
+            assert conflict_refresh["type"] == ["missing_description"]
+            assert conflict_refresh["difficulty"] == ["beginner"]
+            assert conflict_refresh["sort"] == ["title"]
+            assert conflict_refresh["cursor"] == ["20"]
+            card_conflict_after = page.locator(
+                '#taskList > li[data-task-qid="Q3001"]'
+            )
+            editor_conflict_after = card_conflict_after.locator(
+                "[data-task-editor]"
+            )
+            assert await card_conflict_after.locator(
+                ".task-title"
+            ).inner_text() == "Server Latest Label"
+            assert await editor_conflict_after.is_visible()
+            assert await editor_conflict_after.locator(
+                'input[name="label"]'
+            ).input_value() == "Server Latest Label"
+            assert "editor=Q3001%3Amissing_description" in page.url
+            assert await page.inner_text("#pageStatus") == "Batch 2"
+            assert await page.inner_text("#resultsContext") == context_before
+            assert await page.inner_text("#taskCount") == count_before
+            assert not await page.is_disabled("#previousPageBtn")
+            assert {
+                selector: await page.input_value(selector)
+                for selector in (
+                    "#country", "#topic", "#type", "#difficulty", "#sort"
+                )
+            } == filters_before
+            await page.keyboard.press("Escape")
+            await editor_conflict_after.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+
+            # Successful edit refreshes the same filtered page and keeps the
+            # updated card, filter/sort/cursor state, and result context.
+            card_second = page.locator('#taskList > li[data-task-qid="Q3002"]')
+            await card_second.locator("[data-task-edit]").click()
+            editor_second = card_second.locator("[data-task-editor]")
+            await editor_second.wait_for(state="visible")
+            await editor_second.locator('input[name="label"]').fill(
+                "Locally Edited Second Task"
+            )
+            requests_before_save = len(finder_requests)
+            await editor_second.locator("[data-task-editor-submit]").click()
+            await editor_second.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert len(finder_requests) == requests_before_save + 1
+            save_refresh = finder_requests[-1]
+            assert save_refresh["topic"] == ["writers"]
+            assert save_refresh["type"] == ["missing_description"]
+            assert save_refresh["difficulty"] == ["beginner"]
+            assert save_refresh["sort"] == ["title"]
+            assert save_refresh["cursor"] == ["20"]
+            card_second_after = page.locator(
+                '#taskList > li[data-task-qid="Q3002"]'
+            )
+            assert await card_second_after.locator(
+                ".task-title"
+            ).inner_text() == "Locally Edited Second Task"
+            assert await page.inner_text("#pageStatus") == "Batch 2"
+            assert await page.inner_text("#resultsContext") == context_before
+            assert await page.inner_text("#taskCount") == count_before
+            assert not await page.is_disabled("#previousPageBtn")
+            assert {
+                selector: await page.input_value(selector)
+                for selector in (
+                    "#country", "#topic", "#type", "#difficulty", "#sort"
+                )
+            } == filters_before
+            assert await page.locator(
+                "[data-task-editor-status]"
+            ).is_visible()
+            assert await page.evaluate("""() => {
+                const trigger = document.querySelector(
+                    '#taskList > li[data-task-qid="Q3002"] [data-task-edit]'
+                );
+                return document.activeElement === trigger;
+            }""")
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_edit_and_conflict_use_results_refresh(live_server):
+    _run_browser_scenario(_edit_refresh_and_conflict_recovery_flow, live_server)

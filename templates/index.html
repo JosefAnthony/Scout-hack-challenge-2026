@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=22">
+    <link rel="stylesheet" href="/static/style.css?v=23">
 </head>
 <body data-inline-editing-enabled="{{ 'true' if inline_editing_available else 'false' }}">
 
@@ -147,6 +147,7 @@ window.SCOUT_I18N_DEFAULT_LOCALE = {{ i18n_default_locale | tojson }};
 <script src="/static/i18n.js"></script>
 <script src="/static/edit-analytics.js"></script>
 <script src="/static/task-editor.js"></script>
+<script src="/static/results-refresh.js"></script>
 <script>
 const INLINE_EDITING_AVAILABLE = {{ inline_editing_available | tojson }};
 let currentTasks = [];
@@ -157,6 +158,7 @@ let lastRequest = null;
 let discoveryPollTimer = null;
 let discoveryPollCount = 0;
 let cursorHistory = [null];
+const localTaskOverrides = new Map();
 let paging = {
     cursor: null, nextCursor: null, limit: BATCH_SIZE, total: 0,
     capped: false, sampled: false, discovering: false
@@ -496,6 +498,7 @@ async function runWithButtonLoader(button, action, loadingLabel) {
 
 document.getElementById("taskForm").addEventListener("submit", function (e) {
     e.preventDefault();
+    localTaskOverrides.clear();
     runWithButtonLoader(document.getElementById("findBtn"), () => fetchFormTasks(false), "Finding tasks");
 });
 
@@ -511,23 +514,22 @@ document.getElementById("retryBtn").addEventListener("click", function () {
 
 function fetchFormTasks(live, opts = {}) {
     if (!opts.auto) discoveryPollCount = 0;
-    const country = document.getElementById("country").value;
-    const topic = document.getElementById("topic").value;
-    const type = document.getElementById("type").value;
-    const difficulty = document.getElementById("difficulty").value;
-    const sort = document.getElementById("sort").value;
-
-    const params = new URLSearchParams({
-        country, topic, type, meta: "1", limit: String(BATCH_SIZE)
-    });
-    if (difficulty) params.set("difficulty", difficulty);
-    if (sort) params.set("sort", sort);
-    if (live) params.set("live", "1");
-
-    return fetchUrl(`/api/tasks/?${params}`, {
+    const context = formContext();
+    const url = ScoutResultsRefresh.buildRefreshUrl(
+        ScoutResultsRefresh.captureState({
+            filters: finderFilters(),
+            cursorHistory: [null],
+            paging: {},
+            currentPage: 0,
+            context,
+            live,
+            limit: BATCH_SIZE
+        })
+    );
+    return fetchUrl(url, {
         live,
         mode: "form",
-        context: formContext(),
+        context,
         scroll: !opts.auto
     });
 }
@@ -619,58 +621,20 @@ async function fetchUrl(url, options = {}) {
     }
 }
 
-function renderTasks() {
-    const list = document.getElementById("taskList");
-    list.innerHTML = "";
+function taskMetaMarkup(task) {
+    const checked = formatDate(task.fetchedAt);
+    const metaBits = [`<code>${esc(task.qid)}</code>`];
+    if (task.country) metaBits.push(esc(task.country));
+    if (task.topic) metaBits.push(esc(task.topic).replace(/_/g, " "));
+    if (checked) metaBits.push(`checked ${esc(checked)}`);
+    return metaBits.join(" · ");
+}
 
-    const filtered = currentTasks;
-    const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    currentPage = Math.min(currentPage, pageCount - 1);
-    const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
-
+function updateResultsChrome() {
     const countEl = document.getElementById("taskCount");
     countEl.textContent = paging.total > currentTasks.length
         ? `${currentTasks.length} of ${paging.total} tasks`
         : `${currentTasks.length} task${currentTasks.length === 1 ? "" : "s"}`;
-
-    visible.forEach(task => {
-        const li = document.createElement("li");
-        const editorId = ScoutTaskEditor.editorId(task);
-        li.dataset.taskQid = task.qid || "";
-        li.dataset.taskType = task.taskType || "";
-
-        const checked = formatDate(task.fetchedAt);
-        const metaBits = [`<code>${esc(task.qid)}</code>`];
-        if (task.country) metaBits.push(esc(task.country));
-        if (task.topic) metaBits.push(esc(task.topic).replace(/_/g, " "));
-        if (checked) metaBits.push(`checked ${esc(checked)}`);
-        const editAction = INLINE_EDITING_AVAILABLE
-            ? `<button type="button" class="task-edit" data-task-edit data-task-type="${esc(task.taskType)}" data-task-qid="${esc(task.qid)}" aria-controls="${esc(editorId)}" aria-expanded="false" aria-label="Edit task: ${esc(task.taskType)} for ${esc(task.label || task.qid)}">Edit task</button>`
-            : "";
-        const editorMarkup = INLINE_EDITING_AVAILABLE
-            ? ScoutTaskEditor.editorMarkup(task)
-            : "";
-
-        li.innerHTML = `
-            <div class="task-head">
-                <a class="task-title" href="${esc(taskDetailUrl(task))}">${esc(task.label || task.qid)}</a>
-                <div class="task-head-actions">
-                    <span class="badge badge-${esc(task.difficulty)}">${esc(taskDifficultyLabel(task.difficulty))}</span>
-                    ${editAction}
-                </div>
-            </div>
-            <p class="task-meta">${metaBits.join(" · ")}</p>
-            <p class="task-missing"><span class="label">Missing: </span>${esc(task.property)}</p>
-            ${task.taskType === "missing_reference"
-                ? `<p class="task-message">${esc(task.message)}</p>` : ""}
-            <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
-            ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
-            <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
-            ${editorMarkup}
-        `;
-
-        list.appendChild(li);
-    });
 
     const pagination = document.getElementById("pagination");
     pagination.hidden = cursorHistory.length <= 1 && !paging.nextCursor;
@@ -689,6 +653,125 @@ function renderTasks() {
         note.hidden = true;
     }
     saveFinderSnapshot();
+}
+
+function updateTaskCardInPlace(li, task) {
+    const title = li.querySelector(".task-title");
+    if (title) {
+        title.textContent = task.label || task.qid;
+        title.href = taskDetailUrl(task);
+    }
+    const badge = li.querySelector(".task-head-actions .badge");
+    if (badge) {
+        const difficultyClass = String(task.difficulty || "").replace(
+            /[^a-z0-9_-]/gi,
+            ""
+        );
+        badge.className = `badge badge-${difficultyClass}`;
+        badge.textContent = taskDifficultyLabel(task.difficulty);
+    }
+    const meta = li.querySelector(".task-meta");
+    if (meta) meta.innerHTML = taskMetaMarkup(task);
+    const missing = li.querySelector(".task-missing");
+    if (missing) {
+        missing.innerHTML = `<span class="label">Missing: </span>${esc(task.property)}`;
+    }
+    let message = li.querySelector(".task-message");
+    if (task.taskType === "missing_reference") {
+        if (!message && missing) {
+            message = document.createElement("p");
+            message.className = "task-message";
+            missing.insertAdjacentElement("afterend", message);
+        }
+        if (message) message.textContent = task.message || "";
+    } else if (message) {
+        message.remove();
+    }
+    const action = li.querySelector(".task-detail strong");
+    if (action) action.textContent = task.action || "";
+    let hint = li.querySelector(".task-hint");
+    if (task.hint) {
+        if (!hint) {
+            hint = document.createElement("p");
+            hint.className = "task-hint";
+            const open = li.querySelector(".task-open");
+            li.insertBefore(hint, open || null);
+        }
+        hint.innerHTML = `<span class="label">Where to look: </span>${esc(task.hint)}`;
+    } else if (hint) {
+        hint.remove();
+    }
+    const openLink = li.querySelector(".task-open a");
+    if (openLink) {
+        openLink.href = task.wikidataUrl;
+        openLink.dataset.scoutQid = task.qid;
+    }
+    const trigger = li.querySelector("[data-task-edit]");
+    if (trigger) {
+        trigger.dataset.taskType = task.taskType || "";
+        trigger.dataset.taskQid = task.qid || "";
+        trigger.setAttribute(
+            "aria-label",
+            `Edit task: ${task.taskType} for ${task.label || task.qid}`
+        );
+    }
+    const editor = li.querySelector("[data-task-editor]");
+    if (editor) {
+        editor.setAttribute(
+            "aria-label",
+            `Edit task: ${task.taskType} for ${task.label || task.qid}`
+        );
+        const context = editor.querySelector('[id$="-context"]');
+        if (context) context.textContent = ` for ${task.label || task.qid}`;
+    }
+}
+
+function renderTasks() {
+    const list = document.getElementById("taskList");
+    list.innerHTML = "";
+
+    const filtered = currentTasks;
+    const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    currentPage = Math.min(currentPage, pageCount - 1);
+    const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+
+    visible.forEach(task => {
+        const li = document.createElement("li");
+        const editorId = ScoutTaskEditor.editorId(task);
+        li.dataset.taskQid = task.qid || "";
+        li.dataset.taskType = task.taskType || "";
+
+        const editAction = INLINE_EDITING_AVAILABLE
+            ? `<button type="button" class="task-edit" data-task-edit data-task-type="${esc(task.taskType)}" data-task-qid="${esc(task.qid)}" aria-controls="${esc(editorId)}" aria-expanded="false" aria-label="Edit task: ${esc(task.taskType)} for ${esc(task.label || task.qid)}">Edit task</button>`
+            : "";
+        const editorMarkup = INLINE_EDITING_AVAILABLE
+            ? ScoutTaskEditor.editorMarkup(task)
+            : "";
+
+        li.innerHTML = `
+            <div class="task-head">
+                <a class="task-title" href="${esc(taskDetailUrl(task))}">${esc(task.label || task.qid)}</a>
+                <div class="task-head-actions">
+                    <span class="badge badge-${esc(task.difficulty)}">${esc(taskDifficultyLabel(task.difficulty))}</span>
+                    ${editAction}
+                </div>
+            </div>
+            <p class="task-meta">${taskMetaMarkup(task)}</p>
+            <p class="task-missing"><span class="label">Missing: </span>${esc(task.property)}</p>
+            ${task.taskType === "missing_reference"
+                ? `<p class="task-message">${esc(task.message)}</p>` : ""}
+            <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
+            ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
+            <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+            ${editorMarkup}
+        `;
+
+        list.appendChild(li);
+        const editorElement = li.querySelector("[data-task-editor]");
+        if (editorElement) attachEditorReloadHandler(editorElement, task);
+    });
+
+    updateResultsChrome();
 }
 
 let closingEditorWithHistory = false;
@@ -874,6 +957,166 @@ function openTaskEditor(trigger, options = {}) {
     ScoutTaskEditor.loadEditorPrerequisite(editor, task);
 }
 
+async function rememberTaskOverride(task) {
+    if (!task || !task.qid || !task.taskType) return;
+    localTaskOverrides.set(
+        `${task.qid}:${task.taskType}`,
+        { ...task }
+    );
+}
+
+function applyRefreshedResultsView(options = {}) {
+    const pageCount = Math.max(1, Math.ceil(currentTasks.length / PAGE_SIZE));
+    currentPage = Math.min(currentPage, pageCount - 1);
+    const visible = currentTasks.slice(
+        currentPage * PAGE_SIZE,
+        (currentPage + 1) * PAGE_SIZE
+    );
+    const listItems = Array.from(
+        document.querySelectorAll("#taskList > li")
+    );
+    const canUpdateInPlace = (
+        options.preferInPlace !== false &&
+        currentTasks.length > 0 &&
+        visible.length > 0 &&
+        listItems.length === visible.length &&
+        listItems.every((li, index) => (
+            li.dataset.taskQid === (visible[index].qid || "") &&
+            li.dataset.taskType === (visible[index].taskType || "")
+        ))
+    );
+    if (canUpdateInPlace) {
+        setState("none");
+        showResultsBar();
+        visible.forEach((task, index) => {
+            updateTaskCardInPlace(listItems[index], task);
+        });
+        updateResultsChrome();
+    } else if (!currentTasks.length) {
+        setState("empty");
+        document.getElementById("emptyMessage").textContent =
+            "No tasks found for these filters.";
+        document.getElementById("pagination").hidden = true;
+        hideResultsBar();
+        renderTasks();
+    } else {
+        setState("none");
+        showResultsBar();
+        renderTasks();
+    }
+    if (options.focusTask) {
+        const focusTrigger = findEditorTrigger(options.focusTask);
+        if (focusTrigger) {
+            focusTrigger.focus({ preventScroll: true });
+        } else if (options.focusTask.qid) {
+            const heading = document.getElementById("results-heading");
+            if (heading) {
+                heading.setAttribute("tabindex", "-1");
+                heading.focus({ preventScroll: true });
+            }
+        }
+    }
+}
+
+async function refreshFilteredResults(options = {}) {
+    const state = ScoutResultsRefresh.captureState({
+        filters: finderFilters(),
+        cursorHistory,
+        paging,
+        currentPage,
+        context: (
+            lastRequest && typeof lastRequest.context === "string"
+                ? lastRequest.context
+                : document.getElementById("resultsContext").textContent
+        ),
+        live: Boolean(lastRequest && lastRequest.live),
+        limit: BATCH_SIZE
+    });
+    const result = await ScoutResultsRefresh.fetchFilteredResults({
+        state,
+        fetchImpl: options.fetchImpl,
+        updatedTasks: (
+            options.updatedTasks ||
+            Array.from(localTaskOverrides.values())
+        )
+    });
+    if (!result.ok) return result;
+
+    currentTasks = result.tasks;
+    paging = {
+        ...paging,
+        ...result.paging,
+        cursor: state.currentCursor
+    };
+    cursorHistory = state.cursorHistory.slice();
+    currentPage = state.currentPage;
+    lastRequest = {
+        ...(lastRequest && typeof lastRequest === "object" ? lastRequest : {}),
+        url: result.url,
+        live: state.live,
+        mode: "form",
+        context: state.context
+    };
+    document.getElementById("resultsContext").textContent = state.context;
+    if (options.render !== false) {
+        applyRefreshedResultsView(options);
+    }
+    return { ...result, state };
+}
+
+function attachEditorReloadHandler(editor, task) {
+    if (!editor || !task) return;
+    editor.scoutReloadHandler = async function (editorElement, currentTask) {
+        if (editorElement.dataset.reloading === "true") return true;
+        editorElement.dataset.reloading = "true";
+        const taskQid = currentTask && currentTask.qid
+            ? currentTask.qid
+            : task.qid;
+        const taskType = currentTask && currentTask.taskType
+            ? currentTask.taskType
+            : task.taskType;
+        localTaskOverrides.delete(`${taskQid}:${taskType}`);
+        let result;
+        try {
+            result = await refreshFilteredResults({
+                render: false,
+                updatedTasks: Array.from(localTaskOverrides.values())
+            });
+        } catch (error) {
+            result = { ok: false };
+        }
+        if (!result.ok) {
+            delete editorElement.dataset.reloading;
+            return false;
+        }
+        const freshTask = currentTasks.find(item => (
+            item &&
+            item.qid === taskQid &&
+            item.taskType === taskType
+        )) || null;
+        applyRefreshedResultsView({ preferInPlace: false });
+        if (freshTask) {
+            const freshTrigger = findEditorTrigger({
+                qid: taskQid,
+                taskType
+            });
+            if (freshTrigger) {
+                openTaskEditor(freshTrigger, { updateHistory: false });
+            }
+        } else if (
+            editorFromLocation() ||
+            editorFromHistoryState(history.state)
+        ) {
+            history.replaceState(
+                currentHistoryState(null),
+                "",
+                urlWithEditor(null)
+            );
+        }
+        return true;
+    };
+}
+
 async function saveTaskEditor(form) {
     const editor = form.closest("[data-task-editor]");
     const trigger = taskEditorTrigger(editor);
@@ -905,9 +1148,21 @@ async function saveTaskEditor(form) {
         }
     }
 
+    rememberTaskOverride(task);
     ScoutTaskEditor.syncAccessibleLabels(editor, trigger, task);
     saveFinderSnapshot();
+    let refreshResult;
+    try {
+        refreshResult = await refreshFilteredResults({ render: false });
+    } catch (error) {
+        refreshResult = { ok: false };
+    }
     performCloseEditor(trigger, editor, { source: "saved" });
+    if (refreshResult && refreshResult.ok) {
+        applyRefreshedResultsView({
+            focusTask: { qid: task.qid, taskType: task.taskType }
+        });
+    }
 }
 
 document.getElementById("taskList").addEventListener("input", function (event) {
@@ -1156,6 +1411,12 @@ async function init() {
         }
     }
 }
+
+window.ScoutTaskFinder = {
+    refreshFilteredResults,
+    applyRefreshedResultsView,
+    rememberTaskOverride
+};
 
 init();
 </script>

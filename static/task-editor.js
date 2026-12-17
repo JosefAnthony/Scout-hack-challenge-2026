@@ -1727,7 +1727,7 @@
         }
     }
 
-    function reloadEditorAfterConflict(editor, task) {
+    function finalizeConflictReload(editor, task) {
         if (!editor || !task) return;
         clearEditorValidation(editor);
         syncEditorFields(editor, task);
@@ -1738,6 +1738,46 @@
         } else {
             focusEditorOnOpen(editor);
         }
+    }
+
+    function reloadEditorAfterConflict(editor, task) {
+        if (!editor || !task) return false;
+        const handler = editor.scoutReloadHandler;
+        if (typeof handler === "function") {
+            let outcome;
+            try {
+                outcome = handler(editor, task);
+            } catch (error) {
+                outcome = false;
+            }
+            if (outcome && typeof outcome.then === "function") {
+                return outcome.then(function (handled) {
+                    if (handled === true) return true;
+                    if (
+                        global.document &&
+                        global.document.body &&
+                        global.document.body.contains(editor) &&
+                        !editor.hidden
+                    ) {
+                        finalizeConflictReload(editor, task);
+                    }
+                    return false;
+                }).catch(function () {
+                    if (
+                        global.document &&
+                        global.document.body &&
+                        global.document.body.contains(editor) &&
+                        !editor.hidden
+                    ) {
+                        finalizeConflictReload(editor, task);
+                    }
+                    return false;
+                });
+            }
+            if (outcome === true) return true;
+        }
+        finalizeConflictReload(editor, task);
+        return true;
     }
 
     function recordEditorEvent(eventName, task) {
