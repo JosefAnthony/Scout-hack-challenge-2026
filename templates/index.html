@@ -428,7 +428,21 @@ function renderTasks() {
             <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
             ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
             <p class="task-open"><a href="${esc(task.wikidataUrl)}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+            ${window.ScoutTaskEditors && ScoutTaskEditors.has(task.taskType)
+                ? `<div class="task-edit"><button type="button" class="task-edit-btn">${esc(ScoutTaskEditors.message("open"))}</button><div class="task-editor-slot"></div></div>` : ""}
         `;
+
+        const editBtn = li.querySelector(".task-edit-btn");
+        if (editBtn) {
+            const slot = li.querySelector(".task-editor-slot");
+            editBtn.addEventListener("click", () => {
+                editBtn.hidden = true;
+                ScoutTaskEditors.open(task, slot, {
+                    language: ScoutLabels.language(),
+                    onClose: () => { editBtn.hidden = false; }
+                });
+            });
+        }
 
         list.appendChild(li);
     });
@@ -450,7 +464,6 @@ function renderTasks() {
         note.hidden = true;
     }
 }
-
 // ================= PAGINATION =================
 async function fetchPageAtCursor(cursor, pushHistory) {
     if (!lastRequest || lastRequest.mode !== "form") return;
