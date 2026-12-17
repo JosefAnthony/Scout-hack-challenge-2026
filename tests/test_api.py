@@ -1217,6 +1217,24 @@ def test_unknown_campaign_detail_is_404(client):
     assert client.get("/campaigns/not-a-published-campaign").status_code == 404
 
 
+def test_inline_editor_keeps_open_on_wikidata_as_secondary_action():
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parent.parent / "static" / "task-editor.js"
+    ).read_text(encoding="utf-8")
+
+    assert script.count("${wikidataLinkMarkup(task)}") == 2
+    assert 'target="_blank" rel="noopener">` +' in script
+    assert '"Open on Wikidata</a>"' in script
+    assert "return `https://www.wikidata.org/wiki/${task.qid}`;" in script
+    actions = script[script.index('class="task-editor-actions"'):]
+    actions = actions[:actions.index("</div>")]
+    assert actions.index("data-task-editor-submit") < actions.index(
+        "${wikidataLinkMarkup(task)}"
+    )
+
+
 def test_finder_task_cards_expose_accessible_edit_task_action(client):
     response = client.get("/")
     html = response.get_data(as_text=True)

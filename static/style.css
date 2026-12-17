@@ -1837,6 +1837,12 @@ button.campaign-action:disabled { cursor: wait; }
     padding: 6px 12px;
 }
 
+.task-editor-wikidata-link {
+    color: var(--muted);
+    font-size: 13px;
+    margin-left: auto;
+}
+
 .task-discard-overlay {
     align-items: center;
     background: rgb(33 27 20 / 45%);
