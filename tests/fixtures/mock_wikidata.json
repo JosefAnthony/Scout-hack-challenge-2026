@@ -27,7 +27,8 @@
                 }
               }
             },
-            "references": []
+            "references": [],
+            "id": "Q1001$P27-1"
           }
         ],
         "P106": [
@@ -42,10 +43,13 @@
                 }
               }
             },
-            "references": []
+            "references": [],
+            "id": "Q1001$P106-1"
           }
         ]
-      }
+      },
+      "lastrevid": 1001,
+      "modified": "2026-01-01T00:00:00Z"
     },
     "Q1002": {
       "id": "Q1002",
@@ -66,45 +70,77 @@
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1002$P19-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P19"
+            }
           }
         ],
         "P27": [
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1002$P27-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P27"
+            }
           }
         ],
         "P106": [
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1002$P106-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P106"
+            }
           }
         ],
         "P136": [
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1002$P136-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P136"
+            }
           }
         ],
         "P569": [
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1002$P569-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P569"
+            }
           }
         ],
         "P856": [
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1002$P856-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P856"
+            }
           }
         ]
-      }
+      },
+      "lastrevid": 1002,
+      "modified": "2026-01-01T00:00:00Z"
     },
     "Q1003": {
       "id": "Q1003",
@@ -120,24 +156,41 @@
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1003$P27-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P27"
+            }
           }
         ],
         "P106": [
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1003$P106-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P106"
+            }
           }
         ],
         "P569": [
           {
             "references": [
               {}
-            ]
+            ],
+            "id": "Q1003$P569-1",
+            "mainsnak": {
+              "snaktype": "somevalue",
+              "property": "P569"
+            }
           }
         ]
-      }
+      },
+      "lastrevid": 1003,
+      "modified": "2026-01-01T00:00:00Z"
     }
   },
   "wdqs": [
