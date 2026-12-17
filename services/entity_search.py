@@ -2,17 +2,22 @@
 
 This module provides a Flask-free interface for searching Wikidata entities
 via the wbsearchentities API, with request validation, language support,
-and structured response formatting for the frontend autocomplete component.
+structured response formatting, and short-lived caching to reduce
+unnecessary API calls.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any, Optional
 
-import requests
-
+from services.cache_service import (
+    SEARCH_TTL_SECONDS,
+    get_cached_search,
+    save_search,
+)
 from utils.wikidata_api import get_api_url, WikidataApiError
 
 #: Maximum length for a search query string.
@@ -27,9 +32,18 @@ QUERY_PARAM = "search"
 #: Required parameter name for the language code.
 LANGUAGE_PARAM = "language"
 
+#: Cache key prefix for entity search results.
+ENTITY_SEARCH_CACHE_PREFIX = "entity_search:"
 
-class EntitySearchError(ValueError):
-    """Raised when the search request cannot be processed."""
+
+def _make_cache_key(query: str, language: str) -> str:
+    """Build a cache key from query and language.
+
+    Keys distinguish between different languages and search queries.
+    """
+    normalized_query = query.strip().lower()
+    normalized_language = language.strip().lower()
+    return f"{ENTITY_SEARCH_CACHE_PREFIX}{normalized_language}|{normalized_query}"
 
 
 def _validate_query(query: Any) -> str:
@@ -85,18 +99,52 @@ def _build_search_params(
     }
 
 
+def format_entity_for_autocomplete(entity: dict[str, Any]) -> dict[str, Any]:
+    """Format a single entity for the autocomplete dropdown.
+
+    Returns a dict with keys the frontend expects:
+    - "value": the display label
+    - "data-qid": the Wikidata QID
+    - "data-description": optional description
+    """
+    qid = entity.get("qid", "")
+    label = entity.get("label", "")
+    description = entity.get("description", "")
+
+    result: dict[str, Any] = {
+        "value": label,
+        "data-qid": qid,
+    }
+    if description:
+        result["data-description"] = description
+    return result
+
+
 def search_entities(
     query: str,
     language: Optional[str] = None,
+    *,
+    cache: bool = True,
 ) -> dict[str, Any]:
     """Search Wikidata entities and return normalized results.
 
     Uses the wbsearchentities API to find entities matching the given query.
-    The results are normalized into a format suitable for the Scout frontend
-    autocomplete component.
+    Results are cached for subsequent identical requests (same query and language)
+    so that repeated searches do not hit the API again until the cache entry
+    expires.
+
+    Parameters
+    ----------
+    query: str
+        The search text.
+    language: str or None
+        Language code (e.g. "en", "de"). Defaults to "en" if not supplied
+        or invalid.
+    cache: bool
+        Whether to use the short-lived cache. Default True.
 
     Returns a dict with:
-    - "entities": list of dicts with "id", "label", "description" keys
+    - "entities": list of dicts with "id", "qid", "label", "description" keys
     - "error": error string if the search failed, or None
 
     The caller should check the "error" key to determine success.
@@ -104,6 +152,17 @@ def search_entities(
     validated_query = _validate_query(query)
     lang = _validate_language(language)
 
+    # Attempt cache lookup if caching is enabled
+    if cache:
+        cache_key = _make_cache_key(validated_query, lang)
+        cached = get_cached_search(cache_key, max_age_seconds=SEARCH_TTL_SECONDS)
+        if cached is not None:
+            # Cache hit: return formatted entities
+            entities = cached.get("entities", [])
+            formatted = [format_entity_for_autocomplete(e) for e in entities]
+            return {"entities": formatted, "error": None}
+
+    # Build API parameters and perform the search
     params = _build_search_params(validated_query, lang)
 
     try:
@@ -148,14 +207,12 @@ def search_entities(
         if not isinstance(entity, dict):
             continue
         entity_id = entity.get("id", "")
-        # Extract the QID from the full ID (e.g., "Q42" from "http://www.wikidata.org/entity/Q42")
         qid_match = re.search(r"Q\d+", entity_id)
         qid = qid_match.group(0) if qid_match else entity_id
 
         label = entity.get("label", "")
         description = entity.get("description", "")
 
-        # Only include entities that have at least a label
         if label:
             normalized.append(
                 {
@@ -166,25 +223,12 @@ def search_entities(
                 }
             )
 
-    return {"entities": normalized, "error": None}
+    # Cache the result for future identical requests
+    if cache:
+        cache_key = _make_cache_key(validated_query, lang)
+        save_search(cache_key, {"entities": normalized})
 
+    # Format entities for the autocomplete component
+    formatted = [format_entity_for_autocomplete(e) for e in normalized]
 
-def format_entity_for_autocomplete(entity: dict[str, Any]) -> dict[str, Any]:
-    """Format a single entity for the autocomplete dropdown.
-
-    Returns a dict with keys the frontend expects:
-    - "value": the display label
-    - "data-qid": the Wikidata QID
-    - "data-description": optional description
-    """
-    qid = entity.get("qid", "")
-    label = entity.get("label", "")
-    description = entity.get("description", "")
-
-    result: dict[str, Any] = {
-        "value": label,
-        "data-qid": qid,
-    }
-    if description:
-        result["data-description"] = description
-    return result
+    return {"entities": formatted, "error": None}
