@@ -567,6 +567,40 @@
         );
     }
 
+    const DIFFICULTY_LABELS = {
+        beginner: "Beginner",
+        intermediate: "Intermediate",
+        general: "Difficult"
+    };
+
+    function editorContextMarkup(task) {
+        const label = escapeHtml(task.label || task.qid);
+        const rows = [
+            `<p class="task-editor-item"><strong data-task-editor-item-label>${label}</strong> <code>${escapeHtml(task.qid)}</code></p>`
+        ];
+        const taskBits = [];
+        if (task.property) {
+            taskBits.push(`Missing: <span data-task-editor-property>${escapeHtml(task.property)}</span>`);
+        }
+        if (task.difficulty) {
+            const difficulty = DIFFICULTY_LABELS[task.difficulty] || task.difficulty;
+            taskBits.push(`Difficulty: <span data-task-editor-difficulty>${escapeHtml(difficulty)}</span>`);
+        }
+        if (taskBits.length) {
+            rows.push(`<p class="task-editor-meta">${taskBits.join(" · ")}</p>`);
+        }
+        const contextBits = [];
+        if (task.country) contextBits.push(escapeHtml(task.country));
+        if (task.topic) contextBits.push(escapeHtml(task.topic).replace(/_/g, " "));
+        if (contextBits.length) {
+            rows.push(`<p class="task-editor-meta" data-task-editor-context>${contextBits.join(" · ")}</p>`);
+        }
+        if (task.action) {
+            rows.push(`<p class="task-editor-guidance">What to do: <span data-task-editor-action>${escapeHtml(task.action)}</span></p>`);
+        }
+        return `<div class="task-editor-context" data-task-editor-context-header>${rows.join("")}</div>`;
+    }
+
     function editorMarkup(task, options = {}) {
         const editorIdValue = options.editorId || editorId(task);
         const label = escapeHtml(task.label || task.qid);
@@ -577,7 +611,7 @@
             return `
             <section class="task-editor" id="${editorAttrId}" data-task-editor data-task-type="${taskType}" data-task-qid="${escapeHtml(task.qid)}" role="region" aria-label="Edit task: ${taskType} for ${label}" hidden>
                 <h3 class="task-editor-heading">Edit task: ${taskType}</h3>
-                <p class="task-editor-meta"><code>${escapeHtml(task.qid)}</code> · ${escapeHtml(task.property || "")}</p>
+                ${editorContextMarkup(task)}
                 <div class="task-editor-unsupported" data-task-editor-unsupported role="status">
                     Inline editing is not available for task type <code>${taskType}</code>.
                 </div>
@@ -589,7 +623,7 @@
         return `
             <section class="task-editor" id="${editorAttrId}" data-task-editor data-task-type="${taskType}" data-task-qid="${escapeHtml(task.qid)}" role="region" aria-label="Edit task: ${taskType} for ${label}" hidden>
                 <h3 class="task-editor-heading">Edit task: ${taskType}</h3>
-                <p class="task-editor-meta"><code>${escapeHtml(task.qid)}</code> · ${escapeHtml(task.property || "")}</p>
+                ${editorContextMarkup(task)}
                 <div class="task-editor-loading" data-task-editor-loading role="status" aria-live="polite" hidden>
                     <span class="task-editor-spinner" aria-hidden="true"></span>
                     <div>
@@ -1203,7 +1237,13 @@
     function syncAccessibleLabels(editor, trigger, task) {
         const label = `Edit task: ${task.taskType} for ${task.label || task.qid}`;
         if (trigger) trigger.setAttribute("aria-label", label);
-        if (editor) editor.setAttribute("aria-label", label);
+        if (editor) {
+            editor.setAttribute("aria-label", label);
+            const itemLabel = editor.querySelector("[data-task-editor-item-label]");
+            if (itemLabel) itemLabel.textContent = task.label || task.qid;
+            const action = editor.querySelector("[data-task-editor-action]");
+            if (action) action.textContent = task.action || "";
+        }
     }
 
     function showDiscardConfirmation(trigger, editor, task, intent, close) {
