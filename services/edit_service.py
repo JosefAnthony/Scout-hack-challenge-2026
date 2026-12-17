@@ -270,6 +270,7 @@ class InlineEditRequest(Generic[ChangesT]):
     topic: Optional[str] = None
     property: Optional[str] = None
     task_type: ClassVar[str] = ""
+    warning: Optional[str] = None
 
     @builtins.property
     def taskType(self) -> str:
