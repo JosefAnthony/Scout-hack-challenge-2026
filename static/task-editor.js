@@ -185,6 +185,47 @@
         ];
     }
 
+    const URL_SCHEME_PATTERN = /^([a-z][a-z0-9+.-]*):/i;
+
+    function normalizeOfficialWebsiteUrl(value) {
+        const text = String(value ?? "").trim();
+        if (!text) {
+            return { url: null, error: "Enter the official website URL." };
+        }
+        const scheme = URL_SCHEME_PATTERN.exec(text);
+        const hasPort = scheme && /^\d/.test(text.slice(scheme[0].length));
+        let candidate = text;
+        if (scheme && !hasPort) {
+            const protocol = scheme[1].toLowerCase();
+            if (protocol !== "http" && protocol !== "https") {
+                return {
+                    url: null,
+                    error: "Only http:// and https:// website URLs are supported."
+                };
+            }
+        } else {
+            candidate = `https://${text}`;
+        }
+        let parsed;
+        try {
+            parsed = new URL(candidate);
+        } catch (error) {
+            parsed = null;
+        }
+        if (
+            !parsed ||
+            (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+            !parsed.hostname ||
+            /\s/.test(candidate)
+        ) {
+            return {
+                url: null,
+                error: "Enter a valid website URL, for example https://example.org."
+            };
+        }
+        return { url: candidate, error: null };
+    }
+
     function createTaskPayloadBuilder(taskType) {
         return function buildPayload(task, values) {
             return {
@@ -334,14 +375,40 @@
             missing_official_website: {
                 label: "Official website",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors what counts as an official website " +
-                        "and how to verify it."
-                    )
+                    fields: [
+                        {
+                            name: "website",
+                            label: "Official website URL",
+                            type: "url",
+                            required: true,
+                            help: (
+                                "Enter the official website address, for " +
+                                "example https://example.org. https:// is " +
+                                "added if you leave out the protocol."
+                            ),
+                            requiredMessage: "Enter the official website URL.",
+                            validate: value => (
+                                normalizeOfficialWebsiteUrl(value).error
+                            )
+                        },
+                        ...createCommonTaskFields(
+                            "Tell editors what counts as an official website " +
+                            "and how to verify it."
+                        )
+                    ]
                 },
-                buildPayload: createTaskPayloadBuilder(
-                    "missing_official_website"
-                ),
+                buildPayload: function buildOfficialWebsitePayload(task, values) {
+                    const basePayload = createTaskPayloadBuilder(
+                        "missing_official_website"
+                    )(task, values);
+                    const website = normalizeOfficialWebsiteUrl(values.website);
+                    // Submit the normalized URL with the edit request too.
+                    if (website.url) values.website = website.url;
+                    return {
+                        ...basePayload,
+                        website: website.url
+                    };
+                },
                 successMessage: task => (
                     `Official website task guidance saved for ${task.qid}.`
                 )
@@ -507,8 +574,13 @@
                 `${optionsMarkup}</select>`
             );
         } else {
+            const inputType = (
+                field.type === "url" || field.type === "date"
+                    ? field.type
+                    : "text"
+            );
             control = (
-                `<input id="${fieldId}" name="${field.name}" type="text" ` +
+                `<input id="${fieldId}" name="${field.name}" type="${inputType}" ` +
                 `value="${escapeHtml(field.value)}"${requiredAttrs}` +
                 `${describedAttrs}>`
             );
@@ -739,15 +811,23 @@
         });
         const messages = [];
         fields.forEach(field => {
-            if (!field.required) return;
             const control = form.elements[field.name];
             if (!control) return;
-            if (!String(control.value || "").trim()) {
+            const value = String(control.value || "").trim();
+            if (field.required && !value) {
                 const message = (
                     field.requiredMessage || `${field.label} is required.`
                 );
                 setFieldValidationError(editor, field, message);
                 messages.push(message);
+                return;
+            }
+            if (value && typeof field.validate === "function") {
+                const message = field.validate(value);
+                if (message) {
+                    setFieldValidationError(editor, field, message);
+                    messages.push(message);
+                }
             }
         });
         if (!messages.length) return true;
@@ -1389,6 +1469,7 @@
         TASK_TYPE_EDITORS: TASK_TYPE_EDITOR_REGISTRY,
         taskTypeRegistry: TASK_TYPE_EDITOR_REGISTRY,
         getTaskTypeEditor,
+        normalizeOfficialWebsiteUrl,
         registerTaskTypeEditor,
         taskRequiresEntityData,
         editorId,
