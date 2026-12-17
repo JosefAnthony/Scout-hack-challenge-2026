@@ -1,0 +1,243 @@
+(function (root, factory) {
+    "use strict";
+    const api = factory();
+    if (typeof module === "object" && module.exports) {
+        module.exports = api;
+    }
+    if (root) {
+        root.ScoutReferenceEditor = api;
+    }
+})(typeof window !== "undefined" ? window : null, function () {
+    "use strict";
+
+    // Wikidata properties a reference built from this payload maps to:
+    // reference URL, title, and retrieved date.
+    const PROPERTY_IDS = Object.freeze({
+        url: "P854",
+        title: "P1476",
+        retrieved: "P813"
+    });
+    // Names of the form controls, so task-type forms can read them.
+    const FIELD_NAMES = Object.freeze({
+        url: "referenceUrl",
+        title: "referenceTitle",
+        date: "referenceDate"
+    });
+    const MAX_URL_LENGTH = 2048;
+    const MAX_TITLE_LENGTH = 400;
+    const MIN_RETRIEVAL_YEAR = 1991;
+
+    function clean(value) {
+        if (value === null || value === undefined) return "";
+        return String(value).trim();
+    }
+
+    function fail(code, message, field) {
+        return { ok: false, code: code, message: message, field: field };
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, ch => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        }[ch]));
+    }
+
+    function isRealDate(year, month, day) {
+        const date = new Date(Date.UTC(year, month - 1, day));
+        return (
+            date.getUTCFullYear() === year &&
+            date.getUTCMonth() === month - 1 &&
+            date.getUTCDate() === day
+        );
+    }
+
+    // Validates and converts the three inputs into one reference payload:
+    //   { url: string, title: string | null, retrieved: "YYYY-MM-DD" | null }
+    // When every input is empty and the reference is not required, the
+    // result is ok with value null (no reference to attach).
+    function fromParts(parts, options) {
+        const source = parts || {};
+        const required = Boolean(options && options.required);
+        const now = (options && options.now) || new Date();
+        const url = clean(source.url);
+        const title = clean(source.title);
+        const date = clean(source.date);
+
+        if (!url && !title && !date) {
+            if (required) {
+                return fail("url-required", "Enter the source web address.", "url");
+            }
+            return { ok: true, empty: true, value: null, summary: "" };
+        }
+        if (!url) {
+            return fail(
+                "url-required",
+                "Enter the source web address before adding a title or date.",
+                "url"
+            );
+        }
+        if (url.length > MAX_URL_LENGTH) {
+            return fail("url-invalid", "The web address is too long.", "url");
+        }
+        if (/\s/.test(url)) {
+            return fail(
+                "url-invalid",
+                "The web address cannot contain spaces.",
+                "url"
+            );
+        }
+        let parsed;
+        try {
+            parsed = new URL(url);
+        } catch (error) {
+            return fail(
+                "url-invalid",
+                "Enter a full web address, for example https://example.org/page.",
+                "url"
+            );
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return fail(
+                "url-scheme",
+                "The web address must start with http:// or https://.",
+                "url"
+            );
+        }
+        if (!parsed.hostname || parsed.hostname.indexOf(".") === -1) {
+            return fail(
+                "url-invalid",
+                "Enter a full web address, for example https://example.org/page.",
+                "url"
+            );
+        }
+
+        if (title.length > MAX_TITLE_LENGTH) {
+            return fail(
+                "title-too-long",
+                `The title is too long. The limit is ${MAX_TITLE_LENGTH} characters.`,
+                "title"
+            );
+        }
+
+        if (date) {
+            const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+            if (!match) {
+                return fail(
+                    "date-invalid",
+                    "Enter the date as YYYY-MM-DD, for example 2026-12-17.",
+                    "date"
+                );
+            }
+            const year = Number(match[1]);
+            const month = Number(match[2]);
+            const day = Number(match[3]);
+            if (!isRealDate(year, month, day)) {
+                return fail("date-invalid", "That date does not exist.", "date");
+            }
+            if (year < MIN_RETRIEVAL_YEAR) {
+                return fail(
+                    "date-range",
+                    `The date must be ${MIN_RETRIEVAL_YEAR} or later.`,
+                    "date"
+                );
+            }
+            const today = Date.UTC(
+                now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()
+            );
+            if (Date.UTC(year, month - 1, day) > today) {
+                return fail(
+                    "date-future",
+                    "The date cannot be in the future.",
+                    "date"
+                );
+            }
+        }
+
+        return {
+            ok: true,
+            empty: false,
+            value: {
+                url: url,
+                title: title || null,
+                retrieved: date || null
+            },
+            summary: "This source will be attached to the statement."
+        };
+    }
+
+    // Markup for the three inputs. Task-type forms wrap it in their own
+    // field container, the same way the other field types do.
+    function markup(fieldId, options) {
+        const opts = options || {};
+        const label = opts.label || "Source";
+        const required = Boolean(opts.required);
+        const helpId = `${fieldId}-help`;
+        const help = opts.help
+            ? `<p class="task-editor-field-help" id="${helpId}">` +
+              `${escapeHtml(opts.help)}</p>`
+            : "";
+        const describedBy = opts.help ? ` aria-describedby="${helpId}"` : "";
+        const requiredMark = required
+            ? ' <span class="task-editor-required" aria-hidden="true">*</span>' +
+              '<span class="sr-only"> (required)</span>'
+            : "";
+        const requiredAttrs = required ? ' required aria-required="true"' : "";
+        return `
+            <fieldset class="task-editor-reference"${describedBy}>
+                <legend>${escapeHtml(label)}${requiredMark}</legend>
+                <div class="task-editor-reference-parts">
+                    <div>
+                        <label for="${fieldId}-url">Source web address</label>
+                        <input id="${fieldId}-url" name="${FIELD_NAMES.url}" type="text" inputmode="url" autocomplete="off" placeholder="https://"${requiredAttrs}>
+                    </div>
+                    <div>
+                        <label for="${fieldId}-title">Source title (optional)</label>
+                        <input id="${fieldId}-title" name="${FIELD_NAMES.title}" type="text" maxlength="${MAX_TITLE_LENGTH}" autocomplete="off">
+                    </div>
+                    <div>
+                        <label for="${fieldId}-date">Date you read it (optional)</label>
+                        <input id="${fieldId}-date" name="${FIELD_NAMES.date}" type="date">
+                    </div>
+                </div>
+                ${help}
+            </fieldset>`;
+    }
+
+    // Reads the three inputs from a container and validates them.
+    function read(container, options) {
+        const get = name => {
+            const input = container
+                ? container.querySelector(`[name="${name}"]`)
+                : null;
+            return input ? input.value : "";
+        };
+        return fromParts({
+            url: get(FIELD_NAMES.url),
+            title: get(FIELD_NAMES.title),
+            date: get(FIELD_NAMES.date)
+        }, options);
+    }
+
+    // Turns the flat map from readEditorValues(form) into the same
+    // result as read(). Use it inside a task type's buildPayload.
+    function fromValues(values, options) {
+        const source = values || {};
+        return fromParts({
+            url: source[FIELD_NAMES.url],
+            title: source[FIELD_NAMES.title],
+            date: source[FIELD_NAMES.date]
+        }, options);
+    }
+
+    return {
+        PROPERTY_IDS: PROPERTY_IDS,
+        FIELD_NAMES: FIELD_NAMES,
+        MAX_URL_LENGTH: MAX_URL_LENGTH,
+        MAX_TITLE_LENGTH: MAX_TITLE_LENGTH,
+        MIN_RETRIEVAL_YEAR: MIN_RETRIEVAL_YEAR,
+        fromParts: fromParts,
+        markup: markup,
+        read: read,
+        fromValues: fromValues
+    };
+});

@@ -714,23 +714,109 @@
             if (control) control.removeAttribute("aria-invalid");
         });
     }
+function clearEditorValidation(editor) {
+        const summary = editor ? editor.querySelector(
+            "[data-task-editor-validation]"
+        ) : null;
+        if (summary) {
+            summary.hidden = true;
+            summary.replaceChildren();
+        }
+        if (!editor) return;
+        Array.from(
+            editor.querySelectorAll("[data-task-editor-field]")
+        ).forEach(field => {
+            field.classList.remove("is-invalid");
+            const error = field.querySelector("[data-field-error]");
+            if (error) {
+                error.hidden = true;
+                error.textContent = "";
+            }
+            Array.from(
+                field.querySelectorAll("input, textarea, select")
+            ).forEach(control => {
+                control.removeAttribute("aria-invalid");
+            });
+        });
+        }
 
-    function setFieldValidationError(editor, field, message) {
+    function setReferenceValidationError(editor, field, result) {
         const wrapper = editor.querySelector(
             `[data-task-editor-field="${field.name}"]`
         );
         if (!wrapper) return;
         wrapper.classList.add("is-invalid");
-        const control = wrapper.querySelector("input, textarea, select");
+        const names = window.ScoutReferenceEditor.FIELD_NAMES || {};
+        const inputName = names[result.field];
+        const control = (
+            (inputName
+                ? wrapper.querySelector(`[name="${inputName}"]`)
+                : null) ||
+            wrapper.querySelector("input")
+        );
         if (control) control.setAttribute("aria-invalid", "true");
         const error = wrapper.querySelector("[data-field-error]");
         if (error) {
-            error.textContent = message;
+            error.textContent = result.message;
             error.hidden = false;
         }
     }
 
     function validateEditorForm(editor, task) {
+        clearEditorValidation(editor);
+        const form = editorForm(editor);
+        if (!form) return false;
+        const fields = formFieldsForTask(task || {
+            taskType: editor.dataset.taskType || ""
+        });
+        const messages = [];
+        fields.forEach(field => {
+            if (field.type === "reference") {
+                if (!window.ScoutReferenceEditor) return;
+                const wrapper = editor.querySelector(
+                    `[data-task-editor-field="${field.name}"]`
+                );
+                if (!wrapper) return;
+                const result = window.ScoutReferenceEditor.read(wrapper, {
+                    required: Boolean(field.required)
+                });
+                if (!result.ok) {
+                    setReferenceValidationError(editor, field, result);
+                    messages.push(result.message);
+                }
+                return;
+            }
+            if (!field.required) return;
+            const control = form.elements[field.name];
+            if (!control) return;
+            if (!String(control.value || "").trim()) {
+                const message = (
+                    field.requiredMessage || `${field.label} is required.`
+                );
+                setFieldValidationError(editor, field, message);
+                messages.push(message);
+            }
+        });
+        if (!messages.length) return true;
+        const summary = editor.querySelector("[data-task-editor-validation]");
+        if (summary) {
+            summary.replaceChildren();
+            const intro = document.createElement("p");
+            intro.textContent = "Please fix the following before saving:";
+            summary.appendChild(intro);
+            const list = document.createElement("ul");
+            messages.forEach(message => {
+                const item = document.createElement("li");
+                item.textContent = message;
+                list.appendChild(item);
+            });
+            summary.appendChild(list);
+            summary.hidden = false;
+            summary.focus({ preventScroll: true });
+        }
+        return false
+        
+        function validateEditorForm(editor, task) {
         clearEditorValidation(editor);
         const form = editorForm(editor);
         if (!form) return false;
