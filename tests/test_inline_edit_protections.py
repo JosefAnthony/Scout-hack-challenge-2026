@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import pytest
 
@@ -186,3 +187,40 @@ def test_inline_edit_requires_valid_request_shape_after_csrf_check(client):
     )
     assert invalid_type.status_code == 400
     assert "tasktype" in invalid_type.get_json()["error"].lower()
+
+
+def test_inline_editor_exposes_accessible_success_state():
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "static" / "task-editor.js").read_text(encoding="utf-8")
+
+    assert 'data-task-editor-success role="status" aria-live="polite"' in script
+    assert "data-task-editor-success-message" in script
+    assert "data-task-editor-next-task" in script
+    assert "data-task-editor-done" in script
+    assert "showSuccessState" in script
+    assert "setSuccessMessage" in script
+
+
+def test_finder_success_state_uses_current_filtered_results():
+    root = Path(__file__).resolve().parents[1]
+    template = (root / "templates" / "index.html").read_text(encoding="utf-8")
+
+    assert "ScoutTaskEditor.showSuccessState(editor, task, {" in template
+    assert "onNextTask: openNextTaskEditor" in template
+    assert "currentTasks.findIndex" in template
+    assert "renderTasks()" in template
+    assert "No more tasks are available for the current filters." in template
+
+
+def test_task_detail_success_state_preserves_filter_context():
+    root = Path(__file__).resolve().parents[1]
+    template = (root / "templates" / "task_detail.html").read_text(encoding="utf-8")
+
+    assert "onNextTask: openNextTask" in template
+    assert "scoutFinderState.v1" in template
+    assert "filters.country" in template
+    assert "filters.topic" in template
+    assert "filters.type" in template
+    assert "filters.difficulty" in template
+    assert "filters.sort" in template
+    assert "#edit" in template

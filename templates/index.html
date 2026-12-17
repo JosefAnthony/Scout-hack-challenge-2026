@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=22">
+    <link rel="stylesheet" href="/static/style.css?v=23">
     <script src="/static/task-labels.js?v=2" data-fallback-title="{{ t('scout-label-fallback') }}" data-gap-title="{{ t('scout-gap-language') }}"></script>
 </head>
 <body data-inline-editing-enabled="{{ 'true' if inline_editing_available else 'false' }}">
@@ -1203,7 +1203,53 @@ function saveTaskEditor(form) {
 
     ScoutTaskEditor.syncAccessibleLabels(editor, trigger, task);
     saveFinderSnapshot();
+    ScoutTaskEditor.showSuccessState(editor, task, {
+        onNextTask: openNextTaskEditor
+    });
+}
+
+function showNoMoreTasks(editor) {
+    ScoutTaskEditor.setSuccessMessage(
+        editor,
+        "No more tasks are available for the current filters."
+    );
+}
+
+function openNextTaskEditor(currentTask, editor, trigger) {
+    if (!currentTask || !editor || !trigger) return;
+    const currentIndex = currentTasks.findIndex(item =>
+        item.qid === currentTask.qid && item.taskType === currentTask.taskType
+    );
+    if (currentIndex < 0) {
+        showNoMoreTasks(editor);
+        return;
+    }
+    const nextIndex = currentTasks.findIndex((item, index) =>
+        index > currentIndex &&
+        (item.qid !== currentTask.qid || item.taskType !== currentTask.taskType)
+    );
+    if (nextIndex < 0) {
+        showNoMoreTasks(editor);
+        return;
+    }
+    const nextTask = currentTasks[nextIndex];
+    const nextPage = Math.floor(nextIndex / PAGE_SIZE);
+    if (nextPage !== currentPage) {
+        currentPage = nextPage;
+        renderTasks();
+    }
+    const nextTrigger = Array.from(
+        document.querySelectorAll("#taskList [data-task-edit]")
+    ).find(item =>
+        item.dataset.taskQid === nextTask.qid &&
+        item.dataset.taskType === nextTask.taskType
+    );
+    if (!nextTrigger) {
+        showNoMoreTasks(editor);
+        return;
+    }
     performCloseEditor(trigger, editor, { source: "saved" });
+    openTaskEditor(nextTrigger);
 }
 
 document.getElementById("taskList").addEventListener("input", function (event) {
@@ -1215,6 +1261,30 @@ document.getElementById("taskList").addEventListener("change", function (event) 
 });
 
 document.getElementById("taskList").addEventListener("click", function (event) {
+    const nextTaskButton = event.target.closest("[data-task-editor-next-task]");
+    if (nextTaskButton) {
+        event.preventDefault();
+        const editor = nextTaskButton.closest("[data-task-editor]");
+        const trigger = taskEditorTrigger(editor);
+        openNextTaskEditor(
+            trigger ? taskFromTrigger(trigger) : null,
+            editor,
+            trigger
+        );
+        return;
+    }
+
+    const doneButton = event.target.closest("[data-task-editor-done]");
+    if (doneButton) {
+        event.preventDefault();
+        const editor = doneButton.closest("[data-task-editor]");
+        const trigger = taskEditorTrigger(editor);
+        if (editor && trigger) {
+            performCloseEditor(trigger, editor, { source: "saved" });
+        }
+        return;
+    }
+
     const trigger = event.target.closest("[data-task-edit]");
     if (trigger) {
         event.preventDefault();

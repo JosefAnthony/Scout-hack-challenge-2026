@@ -1670,6 +1670,34 @@ button.campaign-action:disabled { cursor: wait; }
 
 .task-editor-error p { margin: 0 0 8px; }
 
+.task-editor-success {
+    background: var(--good-bg);
+    border: 1px solid var(--good-text);
+    border-radius: 6px;
+    color: var(--good-text);
+    margin: 0 0 12px;
+    padding: 12px 14px;
+}
+
+.task-editor-success[hidden] { display: none; }
+
+.task-editor-success-message {
+    font-weight: 600;
+    margin: 0 0 10px;
+}
+
+.task-editor-success-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.task-editor-done {
+    font-size: 13px;
+    padding: 6px 12px;
+}
+
 .task-editor-retry {
     font-size: 13px;
     padding: 5px 12px;
