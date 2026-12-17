@@ -526,6 +526,28 @@
             </div>`;
     }
 
+    function wikidataItemUrl(task) {
+        if (global.ScoutLabels && typeof global.ScoutLabels.wikidataUrl === "function") {
+            const url = global.ScoutLabels.wikidataUrl(task);
+            if (url) return url;
+        }
+        if (task.wikidataUrl) return task.wikidataUrl;
+        if (/^Q[0-9]+$/.test(task.qid || "")) {
+            return `https://www.wikidata.org/wiki/${task.qid}`;
+        }
+        return "";
+    }
+
+    function wikidataLinkMarkup(task) {
+        const url = wikidataItemUrl(task);
+        if (!url) return "";
+        return (
+            `<a class="task-editor-wikidata-link" data-task-editor-wikidata-link ` +
+            `href="${escapeHtml(url)}" target="_blank" rel="noopener">` +
+            "Open on Wikidata</a>"
+        );
+    }
+
     function renderFormScaffold(task, editorAttrId) {
         const registration = getTaskTypeEditor(task && task.taskType);
         if (!registration) return "";
@@ -538,6 +560,7 @@
                     <div class="task-editor-actions">
                         <button type="submit" class="btn-primary task-editor-save" data-task-editor-submit>Save changes</button>
                         <button type="button" class="task-editor-cancel" data-task-editor-cancel>Cancel</button>
+                        ${wikidataLinkMarkup(task)}
                     </div>
                 </form>`;
     }
@@ -583,6 +606,7 @@
                 </div>
                 <div class="task-editor-actions">
                     <button type="button" class="task-editor-cancel" data-task-editor-cancel>Close</button>
+                    ${wikidataLinkMarkup(task)}
                 </div>
             </section>`;
         }
