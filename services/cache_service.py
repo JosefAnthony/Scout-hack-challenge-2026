@@ -541,3 +541,32 @@ def _row_to_task(row):
         "hint": get_hint(row["task_type"]),
         "fetchedAt": row["fetched_at"],
     }
+
+
+def mark_resolved_after_write(keys, write_succeeded):
+    """Resolve tasks only when a Wikidata write is explicitly confirmed."""
+    if write_succeeded is not True:
+        return 0
+    return mark_resolved(keys)
+
+
+def get_unresolved_tasks_for_qids(qids):
+    """Return unresolved cached tasks for the supplied Wikidata item IDs."""
+    qids = list(dict.fromkeys(qids or []))
+    if not qids:
+        return []
+
+    ensure_schema()
+    placeholders = ",".join("?" for _ in qids)
+
+    conn = get_connection()
+    rows = conn.execute(f"""
+        SELECT qid, label, country, topic, task_type, message, action,
+               property, difficulty, wikidata_url, fetched_at
+        FROM tasks
+        WHERE resolved_at IS NULL
+          AND qid IN ({placeholders})
+    """, qids).fetchall()
+    conn.close()
+
+    return [_row_to_task(row) for row in rows]

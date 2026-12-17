@@ -10,6 +10,7 @@ from services.cache_service import (
     get_task_ids,
     link_combo_tasks,
     mark_resolved,
+    mark_resolved_after_write,
     pop_refresh_request_items,
     pop_refresh_requests,
     queue_refresh,
@@ -144,3 +145,42 @@ def test_retry_keeps_a_direct_request_at_the_front(temp_db):
     assert pop_refresh_request_items() == [
         {"combo_key": key, "priority": USER_REQUEST_PRIORITY}
     ]
+
+
+def test_confirmed_write_resolves_task_from_pool(temp_db):
+    key = "Nigeria|musicians|missing_birthdate|"
+    seed_pool(key, 2)
+
+    changed = mark_resolved_after_write(
+        [("Q1", "missing_birthdate")],
+        True,
+    )
+
+    assert changed >= 1
+    assert {task["qid"] for task in get_pool_page(key)} == {"Q2"}
+
+
+def test_failed_write_does_not_resolve_task(temp_db):
+    key = "Nigeria|musicians|missing_birthdate|"
+    seed_pool(key, 1)
+
+    changed = mark_resolved_after_write(
+        [("Q1", "missing_birthdate")],
+        False,
+    )
+
+    assert changed == 0
+    assert {task["qid"] for task in get_pool_page(key)} == {"Q1"}
+
+
+def test_uncertain_write_does_not_resolve_task(temp_db):
+    key = "Nigeria|musicians|missing_birthdate|"
+    seed_pool(key, 1)
+
+    changed = mark_resolved_after_write(
+        [("Q1", "missing_birthdate")],
+        None,
+    )
+
+    assert changed == 0
+    assert {task["qid"] for task in get_pool_page(key)} == {"Q1"}

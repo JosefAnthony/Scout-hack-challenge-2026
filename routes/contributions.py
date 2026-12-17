@@ -21,6 +21,11 @@ from flask import (
 )
 
 from services.i18n import available_languages
+from services.cache_service import (
+    get_unresolved_tasks_for_qids,
+    mark_resolved_after_write,
+)
+from services.validation_service import filter_open_tasks
 from services.preferences_service import (
     get_preferences,
     save_preferences,
@@ -135,6 +140,36 @@ def fetch_contributions(
     return result
 
 
+def resolve_tasks_from_contributions(items):
+    """Resolve cached tasks only when a post-visit edit closed their gaps."""
+    qids = list(dict.fromkeys(
+        item.get("title", "")
+        for item in items
+        if item.get("title", "").startswith("Q")
+    ))
+    if not qids:
+        return 0
+
+    try:
+        tasks = get_unresolved_tasks_for_qids(qids)
+        if not tasks:
+            return 0
+
+        _, resolved_keys = filter_open_tasks(tasks)
+        if not resolved_keys:
+            return 0
+
+        return mark_resolved_after_write(
+            resolved_keys,
+            write_succeeded=True,
+        )
+    except Exception:
+        current_app.logger.exception(
+            "Could not validate contributed Scout tasks"
+        )
+        return 0
+
+
 @contributions_routes.route("/contributions")
 def contributions():
     user = session.get("user")
@@ -151,6 +186,7 @@ def contributions():
     if visits:
         try:
             items = fetch_contributions(username, visits=visits)
+            resolve_tasks_from_contributions(items)
         except Exception as exc:  # network, HTTP or malformed response
             current_app.logger.warning(
                 "Could not load Wikidata contributions for %s: %s", username, exc

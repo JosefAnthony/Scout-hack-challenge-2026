@@ -2,6 +2,12 @@ import pytest
 import requests
 from routes import contributions as contributions_routes
 from services.visit_service import record_visit
+from services.cache_service import (
+    get_pool_page,
+    get_task_ids,
+    link_combo_tasks,
+    save_tasks,
+)
 
 
 class FakeResponse:
@@ -194,3 +200,84 @@ def test_invalid_preferences_are_rejected_and_not_saved(client, temp_db):
     ).fetchone()
     conn.close()
     assert row[0] == 0
+
+
+def seed_contribution_task():
+    key = "Nigeria|musicians|missing_birthdate|"
+    task = {
+        "qid": "Q42",
+        "label": "Test musician",
+        "country": "Nigeria",
+        "topic": "musicians",
+        "taskType": "missing_birthdate",
+        "message": "Missing date of birth",
+        "action": "Add a birth date",
+        "property": "Date of Birth (P569)",
+        "wikidataUrl": "https://www.wikidata.org/entity/Q42",
+        "difficulty": "beginner",
+        "fetchedAt": None,
+    }
+    save_tasks([task])
+    link_combo_tasks(key, get_task_ids([task]))
+    return key, task
+
+
+
+def test_contribution_with_confirmed_closed_gap_resolves_cached_task(
+    monkeypatch, temp_db
+):
+    key, task = seed_contribution_task()
+    monkeypatch.setattr(
+        contributions_routes,
+        "filter_open_tasks",
+        lambda tasks: ([], [("Q42", "missing_birthdate")]),
+    )
+
+    changed = contributions_routes.resolve_tasks_from_contributions([
+        contribution("Q42", 12345, "2026-12-17T10:00:00Z")
+    ])
+
+    assert changed == 1
+    assert get_pool_page(key) == []
+
+
+
+def test_contribution_with_open_gap_keeps_cached_task(monkeypatch, temp_db):
+    key, task = seed_contribution_task()
+    monkeypatch.setattr(
+        contributions_routes,
+        "filter_open_tasks",
+        lambda tasks: (tasks, []),
+    )
+
+    changed = contributions_routes.resolve_tasks_from_contributions([
+        contribution("Q42", 12346, "2026-12-17T10:01:00Z")
+    ])
+
+    assert changed == 0
+    assert [item["qid"] for item in get_pool_page(key)] == ["Q42"]
+
+
+
+def test_contribution_validation_failure_keeps_cached_task(
+    client, monkeypatch, temp_db
+):
+    key, task = seed_contribution_task()
+
+    def fail_validation(tasks):
+        raise requests.ConnectionError("Wikidata unavailable")
+
+    monkeypatch.setattr(
+        contributions_routes,
+        "filter_open_tasks",
+        fail_validation,
+    )
+
+    import app as flask_app
+    with flask_app.app.app_context():
+        changed = contributions_routes.resolve_tasks_from_contributions([
+            contribution("Q42", 12347, "2026-12-17T10:02:00Z")
+        ])
+
+    assert changed == 0
+    assert [item["qid"] for item in get_pool_page(key)] == ["Q42"]
