@@ -2,6 +2,8 @@ import re
 
 import pytest
 
+from routes import tasks as task_routes
+from services import validation_service
 from services.feature_flags import (
     inline_editing_available,
     inline_editing_enabled,
@@ -133,7 +135,57 @@ def test_inline_editing_feature_flag_disabled_hides_actions_and_refuses_writes(
         headers={"X-CSRF-Token": token},
     )
     assert refused.status_code == 403
-    assert "disabled" in refused.get_json()["error"].lower()
+    assert refused.get_json() == {"error": "Inline editing is disabled."}
+
+    monkeypatch.setattr(task_routes, "run_query", lambda query: [
+        {"item": {"value": "http://www.wikidata.org/entity/Q1"}},
+    ])
+    monkeypatch.setattr(
+        validation_service,
+        "get_entities",
+        lambda qids, **_: {
+            qid: {
+                "claims": {},
+                "labels": {"en": {"value": "Example item"}},
+            }
+            for qid in qids
+        },
+    )
+    validation_service.clear_memo()
+    discovery = client.get(
+        "/api/tasks/?country=nigeria&topic=musicians&type=missing_birthdate"
+    )
+    assert discovery.status_code == 200
+    assert discovery.get_json()["tasks"]
+
+
+def test_inline_editing_enabled_via_config_shows_actions_and_accepts_writes(
+    client,
+    monkeypatch,
+):
+    import app as flask_app
+
+    monkeypatch.setenv("SCOUT_INLINE_EDITING_ENABLED", "0")
+    monkeypatch.setitem(flask_app.app.config, "INLINE_EDITING_ENABLED", True)
+
+    token = _csrf_token_from_home(client)
+    home_html = client.get("/").get_data(as_text=True)
+    assert "const INLINE_EDITING_AVAILABLE = true;" in home_html
+    assert 'data-inline-editing-enabled="true"' in home_html
+
+    detail_html = client.get("/tasks/Q42/missing_birthdate").get_data(
+        as_text=True
+    )
+    assert "data-task-detail-edit" in detail_html
+    assert 'data-inline-editing-enabled="true"' in detail_html
+
+    accepted = client.post(
+        "/api/tasks/edits",
+        json=_edit_payload(),
+        headers={"X-CSRF-Token": token},
+    )
+    assert accepted.status_code == 200
+    assert accepted.get_json()["status"] == "saved"
 
 
 def test_read_only_mode_hides_actions_and_refuses_inline_edit_writes(
