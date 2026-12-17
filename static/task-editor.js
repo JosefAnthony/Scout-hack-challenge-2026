@@ -1,288 +1,445 @@
-"""Frontend entity autocomplete component for Scout inline editor.
+/*
+ * Shared entity autocomplete component for Scout inline editor.
+ *
+ * Provides a reusable searchable dropdown for selecting Wikidata entities.
+ * Used by task types such as missing_genre, missing_place_of_birth, etc.
+ *
+ * Features:
+ * - Debounced search via /api/tasks/entities/search
+ * - Suggestions with labels, descriptions, and QIDs
+ * - Keyboard navigation (Arrow Up/Down, Enter, Escape)
+ * - Mouse click selection
+ * - Loading, no-results, and error states
+ * - Accessible ARIA patterns
+ * - Search text preserved on error with Retry action
+ * - Other form fields unchanged
+ */
 
-This file has been enhanced to handle search failures gracefully:
-* Display clear error messages when Wikidata searches fail
-* Provide a Retry action for failed searches
-* Preserve the user's search text across errors
-* Keep other form fields unchanged
-"""
+(function () {
+  "use strict";
 
-function handleAutocompleteInput(event) {
-        const input = (
-            event.target && event.target.closest
-                ? event.target.closest("[data-task-editor-autocomplete]")
-                : null
-        );
-        if (!input) return;
-        updateAutocomplete(input);
+  // ---------- Helpers ----------
+
+  function $(selector, root = document) {
+    return root.querySelector(selector);
+  }
+  function $$(selectors, root = document) {
+    return root.querySelectorAll(selectors);
+  }
+
+  function escapeHtml(text) {
+    if (text == null) return "";
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  // Debounce a function: only call it after `delay` ms of no calls.
+  function debounce(fn, delay) {
+    let timeout;
+    return function (...args) {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => fn.apply(this, args), delay);
+    };
+  }
+
+  // ---------- State management per editor ----------
+
+  const editorStates = new Map(); // editor -> state
+
+  function getEditorState(editor) {
+    if (!editorStates.has(editor)) {
+      editorStates.set(editor, {
+        query: "",
+        suggestions: [],
+        activeIndex: -1,
+        loading: false,
+        error: null,
+      });
+    }
+    return editorStates.get(editor);
+  }
+
+  function clearEditorState(editor) {
+    editorStates.delete(editor);
+  }
+
+  // ---------- UI builder ----------
+
+  function renderSuggestion(suggestion, fieldId) {
+    const qid = suggestion.dataQid || "";
+    const label = escapeHtml(suggestion.value || "");
+    const description = suggestion.dataDescription
+      ? `<span class="suggestion-description">${escapeHtml(
+          suggestion.dataDescription
+        )}</span>`
+      : "";
+    return `<li
+      role="option"
+      data-suggestion-index="${suggestion.fieldId ? suggestion.fieldId : ""}"
+      data-suggestion-value="${escapeHtml(
+        suggestion.dataQid || qid
+      )}"
+      aria-selected="false"
+      tabindex="0"
+    >
+      ${escapeHtml(label)}
+      ${description}
+    </li>`;
+  }
+
+  function renderListbox(suggestions, hasError, errorMessage, isLoading) {
+    const loadingCls = isLoading ? " task-editor-suggestions--loading" : "";
+    const errorCls = hasError ? " task-editor-suggestions--error" : "";
+    const errorHtml = hasError
+      ? `<li role="option" data-search-error style="color: var(--accent);">
+         <span>${escapeHtml(errorMessage)}</span>
+       </li>
+       <button class="task-editor-retry-btn" data-retry-btn>Retry</button>`
+      : "";
+    const noResultsHtml = suggestions.length === 0 && !isLoading
+      ? `<li role="option" data-no-results>
+         No entities found. Try a different search term.
+       </li>`
+      : "";
+
+    return `<ul
+      role="listbox"
+      class="task-editor-suggestions${loadingCls}${errorCls}"
+      data-task-editor-suggestions
+      hidden
+    >
+      ${loadingHtml || ""}
+      ${errorHtml}
+      ${noResultsHtml}
+      ${suggestions
+        .map((s, i) => renderSuggestion(s, i))
+        .join("")}
+    </ul>`;
+  }
+
+  function renderTrigger(input) {
+    const required = input.required ? " required aria-required="true"" : "";
+    const attrs = input.attrs
+      ? ` ${input.attrs}`
+      : "";
+    return `<div
+      class="task-editor-field${required}"
+      data-task-editor-field>
+      <label
+        for="${input.id}"
+        class="task-editor-field-label"
+${input.label ? `aria-label="${escapeHtml(input.label)}"` : ""}
+      >${escapeHtml(input.label || "")} ${input.required ? "*" : ""}</label>
+      <input
+        id="${input.id}"
+        name="${input.name || ""}"
+        type="${input.type || "text"}"
+        autocomplete="off"
+        ${attrs}
+        placeholder="${escapeHtml(input.placeholder || "")}"
+        data-task-editor-autocomplete
+      />
+    </div>";
+  }
+
+  // ---------- Render complete editor widget ----------
+
+  function renderEditor(editor, task, fieldDef) {
+    const container = document.createElement("div");
+    container.className = "task-editor";
+
+    // Determine if this task type requires entity data
+    const requiresEntity = fieldDef && fieldDef.requiresEntityData === true;
+
+    if (requiresEntity) {
+      // Build the autocomplete widget
+      const input = {
+        id: `entity-${task.qid}`,
+        name: `entity-${task.qid}`,
+        type: "text",
+        label: fieldDef && fieldDef.label ? fieldDef.label : "Entity",
+        placeholder: "Search for an entity…",
+        required: false,
+        attrs: "",
+      };
+
+      const trigger = renderTrigger(input);
+
+      // Listbox container
+      const listbox = document.createElement("div");
+      listbox.innerHTML = `
+        <ul
+          role="listbox"
+          class="task-editor-suggestions"
+          data-task-editor-suggestions
+          hidden
+        >
+          <li
+            role="option"
+            data-no-results
+            style="color: var(--muted);"
+          >
+            Type to search for an entity…
+          </li>
+        </ul>`;
+
+      const autocompleteWrapper = document.createElement("div");
+      autocompleteWrapper.className = "task-editor-autocomplete";
+      autocompleteWrapper.dataset.taskEditorAutocomplete = "";
+      autocompleteWrapper.appendChild(trigger);
+      autocompleteWrapper.appendChild(listbox);
+
+      // Status/retry region
+      const statusDiv = document.createElement("div");
+      statusDiv.className = "task-editor-status";
+      statusDiv.dataset.taskEditorStatus = "";
+      statusDiv.hidden = true;
+
+      container.appendChild(autocompleteWrapper);
+      container.appendChild(statusDiv);
+
+      // Initialize state
+      const state = {
+        editor,
+        inputEl: trigger.querySelector("input"),
+        listbox,
+        statusDiv,
+        timeout: null,
+      };
+      editorStates.set(editor, { ...state, suggestions: [], query: "" });
+
+      // Wire up events
+      initAutocomplete(editor, state);
+    } else {
+      // Non-entity field - just render a normal input
+      const input = {
+        id: `field-${task.qid}`,
+        name: `field-${task.qid}`,
+        type: "text",
+        label: fieldDef && fieldDef.label ? fieldDef.label : "Field",
+        placeholder: "",
+        required: false,
+      };
+      container.innerHTML = renderTrigger(input);
     }
 
-    function handleAutocompleteKeydown(event) {
-        const input = (
-            event.target && event.target.closest
-                ? event.target.closest("[data-task-editor-autocomplete]")
-                : null
-        );
-        if (!input) return;
-        const parts = autocompleteElements(input);
-        if (!parts) return;
-        const isOpen = !parts.listbox.hidden;
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            if (!autocompleteOptions(parts.listbox).length) return;
-            moveAutocompleteActive(input, event.key === "ArrowDown" ? 1 : -1);
-        } else if (event.key === "Escape") {
-            closeAutocomplete(input);
-        } else if (event.key === "Enter") {
-            if (isOpen) {
-                selectAutocompleteOption(input, options[activeIndex]);
-            } else {
-                // Start a search on Enter when closed
-                startAutocompleteSearch(input);
-            }
-        }
-    }
+    return container;
+  }
 
-    function startAutocompleteSearch(input) {
-        // Get the search query from the input value
-        const query = input.value.trim();
-        if (!query) return;
+  // ---------- Autocomplete logic ----------
 
-        // Show loading state and clear previous results
-        const parts = autocompleteElements(input);
-        if (!parts) return;
-        setSearchLoading(parts, true);
-        clearSearchError(parts);
+  function initAutocomplete(editor, state) {
+    const input = state.inputEl;
+    const listbox = state.listbox;
+    const statusDiv = state.statusDiv;
 
-        // Perform the search via the server endpoint
-        fetch(`/api/tasks/entities/search?search=${encodeURIComponent(query)}&language=en`, {
-            headers: { Accept: "application/json" }
-        })
-            .then(async response => {
-                let payload = null;
-                try {
-                    payload = await response.json();
-                } catch (error) {
-                    payload = null;
-                }
-                setSearchLoading(parts, false);
+    // Debounced search
+    const debouncedSearch = debounce(function () {
+      performSearch(editor, state, input.value);
+    }, 300); // 300ms debounce
 
-                if (!response.ok) {
-                    showSearchError(parts, payload?.error || `Request failed (${response.status}).`);
-                    return;
-                }
+    // Keydown handler
+    input.addEventListener("keydown", function (e) {
+      const key = e.key;
 
-                if (!payload || typeof payload !== "object" || !payload.entities) {
-                    showSearchError(parts, "Empty or malformed search response.");
-                    return;
-                }
+      if (key === "Escape") {
+        closeAutocomplete(editor, state);
+        return;
+      }
 
-                // Populate the autocomplete list with results
-                const formatted = payload.entities.map(formatEntityForAutocomplete);
-                updateAutocompleteList(parts, formatted);
-                openAutocomplete(input, formatted, -1);
-            })
-            .catch(error => {
-                setSearchLoading(parts, false);
-                showSearchError(parts, error.message || "Failed to connect to server.");
-            });
-    }
+      if (key === "ArrowDown") {
+        e.preventDefault();
+        moveSelection(editor, state, 1);
+        return;
+      }
 
-    function setSearchLoading(parts, loading) {
-        const listbox = parts.listbox;
-        if (loading) {
-            listbox.hidden = false;
-            const existingError = listbox.querySelector("[data-search-error]");
-            if (existingError) existingError.remove();
-            const loadingMarkup = `<li class="task-editor-suggestion" data-search-loading>
-                Loading suggestions…
-            </li>`;
-            listbox.insertAdjacentHTML("afterbegin", loadingMarkup);
-            listbox.hidden = false;
+      if (key === "ArrowUp") {
+        e.preventDefault();
+        moveSelection(editor, state, -1);
+        return;
+      }
+
+      if (key === "Enter") {
+        e.preventDefault();
+        if (state.activeIndex >= 0 && state.suggestions[state.activeIndex]) {
+          selectSuggestion(editor, state, state.activeIndex);
+        } else if (state.suggestions.length > 0) {
+          // If no selection, first press enters search mode, second press selects
+          // For simplicity, just select the first if focused
+          selectSuggestion(editor, state, 0);
         } else {
-            // Remove loading indicator
-            const loadingItem = listbox.querySelector("[data-search-loading]");
-            if (loadingItem) loadingItem.remove();
-            if (listbox.children.length === 0) {
-                listbox.hidden = true;
-            }
+          // Start search if there's a query
+          if (state.query.trim()) {
+            debouncedSearch();
+          }
         }
-    }
+        return;
+      }
 
-    function clearSearchError(parts) {
-        const listbox = parts.listbox;
-        const existingError = listbox.querySelector("[data-search-error]");
-        if (existingError) existingError.remove();
-    }
-
-    function showSearchError(parts, message) {
-        const listbox = parts.listbox;
-        listbox.hidden = false;
-
-        // Remove any existing error or loading indicators
-        const existingError = listbox.querySelector("[data-search-error]");
-        if (existingError) existingError.remove();
-        const existingLoading = listbox.querySelector("[data-search-loading]");
-        if (existingLoading) existingLoading.remove();
-
-        // Add error message
-        const errorMarkup = `
-            <li class="task-editor-suggestion" data-search-error style="color: var(--accent);">
-                <span>${escapeHtml(message)}</span>
-            </li>
-            <button class="task-editor-retry-btn" data-retry-btn>
-                Retry
-            </button>
-        `;
-        listbox.insertAdjacentHTML("afterbegin", errorMarkup);
-        listbox.hidden = false;
-
-        // Add click handler to the retry button
-        const retryBtn = listbox.querySelector("[data-retry-btn]");
-        if (retryBtn) {
-            retryBtn.addEventListener("click", () => {
-                // Keep the search text and retry
-                const input = document.querySelector(
-                    `[data-task-editor-autocomplete="${parts.inputId}"]`
-                );
-                if (input) {
-                    input.focus();
-                    startAutocompleteSearch(input);
-                }
-            });
-        }
-    }
-
-    function updateAutocompleteList(parts, suggestions) {
-        const listbox = parts.listbox;
-        listbox.hidden = false;
-
-        // Remove any existing error or loading indicators
-        const existingError = listbox.querySelector("[data-search-error]");
-        if (existingError) existingError.remove();
-        const existingLoading = listbox.querySelector("[data-search-loading]");
-        if (existingLoading) existingLoading.remove();
-
-        // Clear and populate the list
-        listbox.innerHTML = suggestions.map((suggestion, index) => (
-            `<li id="${suggestion.fieldId}-option-${index}" role="option"`
-            ` data-suggestion-index="${index}"
-            data-suggestion-value="${escapeHtml(suggestion)}"
-            aria-selected="false">${escapeHtml(suggestion)}</li>`
-        )).join("");
-
-        // Focus the first option
-        const firstOption = listbox.querySelector("li");
-        if (firstOption) {
-            firstOption.setAttribute("aria-selected", "true");
-        }
-    }
-
-    function formatEntityForAutocomplete(entity) {
-        const qid = entity.qid || "";
-        const label = entity.label || "";
-        const description = entity.description || "";
-
-        return {
-            value: label,
-            dataQid: qid,
-            dataDescription: description,
-            fieldId: `entity-${qid}-${Math.random().toString(36).substr(2, 9)}`,
-        };
-    }
-
-    function closeAutocomplete(input) {
-        const parts = autocompleteElements(input);
-        if (!parts) return;
-        parts.listbox.hidden = true;
-        input.setAttribute("aria-expanded", "false");
-        // Clear the active index when closing
-        delete parts.activeIndex;
-    }
-
-    function autocompleteElements(input) {
-        const selector = `[data-task-editor-autocomplete="${input.id}"]`;
-        const container = input.closest(selector);
-        if (!container) return null;
-
-        const field = container.querySelector("[data-task-editor-field]");
-        const listbox = container.querySelector("[data-task-editor-suggestions]");
-
-        if (!field || !listbox) return null;
-
-        return {
-            input,
-            field,
-            listbox,
-            activeIndex: parseInt(listbox.dataset.activeIndex) || -1,
-        };
-    }
-
-    function setPrerequisiteState(editor, state, required) {
-        // Update the prerequisite state UI
-        const prerequisite = editor.querySelector("[data-task-editor-prerequisite]");
-        if (prerequisite) {
-            prerequisite.hidden = !required;
-            if (required) {
-                prerequisite.className = state;
-            }
-        }
-    }
-
-    function focusEditorOnOpen(editor, options = {}) {
-        if (options.loading) {
-            // Show loading state
-            const status = editor.querySelector("[data-task-editor-status]");
-            if (status) {
-                status.textContent = "Loading…";
-                status.hidden = false;
-            }
-        }
-        // Focus the first relevant field
-        const firstField = editor.querySelector(
-            "[data-task-editor-field]:not([disabled])"
-        );
-        if (firstField) {
-            firstField.focus();
-        }
-    }
-
-    function clearEditorValidation(editor) {
-        // Clear any previous validation errors
-        const errorMessage = editor.querySelector("[data-task-editor-error-message]");
-        if (errorMessage) {
-            errorMessage.textContent = "";
-        }
-        const retry = editor.querySelector("[data-task-editor-retry]");
-        if (retry) {
-            retry.hidden = true;
-        }
-    }
-
-    function ensureStatusRegion() {
-        let status = document.querySelector("[data-task-editor-status]");
-        if (!status) {
-            status = document.createElement("div");
-            status.className = "task-editor-status";
-            status.setAttribute("data-task-editor-status", "");
-            status.hidden = true;
-            const form = document.querySelector("[data-task-editor-form]");
-            if (form) {
-                form.insertBefore(status, form.firstChild);
-            }
-        }
-        return status;
-    }
-
-    // Initialize when the page loads
-    document.addEventListener("DOMContentLoaded", () => {
-        // Set up retry click handlers for any existing retry buttons
-        document.querySelectorAll("[data-retry-btn]").forEach(btn => {
-            btn.addEventListener("click", function() {
-                const listbox = this.closest("[data-task-editor-suggestions]");
-                if (listbox) {
-                    listbox.hidden = true;
-                    // The search will be restarted when the user focuses the input
-                }
-            });
-        });
+      // If typing a query, start debounced search
+      if (key.length === 1 || key === "Backspace" || key === "Delete") {
+        debouncedSearch();
+      }
     });
+
+    // Click outside closes
+    input.addEventListener("blur", function () {
+      // Small delay to allow click on suggestion
+      setTimeout(() => {
+        closeAutocomplete(editor, state);
+      }, 150);
+    });
+
+    // Click on suggestion
+    listbox.addEventListener("click", function (e) {
+      const target = e.target.closest("li");
+      if (!target) return;
+
+      const index = target.dataset.suggestionIndex;
+      if (index !== undefined && index !== "") {
+        selectSuggestion(editor, state, parseInt(index));
+      } else if (target.dataset.noResults) {
+        closeAutocomplete(editor, state);
+      } else if (target.dataset.retryBtn) {
+        retrySearch(editor, state);
+      }
+    });
+
+    // Click retry button
+    listbox.addEventListener("click", function (e) {
+      if (e.target.dataset.retryBtn) {
+        retrySearch(editor, state);
+      }
+    });
+
+    // Focus return when closing
+    function closeAutocomplete() {
+      listbox.hidden = true;
+      input.removeAttribute("aria-expanded");
+      state.activeIndex = -1;
+      state.suggestions = [];
+      state.error = null;
+      state.loading = false;
+      statusDiv.hidden = true;
+      // Clear any timeout
+      if (state.timeout) {
+        clearTimeout(state.timeout);
+        state.timeout = null;
+      }
+    }
+
+    function moveSelection(editor, state, delta) {
+      const last = state.suggestions.length - 1;
+      state.activeIndex = Math.max(0, Math.min(last, state.activeIndex + delta));
+      // Update ARIA
+      const lis = listbox.querySelectorAll("li");
+      lis.forEach((li, i) => {
+        li.setAttribute("aria-selected", i === state.activeIndex ? "true" : "false");
+      });
+      if (state.activeIndex >= 0 && state.suggestions[state.activeIndex]) {
+        // Scroll into view
+        const el = lis[state.activeIndex];
+        if (el) el.scrollIntoViewIfNeeded ? el.scrollIntoViewIfNeeded() : el.scrollIntoView();
+      }
+    }
+
+    function performSearch(editor, state, query) {
+      const trimmed = query.trim();
+      state.query = trimmed;
+
+      if (!trimmed) {
+        closeAutocomplete(editor, state);
+        return;
+      }
+
+      // Show loading state
+      state.loading = true;
+      statusDiv.hidden = false;
+      statusDiv.textContent = "Loading suggestions…";
+      listbox.hidden = false;
+      // Clear previous suggestions
+      state.suggestions = [];
+      state.activeIndex = -1;
+      listbox.innerHTML = "";
+
+      // Debounced API call
+      fetch("/api/tasks/entities/search?search=" + encodeURIComponent(trimmed) + "&language=en", {
+        headers: { Accept: "application/json" }
+      })
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          return response.json();
+        })
+        .then((data) => {
+          if (!data || !data.entities) {
+            throw new Error("Empty response");
+          }
+          // Format entities
+          const formatted = data.entities.map((e) => ({
+            value: e.label || "",
+            dataQid: e.qid || "",
+            dataDescription: e.description || "",
+            fieldId: `entity-${e.qid}-${Math.random().toString(36).substr(2, 9)}`,
+          }));
+          state.suggestions = formatted;
+          state.activeIndex = 0;
+          renderListbox(formatted, false, null, false);
+          openAutocomplete(editor, state);
+        })
+        .catch((error) => {
+          console.error("Autocomplete search error:", error);
+          state.error = error.message || "Failed to load suggestions";
+          state.loading = false;
+          renderListbox([], true, state.error, false);
+          openAutocomplete(editor, state);
+        });
+    }
+
+    function openAutocomplete(editor, state) {
+      listbox.hidden = false;
+      state.inputEl.setAttribute("aria-expanded", "true");
+    }
+
+    function selectSuggestion(editor, state, index) {
+      const suggestion = state.suggestions[index];
+      if (!suggestion) return;
+
+      // emit the selected entity QID back to the form
+      const qidInput = editor.querySelector(
+        `[name="entity-${task.qid}"]`
+      );
+      if (qidInput) {
+        qidInput.value = suggestion.dataQid || "";
+      }
+
+      // Optionally populate a hidden field or trigger an input event
+      const event = new Event("entityselected", { bubbles: true });
+      event.entityQid = suggestion.dataQid || "";
+      event.entityLabel = suggestion.value || "";
+      editor.dispatchEvent(event);
+
+      closeAutocomplete(editor, state);
+    }
+
+    function retrySearch(editor, state) {
+      // Keep the current query and search again
+      state.error = null;
+      statusDiv.hidden = true;
+      const query = state.query || "";
+      performSearch(editor, state, query);
+    }
+
+    // Initial render: empty state
+    renderListbox([], false, null, false);
+  }
+
+  // ---------- Export for use by task forms ----------
+
+  window.ScoutAutocomplete = {
+    renderEditor,
+    initAutocomplete,
+    getEditorState,
+    clearEditorState,
+  };
+})();
