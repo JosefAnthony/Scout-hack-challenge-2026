@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 import os
 import secrets
 from datetime import datetime, timezone
@@ -33,6 +33,7 @@ from services.campaigns import (
     validate_campaign_update,
 )
 from services.country_service import get_countries
+from services.edit_errors import register_edit_error_handlers
 from services.preferences_service import get_preferences, DEFAULT_PREFERENCES
 from services.property_catalog import (
     get_property,
@@ -61,6 +62,7 @@ if not secret_key:
         "Set SECRET_KEY in the environment for stable sessions."
     )
 app.secret_key = secret_key
+register_edit_error_handlers(app)
 
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,

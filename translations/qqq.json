@@ -21,5 +21,11 @@
 	"scout-language-label": "Accessible name of the interface language menu in the header, and the heading shown inside the open menu.",
 	"scout-footer-report-issue": "Footer link to the Scout issue tracker.",
 	"scout-label-fallback": "Tooltip on the small language-code badge (e.g. \"EN\") shown next to a Wikidata item's name when the item has no label in the interface language, so another language's label is shown instead.",
-	"scout-gap-language": "Tooltip on the language name shown after \"Description\" on a task card. $1 is the language name."
+	"scout-gap-language": "Tooltip on the language name shown after \"Description\" on a task card. $1 is the language name.",
+	"errors-edit-validation": "Safe message shown when an attempted Wikidata edit fails validation.",
+	"errors-edit-conflict": "Safe message shown when an edit conflicts with a newer version of the Wikidata item.",
+	"errors-edit-already-resolved": "Safe message shown when the task has already been resolved.",
+	"errors-edit-upstream-unavailable": "Safe message shown when Wikidata is temporarily unavailable.",
+	"errors-edit-rate-limited": "Safe message shown when Wikidata rate-limits requests.",
+	"errors-edit-internal": "Generic safe message shown when an unexpected internal edit error occurs. Do not expose technical details."
 }

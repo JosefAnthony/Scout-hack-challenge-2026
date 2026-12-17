@@ -24,5 +24,11 @@
 	"scout-language-label": "Asụsụ ihuenyo",
 	"scout-footer-report-issue": "Kọọ nsogbu",
 	"scout-label-fallback": "Enweghị aha n’asụsụ gị ugbu a",
-	"scout-gap-language": "Tinye nkọwa: $1"
+	"scout-gap-language": "Tinye nkọwa: $1",
+        "errors-edit-validation": "The edit contains invalid information.",
+        "errors-edit-conflict": "The item has changed. Refresh it and try again.",
+        "errors-edit-already-resolved": "This task has already been resolved.",
+        "errors-edit-upstream-unavailable": "Wikidata is temporarily unavailable. Please try again later.",
+        "errors-edit-rate-limited": "Wikidata is receiving too many requests. Please wait and try again.",
+        "errors-edit-internal": "An unexpected error occurred. Please try again later."
 }
