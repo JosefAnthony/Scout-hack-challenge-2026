@@ -757,3 +757,106 @@ def test_campaign_edit_rejects_post_without_csrf_token(client):
     )
 
     assert response.status_code == 400
+
+
+
+def _title_description_payload(**overrides):
+    payload = {
+        "name": "Valid campaign title",
+        "description": "A valid campaign description.",
+        "country": "Nigeria",
+        "geographic_scope": "Nigeria",
+        "topic": "musicians",
+        "task_types": ["missing_birthdate"],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_campaign_validation_accepts_title_and_description_at_length_limits():
+    cleaned = validate_campaign_update(_title_description_payload(
+        name="  " + "t" * 120 + "  ", description="d" * 1000,
+    ))
+    assert cleaned["name"] == "t" * 120
+    assert cleaned["description"] == "d" * 1000
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("name", "", "Name is required."),
+        ("name", "   ", "Name is required."),
+        ("name", "t" * 121, "Name must be 120 characters or fewer."),
+        ("description", "", "Description is required."),
+        ("description", "d" * 1001, "Description must be 1000 characters or fewer."),
+    ],
+)
+def test_campaign_validation_rejects_invalid_title_and_description(
+    field, value, message
+):
+    with pytest.raises(ValueError, match=re.escape(message)) as excinfo:
+        validate_campaign_update(_title_description_payload(**{field: value}))
+    assert excinfo.value.field == field
+
+
+def test_invalid_title_shows_field_feedback_and_keeps_entered_values(
+    client, temp_db
+):
+    sign_in(client, "Trusted Editor")
+    client.get("/campaigns/manage/new")
+
+    response = client.post(
+        "/campaigns/manage/new",
+        data={
+            "csrf_token": _csrf_token(client),
+            **_title_description_payload(
+                name="   ", description="Description that should be kept.",
+            ),
+        },
+    )
+
+    assert response.status_code == 400
+    assert b'id="campaign-name-error"' in response.data
+    assert b"Name is required." in response.data
+    assert b'aria-invalid="true" aria-describedby="campaign-name-error"' in response.data
+    assert b">Description that should be kept.</textarea>" in response.data
+    assert b'id="campaign-description-error"' not in response.data
+
+    conn = sqlite3.connect(temp_db)
+    campaign_count = conn.execute(
+        "SELECT COUNT(*) FROM campaigns WHERE description = "
+        "'Description that should be kept.'"
+    ).fetchone()[0]
+    conn.close()
+    assert campaign_count == 0
+
+
+def test_invalid_description_edit_keeps_values_and_does_not_save(client, temp_db):
+    sign_in(client, "Trusted Editor")
+    client.get("/campaigns/manage/nigerian_musicians/edit")
+    too_long = "d" * 1001
+
+    response = client.post(
+        "/campaigns/manage/nigerian_musicians/edit",
+        data={
+            "csrf_token": _csrf_token(client),
+            "revision": "1",
+            **_title_description_payload(
+                name="Edited title kept", description=too_long,
+            ),
+        },
+    )
+
+    assert response.status_code == 400
+    assert b'id="campaign-description-error"' in response.data
+    assert b"Description must be 1000 characters or fewer." in response.data
+    assert b'value="Edited title kept"' in response.data
+    assert too_long.encode() + b"</textarea>" in response.data
+
+    conn = sqlite3.connect(temp_db)
+    row = conn.execute(
+        "SELECT name, revision FROM campaigns WHERE id = 'nigerian_musicians'"
+    ).fetchone()
+    conn.close()
+    assert row[0] != "Edited title kept"
+    assert row[1] == 1

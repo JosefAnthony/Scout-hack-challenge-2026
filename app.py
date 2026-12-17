@@ -417,6 +417,7 @@ def create_campaign_form():
             values=values,
             csrf_token=_campaign_csrf_token(),
             error=str(exc),
+            error_field=getattr(exc, "field", None),
             country_options=_campaign_country_options(values["country"]),
         ), 400
 
@@ -484,6 +485,7 @@ def edit_campaign(campaign_id):
         return render_template(
             "campaign_edit.html", campaign=campaign, values=values,
             csrf_token=csrf_token, error=str(exc),
+            error_field=getattr(exc, "field", None),
             country_options=_campaign_country_options(values["country"]),
         ), 400
 
@@ -582,6 +584,7 @@ def preview_campaign(campaign_id):
         return render_template(
             "campaign_edit.html", campaign=campaign, values=values,
             csrf_token=_campaign_csrf_token(), error=str(exc),
+            error_field=getattr(exc, "field", None),
             country_options=_campaign_country_options(values["country"]),
         ), 400
     return _render_campaign_preview({**campaign, **changes})
