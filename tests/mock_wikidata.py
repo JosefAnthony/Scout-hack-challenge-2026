@@ -1,11 +1,17 @@
-"""Deterministic local mock for Wikidata Query Service and wbgetentities.
+"""Deterministic local mock for Wikidata Query Service and the Wikidata API.
 
 This module is test-only support code. It starts a small HTTP server that serves
 fixtures from ``tests/fixtures/mock_wikidata.json``:
 
 * ``GET /sparql?query=...`` returns a WDQS ``results.bindings`` response.
 * ``GET /w/api.php?action=wbgetentities&ids=...`` returns entity claims, labels,
-  and descriptions for the requested IDs; unknown IDs are returned as missing.
+  descriptions and revision data; unknown IDs are returned as missing.
+* ``GET /w/api.php?action=wbsearchentities&search=...`` searches entity labels
+  and aliases.
+* ``POST /w/api.php`` with ``action=wbeditentity`` applies an edit to an entity
+  fixture. A stale ``baserevid`` is rejected as an edit conflict.
+
+``fail_next`` makes the next matching request return a simulated error.
 
 Integration tests point :mod:`utils.fetcher` and :mod:`utils.wikidata_api` at
 the local URLs with ``SCOUT_WDQS_URL`` and ``SCOUT_WIKIDATA_API_URL``. The
@@ -29,6 +35,18 @@ DEFAULT_FIXTURE_PATH = (
     Path(__file__).resolve().parent / "fixtures" / "mock_wikidata.json"
 )
 
+# name -> (HTTP status, JSON body)
+ERRORS = {
+    "conflict": (200, {"error": {"code": "editconflict", "info": "Edit conflict."}}),
+    "api_error": (200, {"error": {"code": "internal_api_error", "info": "Simulated API error."}}),
+    "http_500": (500, {"error": "Simulated server error"}),
+    "http_503": (503, {"error": "Simulated service unavailable"}),
+}
+
+
+def _api_error(code, info):
+    return {"error": {"code": code, "info": info}}
+
 
 class _MockHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -49,21 +67,66 @@ class _MockWikidataHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_simulated_error(self, action):
+        error = self.server.service.pop_error(action)
+        if error is None:
+            return False
+        self._send_json(*ERRORS[error])
+        return True
+
+    def do_POST(self):
+        if urlparse(self.path).path != "/w/api.php":
+            self._send_json(404, {"error": "Not found"})
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        params = parse_qs(self.rfile.read(length).decode("utf-8"))
+
+        def param(name):
+            return (params.get(name) or [""])[0]
+
+        service = self.server.service
+        action = param("action")
+        if action != "wbeditentity":
+            self._send_json(400, {
+                "error": f"Unsupported action: {action or '(missing)'}",
+            })
+            return
+        # The token is checked for presence but never recorded.
+        service.record({
+            "endpoint": action,
+            "id": param("id"),
+            "data": param("data"),
+            "baserevid": param("baserevid"),
+        })
+        if self._send_simulated_error(action):
+            return
+        if not param("token"):
+            self._send_json(200, _api_error("notoken", "A token is required."))
+            return
+        self._send_json(200, service.apply_edit(
+            param("id"), param("data"), param("baserevid"),
+        ))
+
     def do_GET(self):
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
         service = self.server.service
+
+        def param(name, default=""):
+            return (params.get(name) or [default])[0]
 
         if parsed.path == "/health":
             self._send_json(200, {"status": "ok"})
             return
 
         if parsed.path == "/sparql":
-            query = (params.get("query") or [""])[0]
+            query = param("query")
             if not query.strip():
                 self._send_json(400, {"error": "Missing SPARQL query"})
                 return
             service.record({"endpoint": "wdqs", "query": query})
+            if self._send_simulated_error("sparql"):
+                return
             self._send_json(200, {
                 "head": {"vars": ["item", "topicName", "taskType"]},
                 "results": {"bindings": service.bindings_for(query)},
@@ -71,19 +134,43 @@ class _MockWikidataHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/w/api.php":
-            action = (params.get("action") or [""])[0]
-            if action != "wbgetentities":
-                self._send_json(400, {
-                    "error": f"Unsupported action: {action or '(missing)'}",
+            action = param("action")
+            if action == "wbgetentities":
+                ids = [qid for qid in param("ids").split("|") if qid]
+                service.record({"endpoint": action, "ids": ids})
+                if self._send_simulated_error(action):
+                    return
+                self._send_json(200, {"entities": service.entities_for(ids)})
+                return
+            if action == "wbsearchentities":
+                search = param("search").strip()
+                language = param("language", "en")
+                try:
+                    limit = max(1, min(int(param("limit", "7")), 50))
+                except ValueError:
+                    limit = 7
+                service.record({
+                    "endpoint": action,
+                    "search": search,
+                    "language": language,
+                })
+                if self._send_simulated_error(action):
+                    return
+                if not search:
+                    self._send_json(200, {"error": {
+                        "code": "missingparam",
+                        "info": "The search parameter must be set.",
+                    }})
+                    return
+                self._send_json(200, {
+                    "searchinfo": {"search": search},
+                    "search": service.search(search, language, limit),
+                    "success": 1,
                 })
                 return
-            ids = [
-                qid
-                for qid in (params.get("ids") or [""])[0].split("|")
-                if qid
-            ]
-            service.record({"endpoint": "wbgetentities", "ids": ids})
-            self._send_json(200, {"entities": service.entities_for(ids)})
+            self._send_json(400, {
+                "error": f"Unsupported action: {action or '(missing)'}",
+            })
             return
 
         self._send_json(404, {"error": "Not found"})
@@ -105,6 +192,7 @@ class MockWikidataService:
             self.fixture_path.read_text(encoding="utf-8")
         )
         self._requests = []
+        self._errors = []
         self._lock = threading.Lock()
         self._server = None
         self._thread = None
@@ -181,6 +269,26 @@ class MockWikidataService:
         with self._lock:
             self._requests.clear()
 
+    def fail_next(self, action, error, times=1):
+        """Fail the next ``times`` requests for ``action`` ("sparql" or API action)."""
+        if error not in ERRORS:
+            raise ValueError(f"Unknown error type: {error}")
+        with self._lock:
+            self._errors.extend([(action, error)] * times)
+
+    def pop_error(self, action):
+        with self._lock:
+            for index, (wanted, error) in enumerate(self._errors):
+                if wanted == action:
+                    del self._errors[index]
+                    return error
+        return None
+
+    def add_entity(self, entity):
+        """Add or replace an entity fixture for one test."""
+        with self._lock:
+            self.fixtures.setdefault("entities", {})[entity["id"]] = copy.deepcopy(entity)
+
     def bindings_for(self, query):
         for fixture in self.fixtures.get("wdqs", []):
             if all(
@@ -200,10 +308,73 @@ class MockWikidataService:
                 entities[qid] = {"id": qid, "missing": ""}
         return entities
 
+    def apply_edit(self, qid, data, baserevid=""):
+        """Apply a wbeditentity payload and return the API response body.
+
+        Supports ``labels``, ``descriptions`` and a list of ``claims``. A claim
+        whose ``id`` matches an existing statement replaces it; any other claim
+        is added.
+        """
+        try:
+            changes = json.loads(data)
+        except ValueError:
+            return _api_error("invalid-json", "data is not valid JSON.")
+        if not isinstance(changes, dict) or not changes:
+            return _api_error("invalid-json", "data must be a non-empty object.")
+        if set(changes) - {"labels", "descriptions", "claims"}:
+            return _api_error("not-supported", "Unsupported key in data.")
+        claims = changes.get("claims", [])
+        if not isinstance(claims, list) or not all(
+            isinstance(claim, dict)
+            and isinstance(claim.get("mainsnak"), dict)
+            and claim["mainsnak"].get("property")
+            for claim in claims
+        ):
+            return _api_error("invalid-claim", "claims must be a list of statements.")
+
+        with self._lock:
+            entity = self.fixtures.get("entities", {}).get(qid)
+            if entity is None:
+                return _api_error("no-such-entity", f"Unknown entity: {qid}")
+            revision = entity.get("lastrevid", 0)
+            if baserevid and baserevid != str(revision):
+                return _api_error("editconflict", "Edit conflict.")
+
+            for key in ("labels", "descriptions"):
+                entity.setdefault(key, {}).update(copy.deepcopy(changes.get(key, {})))
+            for claim in claims:
+                statements = entity.setdefault("claims", {}).setdefault(
+                    claim["mainsnak"]["property"], [])
+                for index, existing in enumerate(statements):
+                    if claim.get("id") and existing.get("id") == claim["id"]:
+                        statements[index] = copy.deepcopy(claim)
+                        break
+                else:
+                    statements.append(copy.deepcopy(claim))
+            entity["lastrevid"] = revision + 1
+            return {"success": 1, "entity": copy.deepcopy(entity)}
+
+    def search(self, term, language="en", limit=7):
+        """Case-insensitive prefix search over labels and aliases."""
+        needle = term.casefold()
+        results = []
+        for qid, entity in sorted(self.fixtures.get("entities", {}).items()):
+            labels = entity.get("labels", {})
+            label = (labels.get(language) or labels.get("en") or {}).get("value", "")
+            aliases = [a.get("value", "") for a in entity.get("aliases", {}).get(language, [])]
+            if not any(text.casefold().startswith(needle) for text in [label, *aliases] if text):
+                continue
+            descriptions = entity.get("descriptions", {})
+            description = (
+                descriptions.get(language) or descriptions.get("en") or {}
+            ).get("value", "")
+            results.append({"id": qid, "label": label, "description": description})
+        return results[:limit]
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Run the local mock Wikidata WDQS/wbgetentities service.",
+        description="Run the local mock Wikidata WDQS/API service.",
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
