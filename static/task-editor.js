@@ -1499,14 +1499,15 @@ const DATE_MONTH_NAMES = [
             }
         });
 
-        container.addEventListener("input", function (event) {
+       container.addEventListener("input", function (event) {
             clearFieldError(event.target);
+            refreshDateField(event.target);
         });
 
         container.addEventListener("change", function (event) {
             clearFieldError(event.target);
+            refreshDateField(event.target);
         });
-
         container.addEventListener("submit", function (event) {
             const form = event.target.closest("[data-task-editor-form]");
             if (!form) return;
