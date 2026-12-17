@@ -93,10 +93,15 @@ type; no form values, usernames, or per-user records are collected. See
 [Inline edit funnel analytics](docs/edit-funnel-analytics.md) for the event
 schema, privacy guarantees, recorder API, and storage layout.
 Inline edit writes are sent to `POST /api/tasks/edits` with a session-bound
-CSRF token in the `X-CSRF-Token` header. Set `SCOUT_INLINE_EDITING_ENABLED=0`
-to hide edit actions and reject edit writes, or `SCOUT_READ_ONLY=1` to put
-Scout in read-only mode and reject inline edit writes. Repeated Save
-submissions are guarded on the client so only one edit request is sent.
+CSRF token in the `X-CSRF-Token` header. The route invokes the edit backend
+through the `TaskEditService` interface (`apply_inline_edit(edit,
+expected_label=None)` in `services/task_edit_service.py`); production uses
+`DatabaseTaskEditService`, while tests can inject `FakeTaskEditService` through
+`set_task_edit_service()` or the Flask `TASK_EDIT_SERVICE` config value. Set
+`SCOUT_INLINE_EDITING_ENABLED=0` to hide edit actions and reject edit writes, or
+`SCOUT_READ_ONLY=1` to put Scout in read-only mode and reject inline edit
+writes. Repeated Save submissions are guarded on the client so only one edit
+request is sent.
 Discovery worker cycles record structured metrics in the `discovery_metrics`
 SQLite table and as `discovery_cycle_metrics {...}` JSON log lines. Each cycle
 records `mode`, `started_at`, `finished_at`, `duration_ms`, `query_count`,

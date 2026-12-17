@@ -1,9 +1,10 @@
 """Security checks, validation, and outcomes for inline task edit requests."""
 
+import copy
 import re
 import secrets
 from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Any, Optional, Protocol, runtime_checkable
 
 from flask import session
 
@@ -138,6 +139,19 @@ class InlineEditOutcomeUnknownError(InlineEditError):
     code = "upstream_outcome_unknown"
     outcome = OUTCOME_UNKNOWN
     retryable = False
+
+
+@runtime_checkable
+class TaskEditService(Protocol):
+    """Interface between the inline-edit route and the edit backend."""
+
+    def apply_inline_edit(
+        self,
+        edit: Mapping[str, Any],
+        expected_label: Optional[str] = None,
+    ) -> Mapping[str, Any]:
+        """Apply a validated edit and return its canonical result."""
+        ...
 
 
 def inline_edit_csrf_token() -> str:
@@ -321,6 +335,12 @@ def validate_inline_edit_request(payload: Any) -> dict[str, Any]:
             "task_type_invalid",
         )
     task_type = task_type.strip()
+    if task_type not in property_task_types():
+        raise _shape_error(
+            "taskType",
+            "Invalid taskType.",
+            "task_type_invalid",
+        )
 
     changes = payload.get("changes", {})
     if changes is None:
@@ -435,3 +455,93 @@ def apply_inline_edit(
         "qid": edit["qid"],
         "taskType": edit["taskType"],
     }
+
+
+class DatabaseTaskEditService:
+    """Service adapter backed by the application's SQLite task cache."""
+
+    def apply_inline_edit(
+        self,
+        edit: Mapping[str, Any],
+        expected_label: Optional[str] = None,
+    ) -> Mapping[str, Any]:
+        return apply_inline_edit(edit, expected_label=expected_label)
+
+    apply_edit = apply_inline_edit
+
+
+class FakeTaskEditService:
+    """In-memory edit service double for Flask route tests."""
+
+    def __init__(
+        self,
+        result: Optional[Mapping[str, Any]] = None,
+        error: Optional[BaseException] = None,
+    ):
+        self.result = copy.deepcopy(result)
+        self.error = error
+        self.calls: list[dict[str, Any]] = []
+
+    def apply_inline_edit(
+        self,
+        edit: Mapping[str, Any],
+        expected_label: Optional[str] = None,
+    ) -> Any:
+        self.calls.append({
+            "edit": copy.deepcopy(dict(edit)),
+            "expected_label": expected_label,
+        })
+        if self.error is not None:
+            raise self.error
+        if self.result is not None:
+            return copy.deepcopy(self.result)
+        return {
+            "status": "saved",
+            "qid": edit["qid"],
+            "taskType": edit["taskType"],
+        }
+
+    apply_edit = apply_inline_edit
+
+    def clear(self) -> None:
+        self.calls.clear()
+
+
+def _accepts_edit_service(service: Any) -> bool:
+    if callable(service):
+        return True
+    return any(
+        callable(getattr(service, name, None))
+        for name in ("apply_inline_edit", "apply_edit", "apply")
+    )
+
+
+def get_task_edit_service() -> TaskEditService:
+    """Return the process-wide service used by the edit route."""
+    return _task_edit_service
+
+
+def set_task_edit_service(service: Optional[Any]) -> TaskEditService:
+    """Replace the process-wide edit service and return the previous one.
+
+    Passing ``None`` restores the default database-backed service.
+    """
+    global _task_edit_service
+    previous = _task_edit_service
+    if service is None:
+        _task_edit_service = DatabaseTaskEditService()
+    elif not _accepts_edit_service(service):
+        raise TypeError(
+            "Task edit service must provide an "
+            "apply_inline_edit(edit, expected_label=None) method."
+        )
+    else:
+        _task_edit_service = service
+    return previous
+
+
+def reset_task_edit_service() -> None:
+    set_task_edit_service(None)
+
+
+_task_edit_service: TaskEditService = DatabaseTaskEditService()

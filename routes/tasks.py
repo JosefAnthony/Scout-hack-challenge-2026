@@ -1,10 +1,20 @@
+import inspect
 import logging
 import re
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 
 import requests
-from flask import Blueprint, Response, jsonify, request, session
+from flask import (
+    Blueprint,
+    Response,
+    current_app,
+    has_app_context,
+    jsonify,
+    request,
+    session,
+)
 from flask.typing import ResponseReturnValue
 
 from database.campaigns import CampaignDataError
@@ -17,8 +27,10 @@ from services.campaigns import (
 from services.campaign_analytics import record_campaign_task_open
 from services.country_service import get_countries, resolve_country
 from services.edit_analytics import EditAnalyticsError, record_edit_event
+from services import task_edit_service as task_edit_service_module
 from services.task_edit_service import (
     InlineEditError,
+    TaskEditService,
     apply_inline_edit,
     inline_edit_write_error_response,
     validate_inline_edit_csrf_token,
@@ -393,6 +405,101 @@ def get_tasks() -> ResponseReturnValue:
 
 
 # ================= INLINE TASK EDIT SUBMISSION =================
+_DEFAULT_APPLY_INLINE_EDIT = apply_inline_edit
+
+
+def get_task_edit_service() -> TaskEditService:
+    """Resolve the edit service configured for the current application."""
+    if has_app_context():
+        configured = current_app.config.get("TASK_EDIT_SERVICE")
+        if configured is not None:
+            return configured
+    return task_edit_service_module.get_task_edit_service()
+
+
+def _task_edit_service_method(service: Any) -> Any:
+    for name in (
+        "apply_inline_edit",
+        "apply_edit",
+        "apply",
+        "edit_task",
+        "edit",
+    ):
+        method = getattr(service, name, None)
+        if callable(method):
+            return method
+    if callable(service):
+        return service
+    raise TypeError(
+        "Task edit service must provide an "
+        "apply_inline_edit(edit, expected_label=None) method."
+    )
+
+
+def _invoke_task_edit_service(service: Any, edit: Mapping[str, Any]) -> Any:
+    method = _task_edit_service_method(service)
+    expected_label = edit.get("expectedLabel")
+    try:
+        parameters = list(inspect.signature(method).parameters.values())
+    except (TypeError, ValueError):
+        return method(edit, expected_label=expected_label)
+
+    accepts_expected_label = any(
+        parameter.name == "expected_label"
+        or parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters
+    )
+    if accepts_expected_label:
+        return method(edit, expected_label=expected_label)
+
+    positional = [
+        parameter
+        for parameter in parameters
+        if parameter.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    ]
+    if len(positional) >= 2:
+        return method(edit, expected_label)
+    return method(edit)
+
+
+def _task_edit_success_payload(
+    edit: Mapping[str, Any],
+    result: Any,
+) -> dict[str, Any]:
+    status = "saved"
+    qid = str(edit["qid"])
+    task_type = str(edit["taskType"])
+
+    if isinstance(result, Mapping):
+        raw_status = result.get("status")
+        raw_qid = result.get("qid")
+        raw_task_type = result.get("taskType")
+    elif result is not None:
+        raw_status = getattr(result, "status", None)
+        raw_qid = getattr(result, "qid", None)
+        raw_task_type = getattr(result, "taskType", None)
+        if raw_task_type is None:
+            raw_task_type = getattr(result, "task_type", None)
+    else:
+        raw_status = raw_qid = raw_task_type = None
+
+    if isinstance(raw_status, str) and raw_status.strip():
+        status = raw_status.strip()
+    if isinstance(raw_qid, str) and raw_qid.strip():
+        qid = raw_qid.strip()
+    if isinstance(raw_task_type, str) and raw_task_type.strip():
+        task_type = raw_task_type.strip()
+
+    return {
+        "status": status,
+        "qid": qid,
+        "taskType": task_type,
+    }
+
+
 @task_routes.route('/edits', methods=['POST'])
 def submit_task_edit() -> ResponseReturnValue:
     """Validate and accept an inline task edit write request."""
@@ -432,10 +539,11 @@ def submit_task_edit() -> ResponseReturnValue:
 
     try:
         edit = validate_inline_edit_request(payload)
-        result = apply_inline_edit(
-            edit,
-            expected_label=edit.get("expectedLabel"),
-        )
+        if apply_inline_edit is not _DEFAULT_APPLY_INLINE_EDIT:
+            service: Any = apply_inline_edit
+        else:
+            service = get_task_edit_service()
+        result = _invoke_task_edit_service(service, edit)
     except InlineEditError as exc:
         body = {
             "error": exc.message,
@@ -460,7 +568,7 @@ def submit_task_edit() -> ResponseReturnValue:
             "retryable": False,
         }), 502
 
-    return jsonify(result), 200
+    return jsonify(_task_edit_success_payload(edit, result)), 200
 
 
 # ================= EDIT FUNNEL ANALYTICS =================
