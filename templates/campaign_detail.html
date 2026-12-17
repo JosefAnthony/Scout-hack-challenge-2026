@@ -167,7 +167,7 @@ function renderTask(task) {
         ${referenceMessage}
         <p class="task-detail"><span class="label">What to do: </span><strong>${escapeHtml(task.action)}</strong></p>
         ${hint}
-        <p class="task-open"><a href="${escapeHtml(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+        <p class="task-open"><a href="${escapeHtml(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a> · <a href="/help/inline-editing">Editing help</a></p>
     </li>`;
 }
 

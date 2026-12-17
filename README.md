@@ -1,4 +1,4 @@
-﻿# Scout
+# Scout
 
 Scout helps editors find missing Wikidata information and turn it into small editing tasks.
 
@@ -7,6 +7,8 @@ Scout helps editors find missing Wikidata information and turn it into small edi
 For instructions on using Scout—including the country, topic, and missing-property
 filters, task cards, pagination, and the Wikidata editing workflow—see the
 [Scout User Guide](https://meta.wikimedia.org/wiki/Scout:_A_User_Guide_to_Finding_and_Completing_Wikidata_Tasks).
+
+For editing instructions and current inline-editing limitations, see the [Inline Editing and Wikidata Help](docs/inline-editing.md).
 
 ## Quick start
 

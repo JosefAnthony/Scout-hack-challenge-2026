@@ -439,7 +439,7 @@ function renderTasks() {
                 ? `<p class="task-message">${esc(task.message)}</p>` : ""}
             <p class="task-detail"><span class="label">What to do: </span><strong>${esc(task.action)}</strong></p>
             ${task.hint ? `<p class="task-hint"><span class="label">Where to look: </span>${esc(task.hint)}</p>` : ""}
-            <p class="task-open"><a href="${esc(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a></p>
+            <p class="task-open"><a href="${esc(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${esc(task.qid)}" target="_blank" rel="noopener">Open in Wikidata ↗</a> · <a href="/help/inline-editing">Editing help</a></p>
         `;
 
         list.appendChild(li);

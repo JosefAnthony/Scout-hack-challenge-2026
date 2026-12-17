@@ -149,6 +149,10 @@ def campaigns():
     return render_template("campaigns.html")
 
 
+@app.route("/help/inline-editing")
+def inline_editing_help():
+    return render_template("inline_editing_help.html")
+
 def _require_campaign_maintainer():
     user = session.get("user")
     if not user:

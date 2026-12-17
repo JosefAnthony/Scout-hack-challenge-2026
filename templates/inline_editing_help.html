@@ -1,0 +1,92 @@
+﻿<!DOCTYPE html>
+<html lang="{{ ui_language.code }}" dir="{{ ui_language.dir }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Learn how to complete Scout tasks using Wikidata, including sources, references, and edit conflicts.">
+    <title>Inline Editing and Wikidata Help - Scout</title>
+    <link rel="stylesheet" href="/static/style.css?v=13">
+</head>
+<body>
+<header class="site-header"><div class="inner">
+    <a class="brand" href="/">Scout</a>
+    <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
+        <a href="/">{{ t('scout-nav-finder') }}</a>
+        <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+        {% if is_campaign_maintainer %}
+        <a href="/campaigns/manage">{{ t('scout-nav-manage-campaigns') }}</a>
+        {% endif %}
+        {% include "_account.html" %}
+        {% include "_language_selector.html" %}
+    </nav>
+</div></header>
+
+<main>
+    <div class="page-intro page-intro--left">
+        <p class="eyebrow">Editing help</p>
+        <h1>How to edit Scout tasks</h1>
+        <p>Learn how to review a task, make the change on Wikidata, and handle sources or edits made by other contributors.</p>
+    </div>
+
+    <section>
+        <h2>Does Scout have an inline editor?</h2>
+        <p>Scout currently does not provide an inline editor. You cannot change or save Wikidata statements directly inside Scout.</p>
+        <p>To complete a task, select <strong>Open in Wikidata</strong> on its task card. This opens the corresponding Wikidata item, where you can review and make the change yourself.</p>
+    </section>
+
+    <section>
+        <h2>How to complete a task</h2>
+        <ol>
+            <li>Find a task on the results page or a campaign detail page.</li>
+            <li>Read its description, suggested action, and source hints.</li>
+            <li>Select <strong>Open in Wikidata</strong>.</li>
+            <li>Review the item's existing statements and check whether the information is already present.</li>
+            <li>Make the appropriate change on Wikidata.</li>
+            <li>Add a reliable source or reference where required.</li>
+            <li>Review and save your edit on Wikidata.</li>
+        </ol>
+        <p>Do not add duplicate statements or information that cannot be supported by reliable evidence.</p>
+    </section>
+
+    <section>
+        <h2>Inline editing and Open in Wikidata</h2>
+        <p><strong>Inline editing:</strong> This would allow contributors to change Wikidata information inside Scout. It is not currently implemented.</p>
+        <p><strong>Open in Wikidata:</strong> This is the available editing workflow. It takes you to Wikidata to review, change, reference, and save the item yourself.</p>
+    </section>
+
+    <section>
+        <h2>Supported task types</h2>
+        <ul>
+            <li><strong>Missing date of birth (P569):</strong> Add a verifiable date of birth.</li>
+            <li><strong>Missing genre (P136):</strong> Add a sourced genre. This task applies to musicians.</li>
+            <li><strong>Missing description:</strong> Add a concise, verifiable description in the selected language.</li>
+            <li><strong>Missing reference (P27):</strong> Add a reference to an existing citizenship statement that has no reference. Do not create a new citizenship statement for this task.</li>
+            <li><strong>Missing official website (P856):</strong> Add the subject's verified official website.</li>
+        </ul>
+    </section>
+
+    <section>
+        <h2>Sources and references</h2>
+        <p>Use reliable sources that directly support the information being added. Depending on the task, these may include official websites, published biographies, album liner notes, and reputable music journalism.</p>
+        <p>Add references to statements through Wikidata's editing interface. For a missing-reference task, attach the source to the existing citizenship statement.</p>
+        <p>A description is language-specific text, not a Wikidata statement, so make sure it is accurate in the selected language.</p>
+    </section>
+
+    <section>
+        <h2>Edit conflicts and tasks already fixed</h2>
+        <p>Scout does not automatically merge Wikidata edits or provide inline conflict resolution.</p>
+        <p>If Wikidata reports a conflict when saving:</p>
+        <ol>
+            <li>Reload the item on Wikidata.</li>
+            <li>Review the latest statements and references.</li>
+            <li>Check whether another contributor has already made the change.</li>
+            <li>If the task is already fixed, do not repeat the edit.</li>
+            <li>If the information is still missing, apply your change to the latest version.</li>
+        </ol>
+        <p>Refresh Scout to check whether a task that another contributor fixed is still listed.</p>
+    </section>
+
+    <p class="contribution-back"><a href="/">Back to Scout tasks</a></p>
+</main>
+</body>
+</html>
