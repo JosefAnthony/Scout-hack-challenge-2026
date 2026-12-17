@@ -197,17 +197,133 @@
         };
     }
 
+    // Birth dates before this year are treated as implausible for Scout tasks.
+    const MIN_BIRTH_YEAR = 1000;
+    const BIRTHDATE_PRECISIONS = [
+        { value: "day", label: "Day (YYYY-MM-DD)", pattern: /^(\d{4})-(\d{2})-(\d{2})$/, format: "YYYY-MM-DD" },
+        { value: "month", label: "Month (YYYY-MM)", pattern: /^(\d{4})-(\d{2})$/, format: "YYYY-MM" },
+        { value: "year", label: "Year (YYYY)", pattern: /^(\d{4})$/, format: "YYYY" }
+    ];
+
+    function validateBirthdate(value, precisionValue, today = new Date()) {
+        const errors = {};
+        const text = String(value ?? "").trim();
+        const precisionText = String(precisionValue ?? "").trim();
+        const precision = BIRTHDATE_PRECISIONS.find(
+            item => item.value === precisionText
+        );
+        if (!precision) {
+            errors.birthdatePrecision = "Select day, month, or year precision.";
+        }
+        if (!text) {
+            errors.birthdate = "Enter a date of birth.";
+        }
+        if (!precision || !text) return { valid: false, errors };
+
+        const match = precision.pattern.exec(text);
+        if (!match) {
+            errors.birthdate = (
+                `Enter the date as ${precision.format} for ` +
+                `${precision.value} precision.`
+            );
+            return { valid: false, errors };
+        }
+        const year = Number(match[1]);
+        const month = match[2] ? Number(match[2]) : 1;
+        const day = match[3] ? Number(match[3]) : 1;
+        // setUTCFullYear keeps years 0-99 literal (Date.UTC maps them to 19xx).
+        const date = new Date(0);
+        date.setUTCFullYear(year, month - 1, day);
+        if (
+            month < 1 || month > 12 ||
+            date.getUTCFullYear() !== year ||
+            date.getUTCMonth() !== month - 1 ||
+            date.getUTCDate() !== day
+        ) {
+            errors.birthdate = "Enter a real calendar date.";
+            return { valid: false, errors };
+        }
+        if (year < MIN_BIRTH_YEAR) {
+            errors.birthdate = (
+                `Date of birth must be in the year ${MIN_BIRTH_YEAR} or later.`
+            );
+            return { valid: false, errors };
+        }
+        const nowYear = today.getFullYear();
+        const nowMonth = today.getMonth() + 1;
+        const nowDay = today.getDate();
+        const inFuture = (
+            year > nowYear ||
+            (precision.value !== "year" && year === nowYear && month > nowMonth) ||
+            (precision.value === "day" && year === nowYear &&
+                month === nowMonth && day > nowDay)
+        );
+        if (inFuture) {
+            errors.birthdate = "Date of birth cannot be in the future.";
+            return { valid: false, errors };
+        }
+        return { valid: true, errors };
+    }
+
     function registerDefaultTaskTypeEditors() {
         const definitions = {
             missing_birthdate: {
                 label: "Date of birth",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors which birth date to add and that it " +
-                        "needs a reliable source."
-                    )
+                    fields: [
+                        {
+                            name: "birthdatePrecision",
+                            label: "Date precision",
+                            type: "select",
+                            required: true,
+                            options: [
+                                { value: "", label: "Select precision" },
+                                ...BIRTHDATE_PRECISIONS.map(precision => ({
+                                    value: precision.value,
+                                    label: precision.label
+                                }))
+                            ],
+                            help: (
+                                "Choose how precise the known birth date is."
+                            ),
+                            requiredMessage: (
+                                "Select day, month, or year precision."
+                            )
+                        },
+                        {
+                            name: "birthdate",
+                            label: "Date of birth",
+                            type: "text",
+                            required: true,
+                            help: (
+                                "Use YYYY-MM-DD for day, YYYY-MM for month, " +
+                                "or YYYY for year precision."
+                            ),
+                            requiredMessage: "Enter a date of birth."
+                        },
+                        ...createCommonTaskFields(
+                            "Tell editors which birth date to add and that it " +
+                            "needs a reliable source."
+                        )
+                    ]
                 },
-                buildPayload: createTaskPayloadBuilder("missing_birthdate"),
+                validateValues: values => {
+                    const result = validateBirthdate(
+                        values.birthdate,
+                        values.birthdatePrecision
+                    );
+                    return result.errors;
+                },
+                buildPayload: function buildBirthdatePayload(task, values) {
+                    const basePayload = createTaskPayloadBuilder(
+                        "missing_birthdate"
+                    )(task, values);
+                    return {
+                        ...basePayload,
+                        birthdate: values.birthdate || null,
+                        birthdatePrecision: values.birthdatePrecision || null
+                    };
+                },
                 successMessage: task => (
                     `Date of birth task guidance saved for ${task.qid}.`
                 )
@@ -750,6 +866,22 @@
                 messages.push(message);
             }
         });
+        const registration = getTaskTypeEditor(
+            (task && task.taskType) || editor.dataset.taskType || ""
+        );
+        if (registration && typeof registration.validateValues === "function") {
+            const invalidFields = new Set(
+                Array.from(
+                    editor.querySelectorAll("[data-task-editor-field].is-invalid")
+                ).map(node => node.getAttribute("data-task-editor-field"))
+            );
+            const errors = registration.validateValues(readEditorValues(form)) || {};
+            Object.keys(errors).forEach(name => {
+                if (!errors[name] || invalidFields.has(name)) return;
+                setFieldValidationError(editor, { name }, errors[name]);
+                messages.push(errors[name]);
+            });
+        }
         if (!messages.length) return true;
         const summary = editor.querySelector("[data-task-editor-validation]");
         if (summary) {
@@ -1386,6 +1518,8 @@
 
     global.ScoutTaskEditor = {
         escapeHtml,
+        validateBirthdate,
+        MIN_BIRTH_YEAR,
         TASK_TYPE_EDITORS: TASK_TYPE_EDITOR_REGISTRY,
         taskTypeRegistry: TASK_TYPE_EDITOR_REGISTRY,
         getTaskTypeEditor,
