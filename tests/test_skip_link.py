@@ -21,7 +21,7 @@ def test_index_template_contains_focusable_skip_link_target():
 
     assert '<a class="skip-link" href="#main-content">Skip to content</a>' in template
     assert '<main id="main-content" tabindex="-1">' in template
-    assert "style.css?v=16" in template
+    assert "style.css?v=23" in template
 
 
 def test_skip_link_is_visible_when_focused():
