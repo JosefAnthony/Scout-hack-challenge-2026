@@ -8,6 +8,7 @@ from typing import Any, Optional
 from flask import session
 
 from services.feature_flags import inline_editing_enabled, read_only_mode
+from services.url_validation import InvalidUrlError, validate_official_website_url
 
 CSRF_SESSION_KEY = "inline_edit_csrf"
 QID_PATTERN = re.compile(r"^Q\d{1,19}$")
@@ -60,6 +61,14 @@ def validate_inline_edit_request(payload: Any) -> dict[str, Any]:
         changes = {}
     if not isinstance(changes, Mapping):
         raise ValueError("Invalid edit changes.")
+
+    # Validate URL for task types that expect a website URL
+    if task_type == "missing_official_website":
+        try:
+            validate_official_website_url(changes)
+        except InvalidUrlError as exc:
+            raise ValueError(str(exc))
+
     return {
         "qid": qid.strip(),
         "taskType": task_type.strip(),
