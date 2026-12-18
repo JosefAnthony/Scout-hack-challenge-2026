@@ -7,8 +7,8 @@ from services.cache_service import (
     get_task_ids,
     link_combo_tasks,
     make_search_key,
-    save_tasks,
-))
+      save_tasks,
+)
 from services.visit_service import get_visit_map
 from utils.fetcher import FetchError
 
