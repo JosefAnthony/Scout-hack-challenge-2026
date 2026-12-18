@@ -83,7 +83,7 @@ genre value:
   "label": "Example Musician",
   "action": "Add the genre and cite a reliable source",
   "hint": "Check album liner notes or music journalism.",
-  "genre": "Afrobeats"
+  "genre": "Q1234"
 }
 ```
 
@@ -98,6 +98,18 @@ Requirements:
 - When a backend edit submission endpoint is added, it must validate the
   payload against this single-value contract before persisting or forwarding
   the edit.
+
+## Server-side entity validation
+
+`POST /api/tasks/edits` requires an existing item ID in `changes.genre`, and in
+`changes.placeOfBirth` for `missing_place_of_birth`. Genre names are rejected.
+
+| Result | Status | `code` |
+| --- | --- | --- |
+| Empty, malformed or nonexistent ID | 422, with `field` | `entity_required`, `entity_invalid_id`, `entity_not_found` |
+| Wikidata could not be checked | 503, `retryable: true` | `entity_lookup_unavailable` |
+
+The check confirms that the item exists, not that it is a genre or a place.
 
 ## Related implementation tasks
 
