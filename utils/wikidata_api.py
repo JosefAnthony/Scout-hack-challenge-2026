@@ -29,8 +29,13 @@ def get_api_url():
 class WikidataApiError(Exception):
     """Raised when the Wikidata API could not be queried successfully."""
 
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code  # The API's own error code, when it sent one.
 
-def get_entities(qids, props="claims|descriptions|labels", languages="en"):
+
+def get_entities(qids, props="claims|descriptions|labels", languages="en",
+                 attempts=3, timeout=20):
     """Return a dict of qid -> entity for the requested items.
 
     Missing or deleted items are omitted. Callers should treat a missing entry
@@ -41,12 +46,12 @@ def get_entities(qids, props="claims|descriptions|labels", languages="en"):
 
     for start in range(0, len(unique_qids), MAX_IDS_PER_BATCH):
         batch = unique_qids[start:start + MAX_IDS_PER_BATCH]
-        entities.update(_fetch_batch(batch, props, languages))
+        entities.update(_fetch_batch(batch, props, languages, attempts, timeout))
 
     return entities
 
 
-def _fetch_batch(qids, props, languages):
+def _fetch_batch(qids, props, languages, attempts, timeout):
 
     params = {
         "action": "wbgetentities",
@@ -56,18 +61,23 @@ def _fetch_batch(qids, props, languages):
         "format": "json",
     }
 
-    for attempt in range(3):
+    for attempt in range(attempts):
 
         try:
             response = requests.get(
-                get_api_url(), params=params, headers=HEADERS, timeout=20
+                get_api_url(), params=params, headers=HEADERS, timeout=timeout
             )
 
             if response.status_code == 200:
                 try:
                     data = response.json()
-                    raw = data.get("entities", {})
-                except (ValueError, AttributeError, TypeError) as e:
+                    # API errors arrive with status 200 and no entities; they
+                    # must not look like a list of missing items.
+                    if "error" in data:
+                        code = data["error"].get("code")
+                        raise WikidataApiError(f"Wikidata API error: {code}", code)
+                    raw = data["entities"]
+                except (ValueError, KeyError, AttributeError, TypeError) as e:
                     raise WikidataApiError(f"Malformed Wikidata API response: {e}")
 
                 return {
@@ -82,7 +92,8 @@ def _fetch_batch(qids, props, languages):
                     "Wikidata API %s — retrying in %ss (attempt %s/3)",
                     response.status_code, wait, attempt + 1
                 )
-                time.sleep(wait)
+                if attempt + 1 < attempts:
+                    time.sleep(wait)
                 continue
 
             raise WikidataApiError(
@@ -96,6 +107,7 @@ def _fetch_batch(qids, props, languages):
                 "Wikidata API request failed: %s — retrying in %ss (attempt %s/3)",
                 e, wait, attempt + 1
             )
-            time.sleep(wait)
+            if attempt + 1 < attempts:
+                time.sleep(wait)
 
-    raise WikidataApiError("Wikidata API unavailable after 3 attempts")
+    raise WikidataApiError(f"Wikidata API unavailable after {attempts} attempt(s)")

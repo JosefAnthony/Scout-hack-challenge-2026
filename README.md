@@ -18,7 +18,7 @@ python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt -r requirements-dev.txt
 python -m database.init_db
-python app.py
+
 ```
 
 ### macOS/Linux

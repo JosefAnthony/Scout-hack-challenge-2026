@@ -218,17 +218,16 @@
                     fields: [
                         {
                             name: "genre",
-                            label: "Genre value",
+                            label: "Genre item ID",
                             type: "text",
                             required: true,
                             multiple: false,
                             help: (
-                                "Enter one genre per save (for example, " +
-                                "Afrobeats or a genre item ID such as " +
-                                "Q1234). Add additional genres in separate " +
+                                "Enter the Wikidata item ID of one genre, such " +
+                                "as Q1234. Add additional genres in separate " +
                                 "submissions."
                             ),
-                            requiredMessage: "Enter one genre value."
+                            requiredMessage: "Enter one genre item ID."
                         },
                         ...createCommonTaskFields(
                             "Tell editors which genre to add and where to " +
@@ -349,14 +348,25 @@
             missing_place_of_birth: {
                 label: "Place of birth",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors which place of birth to add and that " +
-                        "it needs a reliable source."
-                    )
+                    fields: [
+                        {
+                            name: "placeOfBirth",
+                            label: "Place of birth item ID",
+                            type: "text",
+                            required: true,
+                            help: "Enter the Wikidata item ID of the place, such as Q1234.",
+                            requiredMessage: "Enter a place of birth item ID."
+                        },
+                        ...createCommonTaskFields(
+                            "Tell editors which place of birth to add and that " +
+                            "it needs a reliable source."
+                        )
+                    ]
                 },
-                buildPayload: createTaskPayloadBuilder(
-                    "missing_place_of_birth"
-                ),
+                buildPayload: (task, values) => ({
+                    ...createTaskPayloadBuilder("missing_place_of_birth")(task, values),
+                    placeOfBirth: String(values.placeOfBirth || "").trim() || null
+                }),
                 successMessage: task => (
                     `Place of birth task guidance saved for ${task.qid}.`
                 )

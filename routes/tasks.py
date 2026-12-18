@@ -6,6 +6,11 @@ from typing import Any, Mapping, Optional
 from flask import Blueprint, Response, jsonify, request, session
 from flask.typing import ResponseReturnValue
 
+from services.entity_validation import (
+    EntityFieldError,
+    EntityLookupUnavailable,
+    validate_edit_entities,
+)
 from services.campaign_analytics import record_campaign_task_open
 from services.campaigns import (
     filter_campaigns,
@@ -570,6 +575,22 @@ def submit_task_edit() -> ResponseReturnValue:
         edit = validate_inline_edit_request(payload)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+
+    try:
+        edit = validate_edit_entities(edit)
+    except EntityFieldError as exc:
+        return jsonify({
+            "error": str(exc), "code": exc.code,
+            "field": exc.field, "retryable": False,
+        }), 422
+    except EntityLookupUnavailable:
+        logger.warning("Could not verify an entity for an inline edit", exc_info=True)
+        response = jsonify({
+            "error": "Could not check the item on Wikidata. Please try again.",
+            "code": "entity_lookup_unavailable", "retryable": True,
+        })
+        response.headers["Retry-After"] = "10"
+        return response, 503
 
     return jsonify({
         "status": "saved",
