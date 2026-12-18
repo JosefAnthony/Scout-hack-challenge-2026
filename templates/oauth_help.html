@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/static/style.css?v=13">
 </head>
 <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="site-header"><div class="inner">
     <a class="brand" href="/">Scout</a>
     <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
@@ -20,7 +21,8 @@
         {% include "_language_selector.html" %}
     </nav>
 </div></header>
-<main>
+
+<main id="main-content" tabindex="-1" >
     <div class="page-intro page-intro--left">
         <p class="eyebrow">Account and privacy</p>
         <h1>Why does Scout request Wikimedia login?</h1>
@@ -47,7 +49,7 @@
         <p>When signed in, Scout records Wikidata task items that you open so it can show relevant activity on your contributions page.</p>
         <p>Scout reads contribution information from Wikidata’s public API and does not make edits for you.</p>
     </section>
-    <p class="contribution-back"><a href="/">← Back to Scout</a></p>
+ <p class="contribution-back"><a href="/"><span aria-hidden="true">←</span> Back to Scout</a></p>
 </main>
 <footer class="site-footer"><div class="inner">
     {% set wdqs_link %}<a href="https://query.wikidata.org">{{ t('scout-footer-wdqs') }}</a>{% endset %}

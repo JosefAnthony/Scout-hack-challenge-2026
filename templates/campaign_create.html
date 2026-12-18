@@ -9,6 +9,7 @@
     <script src="/static/campaign-task-preview.js?v=1" defer></script>
 </head>
 <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="site-header"><div class="inner">
     <a class="brand" href="/">Scout</a>
     <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
@@ -21,7 +22,7 @@
         {% include "_language_selector.html" %}
     </nav>
 </div></header>
-<main>
+<main id="main-content" tabindex="-1">
     <div class="page-intro page-intro--left">
         <p class="eyebrow">Maintainer tools</p>
         <h1>Create campaign</h1>

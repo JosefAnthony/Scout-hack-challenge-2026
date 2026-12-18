@@ -14,7 +14,9 @@
                 {%- endif -%}
             </span>
         </span>
+        <span class="sr-only">, {{ t('scout-account-user-page') }}</span>
     </a>
+    
     <a class="account-link"
        href="{{ url_for('contributions.contributions') }}"
        {% if request.endpoint == 'contributions.contributions' %}aria-current="page"{% endif %}>{{ t('scout-account-contributions') }}</a>
