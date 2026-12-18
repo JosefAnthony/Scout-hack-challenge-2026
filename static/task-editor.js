@@ -517,7 +517,7 @@ function urlFieldProblem(value) {
         });
     }
     
-    function renderFormField(field, editorAttrId) {
+ function renderFormField(field, editorAttrId) {
         const fieldId = `${editorAttrId}-${field.name}`;
         const helpId = field.help ? `${fieldId}-help` : "";
         const errorId = `${fieldId}-error`;
@@ -540,6 +540,14 @@ function urlFieldProblem(value) {
             : "";
         if (field.type === "language") {
             return renderLanguageField(
+                field,
+                fieldId,
+                classes,
+                prerequisiteAttrs
+            );
+        }
+        if (field.type === "url") {
+            return renderUrlField(
                 field,
                 fieldId,
                 classes,
@@ -600,7 +608,7 @@ function urlFieldProblem(value) {
                 ${help}
                 <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
             </div>`;
-    }
+        }
 
     function renderFormScaffold(task, editorAttrId) {
         const registration = getTaskTypeEditor(task && task.taskType);
