@@ -293,7 +293,6 @@ def get_task_ids(tasks):
 
 
 def link_combo_tasks(combo_key, task_ids, discovered_at=None):
-        limit = max(1, min(int(limit), MAX_CACHE_PAGE_SIZE))
     """Make canonical tasks reachable from a filter combo."""
     if not task_ids:
         return
@@ -308,9 +307,10 @@ def link_combo_tasks(combo_key, task_ids, discovered_at=None):
     conn.commit()
     conn.close()
 
-
 def get_pool_page(combo_key, cursor=None, limit=20):
     """Keyset page from the pool, newest discoveries first (no SQL OFFSET)."""
+    limit = max(1, min(int(limit), MAX_CACHE_PAGE_SIZE))   
+ """Keyset page from the pool, newest discoveries first (no SQL OFFSET)."""
     ensure_schema()
 
     params = [combo_key]
