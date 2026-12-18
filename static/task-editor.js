@@ -823,17 +823,44 @@ function urlFieldProblem(value) {
         });
         const messages = [];
         fields.forEach(field => {
-            if (!field.required) return;
             const control = form.elements[field.name];
             if (!control) return;
-            if (!String(control.value || "").trim()) {
+            const value = String(control.value || "").trim();
+            if (field.required && !value) {
                 const message = (
                     field.requiredMessage || `${field.label} is required.`
                 );
                 setFieldValidationError(editor, field, message);
                 messages.push(message);
+                return;
+            }
+            if (field.type === "url" && value) {
+                const problem = urlFieldProblem(value);
+                if (problem) {
+                    setFieldValidationError(editor, field, problem);
+                    messages.push(problem);
+                }
             }
         });
+        if (!messages.length) return true;
+        const summary = editor.querySelector("[data-task-editor-validation]");
+        if (summary) {
+            summary.replaceChildren();
+            const intro = document.createElement("p");
+            intro.textContent = "Please fix the following before saving:";
+            summary.appendChild(intro);
+            const list = document.createElement("ul");
+            messages.forEach(message => {
+                const item = document.createElement("li");
+                item.textContent = message;
+                list.appendChild(item);
+            });
+            summary.appendChild(list);
+            summary.hidden = false;
+            summary.focus({ preventScroll: true });
+        }
+        return false;
+        }    });
         if (!messages.length) return true;
         const summary = editor.querySelector("[data-task-editor-validation]");
         if (summary) {
