@@ -440,7 +440,83 @@
                 ${help}
             </div>`;
     }
+function urlFieldProblem(value) {
+        const text = String(value ?? "").trim();
+        if (!text) return "";
+        if (/\s/.test(text)) {
+            return "The web address cannot contain spaces.";
+        }
+        let parsed;
+        try {
+            parsed = new URL(text);
+        } catch (error) {
+            return (
+                "Enter a full web address, for example " +
+                "https://example.org."
+            );
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return "The web address must start with http:// or https://.";
+        }
+        if (!parsed.hostname || parsed.hostname.indexOf(".") === -1) {
+            return (
+                "Enter a full web address, for example " +
+                "https://example.org."
+            );
+        }
+        return "";
+    }
 
+    function renderUrlField(field, fieldId, classes, prerequisiteAttrs) {
+        const helpId = `${fieldId}-help`;
+        const warningsId = `${fieldId}-warnings`;
+        const errorId = `${fieldId}-error`;
+        const describedBy = [
+            field.help ? helpId : "",
+            warningsId,
+            errorId
+        ].filter(Boolean).join(" ");
+        const required = Boolean(field.required);
+        const requiredMarkup = required
+            ? ' <span class="task-editor-required" aria-hidden="true">*</span>' +
+              '<span class="sr-only"> (required)</span>'
+            : "";
+        const requiredAttrs = required
+            ? ' required aria-required="true"'
+            : "";
+        const help = field.help
+            ? `<p class="task-editor-field-help" id="${helpId}">` +
+              `${escapeHtml(field.help)}</p>`
+            : "";
+        const warnings = global.ScoutWebsiteWarnings
+            ? global.ScoutWebsiteWarnings.markup(warningsId)
+            : "";
+        return `
+            <div class="${classes.join(" ")} task-editor-url-field" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
+                <input id="${fieldId}" name="${escapeHtml(field.name)}" type="text" inputmode="url" autocomplete="off" placeholder="https://" value="${escapeHtml(field.value)}"${requiredAttrs} aria-describedby="${describedBy}">
+                ${help}
+                ${warnings}
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
+    }
+
+    function updateWebsiteWarnings(control) {
+        const api = global.ScoutWebsiteWarnings;
+        if (!api || !control || !control.closest) return;
+        if (control.tagName !== "INPUT") return;
+        const wrapper = control.closest(".task-editor-url-field");
+        if (!wrapper) return;
+        const target = wrapper.querySelector("[data-task-editor-warnings]");
+        api.render(target, api.check(control.value).warnings);
+    }
+
+    if (typeof document !== "undefined") {
+        document.addEventListener("input", function (event) {
+            updateWebsiteWarnings(event.target);
+        });
+    }
+    
     function renderFormField(field, editorAttrId) {
         const fieldId = `${editorAttrId}-${field.name}`;
         const helpId = field.help ? `${fieldId}-help` : "";
