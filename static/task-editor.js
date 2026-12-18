@@ -331,21 +331,49 @@
                     `Reference task guidance saved for ${task.qid}.`
                 )
             },
-            missing_official_website: {
+           missing_official_website: {
                 label: "Official website",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors what counts as an official website " +
-                        "and how to verify it."
-                    )
+                    fields: [
+                        {
+                            name: "website",
+                            label: "Official website address",
+                            type: "url",
+                            required: true,
+                            help: (
+                                "Enter the full address of the subject's " +
+                                "own website, starting with https://. " +
+                                "Warnings are advice only and will not " +
+                                "stop you from saving."
+                            ),
+                            requiredMessage: (
+                                "Enter the official website address."
+                            )
+                        },
+                        ...createCommonTaskFields(
+                            "Tell editors what counts as an official " +
+                            "website and how to verify it."
+                        )
+                    ]
                 },
-                buildPayload: createTaskPayloadBuilder(
-                    "missing_official_website"
-                ),
+                buildPayload: function buildWebsitePayload(task, values) {
+                    const basePayload = createTaskPayloadBuilder(
+                        "missing_official_website"
+                    )(task, values);
+                    const website = (
+                        typeof values.website === "string"
+                            ? values.website.trim()
+                            : ""
+                    );
+                    return {
+                        ...basePayload,
+                        website: website || null
+                    };
+                },
                 successMessage: task => (
                     `Official website task guidance saved for ${task.qid}.`
                 )
-            },
+            }, 
             missing_place_of_birth: {
                 label: "Place of birth",
                 form: {
@@ -440,8 +468,84 @@
                 ${help}
             </div>`;
     }
+function urlFieldProblem(value) {
+        const text = String(value ?? "").trim();
+        if (!text) return "";
+        if (/\s/.test(text)) {
+            return "The web address cannot contain spaces.";
+        }
+        let parsed;
+        try {
+            parsed = new URL(text);
+        } catch (error) {
+            return (
+                "Enter a full web address, for example " +
+                "https://example.org."
+            );
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return "The web address must start with http:// or https://.";
+        }
+        if (!parsed.hostname || parsed.hostname.indexOf(".") === -1) {
+            return (
+                "Enter a full web address, for example " +
+                "https://example.org."
+            );
+        }
+        return "";
+    }
 
-    function renderFormField(field, editorAttrId) {
+    function renderUrlField(field, fieldId, classes, prerequisiteAttrs) {
+        const helpId = `${fieldId}-help`;
+        const warningsId = `${fieldId}-warnings`;
+        const errorId = `${fieldId}-error`;
+        const describedBy = [
+            field.help ? helpId : "",
+            warningsId,
+            errorId
+        ].filter(Boolean).join(" ");
+        const required = Boolean(field.required);
+        const requiredMarkup = required
+            ? ' <span class="task-editor-required" aria-hidden="true">*</span>' +
+              '<span class="sr-only"> (required)</span>'
+            : "";
+        const requiredAttrs = required
+            ? ' required aria-required="true"'
+            : "";
+        const help = field.help
+            ? `<p class="task-editor-field-help" id="${helpId}">` +
+              `${escapeHtml(field.help)}</p>`
+            : "";
+        const warnings = global.ScoutWebsiteWarnings
+            ? global.ScoutWebsiteWarnings.markup(warningsId)
+            : "";
+        return `
+            <div class="${classes.join(" ")} task-editor-url-field" data-task-editor-field="${escapeHtml(field.name)}"${prerequisiteAttrs}>
+                <label for="${fieldId}">${escapeHtml(field.label)}${requiredMarkup}</label>
+                <input id="${fieldId}" name="${escapeHtml(field.name)}" type="text" inputmode="url" autocomplete="off" placeholder="https://" value="${escapeHtml(field.value)}"${requiredAttrs} aria-describedby="${describedBy}">
+                ${help}
+                ${warnings}
+                <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
+            </div>`;
+    }
+
+    function updateWebsiteWarnings(control) {
+        const api = global.ScoutWebsiteWarnings;
+        if (!api || !control || !control.closest) return;
+        if (control.tagName !== "INPUT") return;
+        const wrapper = control.closest(".task-editor-url-field");
+        if (!wrapper) return;
+        const target = wrapper.querySelector("[data-task-editor-warnings]");
+        api.render(target, api.check(control.value).warnings);
+    }
+
+    if (typeof document !== "undefined") {
+        document.addEventListener("input", function (event) {
+            updateWebsiteWarnings(event.target);
+        });
+    }
+    
+ function renderFormField(field, editorAttrId) {
         const fieldId = `${editorAttrId}-${field.name}`;
         const helpId = field.help ? `${fieldId}-help` : "";
         const errorId = `${fieldId}-error`;
@@ -464,6 +568,14 @@
             : "";
         if (field.type === "language") {
             return renderLanguageField(
+                field,
+                fieldId,
+                classes,
+                prerequisiteAttrs
+            );
+        }
+        if (field.type === "url") {
+            return renderUrlField(
                 field,
                 fieldId,
                 classes,
@@ -524,7 +636,7 @@
                 ${help}
                 <p class="task-editor-field-error" id="${errorId}" data-field-error="${escapeHtml(field.name)}" role="alert" hidden></p>
             </div>`;
-    }
+        }
 
     function renderFormScaffold(task, editorAttrId) {
         const registration = getTaskTypeEditor(task && task.taskType);
@@ -739,17 +851,44 @@
         });
         const messages = [];
         fields.forEach(field => {
-            if (!field.required) return;
             const control = form.elements[field.name];
             if (!control) return;
-            if (!String(control.value || "").trim()) {
+            const value = String(control.value || "").trim();
+            if (field.required && !value) {
                 const message = (
                     field.requiredMessage || `${field.label} is required.`
                 );
                 setFieldValidationError(editor, field, message);
                 messages.push(message);
+                return;
+            }
+            if (field.type === "url" && value) {
+                const problem = urlFieldProblem(value);
+                if (problem) {
+                    setFieldValidationError(editor, field, problem);
+                    messages.push(problem);
+                }
             }
         });
+        if (!messages.length) return true;
+        const summary = editor.querySelector("[data-task-editor-validation]");
+        if (summary) {
+            summary.replaceChildren();
+            const intro = document.createElement("p");
+            intro.textContent = "Please fix the following before saving:";
+            summary.appendChild(intro);
+            const list = document.createElement("ul");
+            messages.forEach(message => {
+                const item = document.createElement("li");
+                item.textContent = message;
+                list.appendChild(item);
+            });
+            summary.appendChild(list);
+            summary.hidden = false;
+            summary.focus({ preventScroll: true });
+        }
+        return false;
+        }    });
         if (!messages.length) return true;
         const summary = editor.querySelector("[data-task-editor-validation]");
         if (summary) {
