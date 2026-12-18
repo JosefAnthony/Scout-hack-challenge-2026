@@ -1,0 +1,155 @@
+(function (root, factory) {
+    "use strict";
+    const api = factory();
+    if (typeof module === "object" && module.exports) {
+        module.exports = api;
+    }
+    if (root) {
+        root.ScoutWebsiteWarnings = api;
+    }
+})(typeof window !== "undefined" ? window : null, function () {
+    "use strict";
+
+    // Advisory warnings for a website value. They never block saving:
+    // blocking validation stays in the form's own URL checks.
+    const CODES = Object.freeze({
+        HTTP: "insecure-http",
+        SHORTENER: "url-shortener",
+        SOCIAL: "social-media",
+        REFERENCE: "reference-site",
+        IP_ADDRESS: "ip-address"
+    });
+
+    const MESSAGES = Object.freeze({
+        "insecure-http": (
+            "This address uses plain http. Most official websites use " +
+            "https, so check whether an https version exists."
+        ),
+        "url-shortener": (
+            "This looks like a shortened link, which hides where it " +
+            "leads. Use the full address of the website instead."
+        ),
+        "social-media": (
+            "This is a social media or link-in-bio page. Wikidata has " +
+            "separate properties for most social media accounts, so it " +
+            "is usually not the best value for an official website."
+        ),
+        "reference-site": (
+            "This looks like a general reference or database page, not " +
+            "the subject's own website."
+        ),
+        "ip-address": (
+            "This address is a number, not a website name. Official " +
+            "websites normally use a domain name."
+        )
+    });
+
+    // Conservative lists: only well-known sites, so warnings stay reliable.
+    const SOCIAL_DOMAINS = [
+        "facebook.com", "fb.com", "instagram.com", "twitter.com", "x.com",
+        "tiktok.com", "linkedin.com", "youtube.com", "youtu.be",
+        "threads.net", "snapchat.com", "pinterest.com", "t.me", "linktr.ee"
+    ];
+    const REFERENCE_DOMAINS = [
+        "wikipedia.org", "wikidata.org", "wikimedia.org", "wikitree.com",
+        "imdb.com", "discogs.com", "musicbrainz.org", "allmusic.com",
+        "goodreads.com", "findagrave.com"
+    ];
+    const SHORTENER_DOMAINS = [
+        "bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd",
+        "buff.ly", "rebrand.ly"
+    ];
+
+    function matchesDomain(host, domains) {
+        return domains.some(
+            domain => host === domain || host.endsWith("." + domain)
+        );
+    }
+
+    function isIpAddress(host) {
+        return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith("[");
+    }
+
+    function warning(code) {
+        return { code: code, message: MESSAGES[code] };
+    }
+
+    // Returns { warnings: [{ code, message }] }. Values that are not full
+    // http(s) addresses return no warnings, because the form's blocking
+    // validation already reports those.
+    function check(value) {
+        const result = { warnings: [] };
+        if (typeof value !== "string") return result;
+        const text = value.trim();
+        if (!/^https?:\/\//i.test(text)) return result;
+        let parsed;
+        try {
+            parsed = new URL(text);
+        } catch (error) {
+            return result;
+        }
+        const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+        if (!host) return result;
+
+        if (parsed.protocol === "http:") {
+            result.warnings.push(warning(CODES.HTTP));
+        }
+        if (matchesDomain(host, SHORTENER_DOMAINS)) {
+            result.warnings.push(warning(CODES.SHORTENER));
+        }
+        if (matchesDomain(host, SOCIAL_DOMAINS)) {
+            result.warnings.push(warning(CODES.SOCIAL));
+        }
+        if (matchesDomain(host, REFERENCE_DOMAINS)) {
+            result.warnings.push(warning(CODES.REFERENCE));
+        }
+        if (isIpAddress(host)) {
+            result.warnings.push(warning(CODES.IP_ADDRESS));
+        }
+        return result;
+    }
+
+    // Container for the warnings. It is a polite live region, and the text
+    // starts with the word "Warning", so it does not rely on colour alone.
+    function markup(id) {
+        return (
+            `<div class="task-editor-warnings" id="${id}" ` +
+            `data-task-editor-warnings role="status" aria-live="polite" ` +
+            `hidden></div>`
+        );
+    }
+
+    // Fills (or clears) the container using text nodes only.
+    function render(target, warnings) {
+        if (!target) return;
+        while (target.firstChild) target.removeChild(target.firstChild);
+        if (!Array.isArray(warnings) || !warnings.length) {
+            target.hidden = true;
+            return;
+        }
+        const doc = target.ownerDocument;
+        const heading = doc.createElement("p");
+        heading.className = "task-editor-warning-heading";
+        heading.textContent = warnings.length === 1
+            ? "Warning (you can still save):"
+            : "Warnings (you can still save):";
+        const list = doc.createElement("ul");
+        warnings.forEach(item => {
+            const entry = doc.createElement("li");
+            entry.setAttribute("data-warning-code", item.code);
+            entry.textContent = item.message;
+            list.appendChild(entry);
+        });
+        target.appendChild(heading);
+        target.appendChild(list);
+        target.hidden = false;
+    }
+
+    return {
+        CODES: CODES,
+        MESSAGES: MESSAGES,
+        check: check,
+        markup: markup,
+        render: render
+    };
+});
