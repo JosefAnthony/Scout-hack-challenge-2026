@@ -74,12 +74,6 @@ def validate_request_limits():
 def handle_request_too_large(error):
     return jsonify(error="Request body is too large."), 400
 
-@app.before_request
-def validate_request_limits():
-    for key, value in request.args.items(multi=True):
-        if len(key) > MAX_QUERY_VALUE_LENGTH or len(value) > MAX_QUERY_VALUE_LENGTH:
-            return jsonify(error="Query parameter is too long."), 400
-
     if request.content_length and request.content_length > app.config["MAX_CONTENT_LENGTH"]:
         return 
         jsonify(error="Request body is too large."), 400
