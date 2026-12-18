@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 API_URL = "https://www.wikidata.org/w/api.php"
 MAX_IDS_PER_BATCH = 50
+MAX_ATTEMPTS = 3
+REQUEST_TIMEOUT = 20
 HEADERS = {
     "User-Agent": "WikidataTaskFinder/1.0 (https://www.wikidata.org)"
 }
@@ -30,7 +32,13 @@ class WikidataApiError(Exception):
     """Raised when the Wikidata API could not be queried successfully."""
 
 
-def get_entities(qids, props="claims|descriptions|labels", languages="en"):
+def get_entities(
+    qids,
+    props="claims|descriptions|labels",
+    languages="en",
+    attempts=MAX_ATTEMPTS,
+    timeout=REQUEST_TIMEOUT,
+):
     """Return a dict of qid -> entity for the requested items.
 
     Missing or deleted items are omitted. Callers should treat a missing entry
@@ -41,12 +49,15 @@ def get_entities(qids, props="claims|descriptions|labels", languages="en"):
 
     for start in range(0, len(unique_qids), MAX_IDS_PER_BATCH):
         batch = unique_qids[start:start + MAX_IDS_PER_BATCH]
-        entities.update(_fetch_batch(batch, props, languages))
+        entities.update(
+            _fetch_batch(batch, props, languages, attempts, timeout)
+        )
 
     return entities
 
 
-def _fetch_batch(qids, props, languages):
+def _fetch_batch(qids, props, languages, attempts=MAX_ATTEMPTS,
+                 timeout=REQUEST_TIMEOUT):
 
     params = {
         "action": "wbgetentities",
@@ -56,11 +67,11 @@ def _fetch_batch(qids, props, languages):
         "format": "json",
     }
 
-    for attempt in range(3):
+    for attempt in range(attempts):
 
         try:
             response = requests.get(
-                get_api_url(), params=params, headers=HEADERS, timeout=20
+                get_api_url(), params=params, headers=HEADERS, timeout=timeout
             )
 
             if response.status_code == 200:
@@ -82,7 +93,8 @@ def _fetch_batch(qids, props, languages):
                     "Wikidata API %s — retrying in %ss (attempt %s/3)",
                     response.status_code, wait, attempt + 1
                 )
-                time.sleep(wait)
+                if attempts > 1:
+                    time.sleep(wait)
                 continue
 
             raise WikidataApiError(
@@ -96,6 +108,9 @@ def _fetch_batch(qids, props, languages):
                 "Wikidata API request failed: %s — retrying in %ss (attempt %s/3)",
                 e, wait, attempt + 1
             )
-            time.sleep(wait)
+            if attempts > 1:
+                time.sleep(wait)
 
-    raise WikidataApiError("Wikidata API unavailable after 3 attempts")
+    raise WikidataApiError(
+        f"Wikidata API unavailable after {attempts} attempts"
+    )

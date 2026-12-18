@@ -193,6 +193,7 @@
 </footer>
 
 <script src="/static/edit-analytics.js"></script>
+<script>window.ScoutEditMessages = {{ edit_messages | tojson }};</script>
 <script src="/static/task-editor.js"></script>
 <script>
 const INLINE_EDITING_AVAILABLE = {{ inline_editing_available | tojson }};
@@ -1205,6 +1206,30 @@ function saveTaskEditor(form) {
     saveFinderSnapshot();
     performCloseEditor(trigger, editor, { source: "saved" });
 }
+
+// Another contributor already completed a task: drop it from the results.
+document.addEventListener("scout:task-resolved", function (event) {
+    const detail = event.detail || {};
+    const index = currentTasks.findIndex(item =>
+        item.qid === detail.qid && item.taskType === detail.taskType
+    );
+    if (index === -1) return;
+    currentTasks.splice(index, 1);
+    paging.total = Math.max(0, paging.total - 1);
+    if (currentTasks.length) {
+        renderTasks();
+    } else if (paging.nextCursor) {
+        fetchPageAtCursor(paging.nextCursor, true).catch(error => {
+            console.error("Failed to load the next task batch", error);
+        });
+    } else {
+        document.getElementById("taskList").innerHTML = "";
+        document.getElementById("emptyMessage").textContent = message("empty");
+        setState("empty");
+        hideResultsBar();
+        saveFinderSnapshot();
+    }
+});
 
 document.getElementById("taskList").addEventListener("input", function (event) {
     ScoutTaskEditor.clearFieldError(event.target);

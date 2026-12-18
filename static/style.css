@@ -1445,6 +1445,7 @@ button.campaign-action:disabled { cursor: wait; }
 }
 
 .results-bar h2 { margin: 0; }
+.results-bar[hidden] { display: none; }
 
 .task-count {
     color: var(--muted);
@@ -1605,6 +1606,24 @@ button.campaign-action:disabled { cursor: wait; }
     position: fixed;
     right: 18px;
     z-index: 90;
+}
+
+.task-editor-status.is-info {
+    background: var(--surface);
+    border-color: var(--border-strong);
+    color: var(--text);
+}
+
+.task-editor-status.is-error {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-dark);
+}
+
+.task-resolved-note {
+    color: var(--muted);
+    font-size: 14px;
+    margin: 8px 0 0;
 }
 
 .task-editor-status[hidden] { display: none; }

@@ -6,6 +6,7 @@ from typing import Any, Mapping, Optional
 from flask import Blueprint, Response, jsonify, request, session
 from flask.typing import ResponseReturnValue
 
+from services import edit_error_codes as codes
 from services.campaign_analytics import record_campaign_task_open
 from services.campaigns import (
     filter_campaigns,
@@ -28,6 +29,8 @@ from services.property_catalog import (
 )
 from services.sparql_builder import build_query
 from services.task_edit_service import (
+    EditRequestError,
+    edit_gap_already_resolved,
     inline_edit_write_error,
     validate_inline_edit_csrf_token,
     validate_inline_edit_request,
@@ -283,18 +286,23 @@ def list_topics() -> ResponseReturnValue:
 def get_task_entity(qid: str) -> ResponseReturnValue:
     """Fetch current Wikidata entity data needed by inline task editors."""
     if not re.fullmatch(r"Q\d{1,19}", qid):
-        return jsonify({"error": "Invalid Wikidata item ID."}), 400
+        return jsonify({
+            "error": "Invalid Wikidata item ID.",
+            "code": codes.INVALID_ITEM_ID,
+        }), 400
     try:
         entities = get_entities([qid])
     except WikidataApiError as exc:
         logger.warning("Could not load entity %s for task editor: %s", qid, exc)
         return jsonify({
-            "error": "Could not load current Wikidata data. Please try again."
+            "error": "Could not load current Wikidata data. Please try again.",
+            "code": codes.DATA_UNAVAILABLE,
         }), 502
     entity = entities.get(qid)
     if entity is None:
         return jsonify({
-            "error": "Wikidata data is unavailable for this item."
+            "error": "Wikidata data is unavailable for this item.",
+            "code": codes.ITEM_NOT_FOUND,
         }), 404
     response = jsonify({"qid": qid, "entity": entity})
     response.headers["Cache-Control"] = "private, no-store"
@@ -549,12 +557,15 @@ def submit_task_edit() -> ResponseReturnValue:
     """Validate and accept an inline task edit write request."""
     write_error = inline_edit_write_error()
     if write_error is not None:
-        status, message = write_error
-        return jsonify({"error": message}), status
+        status, code, message = write_error
+        return jsonify({"error": message, "code": code}), status
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        return jsonify({"error": "Invalid edit request."}), 400
+        return jsonify({
+            "error": "Invalid edit request.",
+            "code": codes.INVALID_REQUEST,
+        }), 400
 
     submitted_token = (
         request.headers.get("X-CSRF-Token")
@@ -564,12 +575,30 @@ def submit_task_edit() -> ResponseReturnValue:
         or ""
     )
     if not validate_inline_edit_csrf_token(submitted_token):
-        return jsonify({"error": "Invalid or missing CSRF token."}), 400
+        return jsonify({
+            "error": "Invalid or missing CSRF token.",
+            "code": codes.INVALID_CSRF,
+        }), 400
 
     try:
         edit = validate_inline_edit_request(payload)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+    except EditRequestError as exc:
+        return jsonify({"error": str(exc), "code": exc.code}), 400
+
+    if edit_gap_already_resolved(
+        edit["qid"], edit["taskType"], edit["changes"].get("language")
+    ):
+        # Not an error: another contributor got there first.
+        try:
+            mark_resolved([(edit["qid"], edit["taskType"])])
+        except Exception:
+            logger.exception("Could not mark an already-resolved task")
+        return jsonify({
+            "status": "already_resolved",
+            "code": codes.ALREADY_RESOLVED,
+            "qid": edit["qid"],
+            "taskType": edit["taskType"],
+        }), 200
 
     return jsonify({
         "status": "saved",
