@@ -9,8 +9,8 @@ from dataclasses import replace
 
 import pytest
 
-from routes import tasks as tasks_routes
 from services import property_catalog as catalog
+from services import task_search
 from services import validation_service as validation
 from services.property_catalog import (
     LABEL_LANGUAGES,
@@ -306,7 +306,7 @@ def test_finder_queries_and_validates_in_the_selected_language(client, monkeypat
         "Q1": entity({"en": "Singer"}),                 # missing in Hausa
         "Q2": entity({"en": "Singer", "ha": "Mawa╞Öi"}),  # found in Hausa
     })
-    monkeypatch.setattr(tasks_routes, "run_query", fake_run_query)
+    monkeypatch.setattr(task_search, "run_query", fake_run_query)
     monkeypatch.setattr(validation, "get_entities", api)
 
     body = client.get(FINDER + "&lang=ha").get_json()
@@ -320,7 +320,7 @@ def test_finder_queries_and_validates_in_the_selected_language(client, monkeypat
 def test_finder_any_query_uses_the_selected_language(client, monkeypatch):
     queries = []
     monkeypatch.setattr(
-        tasks_routes, "run_query", lambda query: queries.append(query) or []
+        task_search, "run_query", lambda query: queries.append(query) or []
     )
     monkeypatch.setattr(validation, "get_entities", FakeApi())
 
@@ -343,7 +343,7 @@ def test_pool_fallback_hides_but_keeps_gaps_closed_in_another_language(
          make_task(qid="Q2", task_type=DESCRIPTION)],
         country="Nigeria", task_type=DESCRIPTION,
     )
-    monkeypatch.setattr(tasks_routes, "run_query", wdqs_down)
+    monkeypatch.setattr(task_search, "run_query", wdqs_down)
     monkeypatch.setattr(validation, "get_entities", FakeApi({
         "Q1": entity({"yo": "Ol├│rin"}),   # closed in Yoruba only
         "Q2": entity({}),                 # missing everywhere

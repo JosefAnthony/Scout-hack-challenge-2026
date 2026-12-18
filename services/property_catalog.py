@@ -25,6 +25,52 @@ logger = logging.getLogger(__name__)
 
 CATALOG_VERSION = 1
 
+# ================= QUERY LIMIT CONFIGURATION =================
+
+DEFAULT_QUERY_LIMIT = 20
+MAX_QUERY_LIMIT = 20
+QUERY_LIMIT_ENV = "SCOUT_QUERY_LIMIT"
+
+
+def _configured_query_limit() -> int:
+    """Read a safe query batch size from the environment.
+
+    Invalid, non-positive, or oversized values fall back to a safe limit so a
+    misconfiguration can never produce an unsafe WDQS request.
+    """
+    raw = os.environ.get(QUERY_LIMIT_ENV)
+
+    if raw is None or not raw.strip():
+        return DEFAULT_QUERY_LIMIT
+
+    try:
+        limit = int(raw)
+    except ValueError:
+        logger.warning(
+            "%s=%r is not a valid integer; using %s",
+            QUERY_LIMIT_ENV, raw, DEFAULT_QUERY_LIMIT,
+        )
+        return DEFAULT_QUERY_LIMIT
+
+    if limit < 1:
+        logger.warning(
+            "%s must be at least 1; using %s",
+            QUERY_LIMIT_ENV, DEFAULT_QUERY_LIMIT,
+        )
+        return DEFAULT_QUERY_LIMIT
+
+    if limit > MAX_QUERY_LIMIT:
+        logger.warning(
+            "%s=%s exceeds the maximum; using %s",
+            QUERY_LIMIT_ENV, limit, MAX_QUERY_LIMIT,
+        )
+        return MAX_QUERY_LIMIT
+
+    return limit
+
+
+QUERY_LIMIT = _configured_query_limit()
+
 CATEGORY_CLAIM = "claim"
 CATEGORY_DESCRIPTION = "description"
 CATEGORY_REFERENCE = "reference"
@@ -381,6 +427,54 @@ PROPERTIES: dict[str, PropertyDef] = {
             value_variable="officialWebsite",
         ),
     ),
+    "missing_place_of_birth": PropertyDef(
+        key="missing_place_of_birth",
+        label="Place of birth",
+        description="The person's place of birth (P19).",
+        category=CATEGORY_CLAIM,
+        property_id="P19",
+        display_label="Place of birth (P19)",
+        message="Missing place of birth",
+        action="Find and add the person's place of birth from a reliable source",
+        difficulty="beginner",
+        hint=(
+            "Check the person's Wikipedia article, obituaries, interviews, "
+            "or official biographies. Use the specific city or town and cite "
+            "the source."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=60,
+        generation=GenerationRule(
+            kind=RULE_MISSING_CLAIM,
+            property_id="P19",
+            value_variable="placeOfBirth",
+        ),
+    ),
+    "missing_place_of_death": PropertyDef(
+        key="missing_place_of_death",
+        label="Place of death",
+        description="The person's place of death (P20).",
+        category=CATEGORY_CLAIM,
+        property_id="P20",
+        display_label="Place of death (P20)",
+        message="Missing place of death",
+        action="Find and add the person's place of death from a reliable source",
+        difficulty="beginner",
+        hint=(
+            "Check the person's Wikipedia article, obituaries, death "
+            "certificates, or official biographies. Use the specific city or "
+            "town and cite the source."
+        ),
+        entity_types=("person",),
+        topics=None,
+        sort_order=70,
+        generation=GenerationRule(
+            kind=RULE_MISSING_CLAIM,
+            property_id="P20",
+            value_variable="placeOfDeath",
+        ),
+    ),
 }
 
 
@@ -415,6 +509,25 @@ def property_task_types() -> list[str]:
 def topic_options() -> list[tuple[str, str]]:
     return [("all", "All topics")] + [
         (topic.key, topic.label) for topic in TOPICS.values()
+    ]
+
+
+def topic_metadata() -> list[dict[str, Any]]:
+    """Public selector/API metadata derived from the topic catalog."""
+    return [
+        {
+            "key": topic.key,
+            "label": topic.label,
+            "description": topic.description,
+            "entity_types": [
+                {
+                    "key": entity_type,
+                    "label": ENTITY_TYPES[entity_type]["label"],
+                }
+                for entity_type in topic.entity_types
+            ],
+        }
+        for topic in TOPICS.values()
     ]
 
 
@@ -508,6 +621,25 @@ def validate_selection(topic: str, task_type: str) -> None:
         raise ValueError(
             f"Task type '{task_type}' does not apply to topic '{topic}'."
         )
+
+
+def validate_selection_multi(topic: str, task_types: list[str]) -> None:
+    """Validate a single or multi-select task type selection."""
+    if topic != "all" and not get_topic(topic):
+        raise ValueError(
+            f"Unknown topic: '{topic}'. Supported: all, {', '.join(sorted(TOPICS))}"
+        )
+
+    if not task_types:
+        raise ValueError("At least one task type must be selected")
+
+    if "any" in task_types:
+        if len(task_types) > 1:
+            raise ValueError("'any' cannot be combined with other task types")
+        return
+
+    for task_type in task_types:
+        validate_selection(topic, task_type)
 
 
 def gap_sparql(task_type: str, language: Optional[str] = None) -> str:

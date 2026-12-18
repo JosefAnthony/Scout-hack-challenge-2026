@@ -4,6 +4,10 @@ from services.cache_service import (
     count_cached_tasks,
     get_cached_combos,
     get_cached_tasks,
+    get_pool_page,
+    get_task_ids,
+    link_combo_tasks,
+    make_search_key,
     replace_combo_tasks,
     save_tasks,
 )
@@ -78,6 +82,39 @@ def test_get_cached_tasks_enriches_hint(temp_db):
 
     assert tasks[0]["hint"] is not None
     assert "fetchedAt" in tasks[0]
+
+
+def test_description_language_metadata_persists_in_cache_and_pool(temp_db):
+    french = make_task(
+        qid="Q10",
+        taskType="missing_description",
+        message="Missing description",
+        property="Description",
+        language="fr",
+    )
+    catalog_default = make_task(
+        qid="Q11",
+        taskType="missing_description",
+        message="Missing description",
+        property="Description",
+    )
+    save_tasks([french, catalog_default])
+
+    cached = get_cached_tasks(
+        "Nigeria", "musicians", "missing_description"
+    )
+    assert {task["qid"]: task.get("language") for task in cached} == {
+        "Q10": "fr",
+        "Q11": "en",
+    }
+
+    key = make_search_key("Nigeria", "musicians", "missing_description")
+    link_combo_tasks(key, get_task_ids([french, catalog_default]))
+    pool = get_pool_page(key)
+    assert {task["qid"]: task.get("language") for task in pool} == {
+        "Q10": "fr",
+        "Q11": "en",
+    }
 
 
 def test_get_cached_tasks_pagination(temp_db):

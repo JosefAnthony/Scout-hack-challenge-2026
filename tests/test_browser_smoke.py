@@ -1,0 +1,2497 @@
+"""Browser end-to-end smoke test for the task finder.
+
+Requires the Playwright Python package from ``requirements-dev.txt`` and a
+Chromium-compatible browser. Install the managed browser once with::
+
+    python -m playwright install chromium
+
+If the managed browser is not installed, the test tries an installed Google
+Chrome or Microsoft Edge. When no browser is available it skips with the
+installation instructions instead of failing.
+
+The test launches the Flask application in a subprocess against a temporary
+SQLite database. Browser requests to the finder API are fulfilled by an
+in-test mock endpoint, so no live Wikidata or other network service is needed.
+"""
+
+import asyncio
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+playwright_api = pytest.importorskip(
+    "playwright.async_api",
+    reason=(
+        "Install browser test dependencies with "
+        "`pip install -r requirements-dev.txt`."
+    ),
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+BROWSER_INSTALL_HINT = (
+    "No Playwright-compatible browser is available. Install Chromium with "
+    "`python -m playwright install chromium`, or install Google Chrome or "
+    "Microsoft Edge, then rerun the browser smoke test."
+)
+
+
+class BrowserUnavailable(RuntimeError):
+    """Raised when no browser can be launched for the smoke test."""
+
+
+def _free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _wait_for_server(base_url, process, log_file, timeout_seconds=20):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + timeout_seconds
+    last_error = None
+
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            log_file.flush()
+            log_file.seek(0)
+            output = log_file.read()
+            pytest.fail(
+                "Scout server exited during startup "
+                f"(exit {process.returncode}).\n{output}"
+            )
+        try:
+            with opener.open(base_url, timeout=1) as response:
+                if response.status == 200:
+                    return
+        except Exception as exc:  # Server may still be binding/importing.
+            last_error = exc
+        time.sleep(0.1)
+
+    pytest.fail(f"Scout server did not become ready at {base_url}: {last_error}")
+
+
+@pytest.fixture(scope="module")
+def live_server(tmp_path_factory):
+    db_path = tmp_path_factory.mktemp("browser-smoke") / "tasks.db"
+    port = _free_port()
+    env = os.environ.copy()
+    env.update({
+        "SCOUT_DB_PATH": str(db_path),
+        "SECRET_KEY": "browser-smoke-test-secret",
+        "CAMPAIGN_MAINTAINERS": "",
+    })
+    startup = (
+        "from app import app\n"
+        f"app.run(host='127.0.0.1', port={port}, debug=False, "
+        "use_reloader=False)\n"
+    )
+    log_path = tmp_path_factory.mktemp("browser-smoke-server") / "server.log"
+    log_file = log_path.open("w+", encoding="utf-8")
+    process = subprocess.Popen(
+        [sys.executable, "-c", startup],
+        cwd=str(ROOT),
+        env=env,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        _wait_for_server(base_url, process, log_file)
+        yield base_url
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        log_file.close()
+
+
+@pytest.fixture(scope="module")
+def live_server_editing_disabled(tmp_path_factory):
+    db_path = tmp_path_factory.mktemp("browser-disabled") / "tasks.db"
+    port = _free_port()
+    env = os.environ.copy()
+    env.update({
+        "SCOUT_DB_PATH": str(db_path),
+        "SECRET_KEY": "browser-smoke-test-secret",
+        "CAMPAIGN_MAINTAINERS": "",
+        "SCOUT_INLINE_EDITING_ENABLED": "0",
+    })
+    startup = (
+        "from app import app\n"
+        f"app.run(host='127.0.0.1', port={port}, debug=False, "
+        "use_reloader=False)\n"
+    )
+    log_path = (
+        tmp_path_factory.mktemp("browser-disabled-server") / "server.log"
+    )
+    log_file = log_path.open("w+", encoding="utf-8")
+    process = subprocess.Popen(
+        [sys.executable, "-c", startup],
+        cwd=str(ROOT),
+        env=env,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        _wait_for_server(base_url, process, log_file)
+        yield base_url
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        log_file.close()
+
+
+async def _launch_browser(playwright):
+    attempts = (
+        ("bundled Chromium", {}),
+        ("Google Chrome", {"channel": "chrome"}),
+        ("Microsoft Edge", {"channel": "msedge"}),
+    )
+    errors = []
+    for label, options in attempts:
+        try:
+            return await playwright.chromium.launch(headless=True, **options)
+        except Exception as exc:
+            errors.append(f"{label}: {exc}")
+
+    raise BrowserUnavailable(
+        BROWSER_INSTALL_HINT + "\nLaunch attempts:\n" + "\n".join(errors)
+    )
+
+
+def _task_payload(
+    qid="Q42",
+    label="Example Musician",
+    task_type="missing_birthdate",
+    message="Missing date of birth",
+    action="Find and add a valid birth date from a reliable source",
+    property_label="Date of Birth (P569)",
+    difficulty="beginner",
+    hint="Use a reliable source.",
+):
+    return {
+        "qid": qid,
+        "label": label,
+        "country": "Nigeria",
+        "topic": "musicians",
+        "taskType": task_type,
+        "message": message,
+        "action": action,
+        "property": property_label,
+        "wikidataUrl": f"https://www.wikidata.org/wiki/{qid}",
+        "difficulty": difficulty,
+        "hint": hint,
+        "fetchedAt": None,
+    }
+
+
+def _response_payload(tasks, *, discovering=False, total=None):
+    return {
+        "tasks": tasks,
+        "total": len(tasks) if total is None else total,
+        "limit": 20,
+        "cursor": None,
+        "nextCursor": None,
+        "capped": False,
+        "sampled": False,
+        "discovering": discovering,
+    }
+
+
+async def _success_flow(base_url):
+    payload = _response_payload([_task_payload()])
+    request_started = asyncio.Event()
+    release_response = asyncio.Event()
+    requests = []
+
+    async def mock_finder(route):
+        requests.append(route.request.url)
+        request_started.set()
+        await release_response.wait()
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page()
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+
+            response = await page.goto(base_url, wait_until="domcontentloaded")
+            assert response is not None and response.status == 200
+            await page.wait_for_selector(
+                '#country option[value="Q1033"]', state="attached"
+            )
+            assert await page.input_value("#country") == "all"
+            assert await page.is_visible("#finder")
+            await page.select_option("#country", "Q1033")
+            await page.select_option("#topic", "musicians")
+            await page.select_option("#type", "missing_birthdate")
+            assert not await page.is_visible("#loadingState")
+
+            await page.click("#findBtn")
+            await page.wait_for_selector("#loadingState:not([hidden])")
+            assert await page.get_attribute("#loadingState", "aria-busy") == "true"
+            assert await page.inner_text("#loadingState p") == "Loading tasks…"
+            assert await page.inner_text("#findBtn") == "Finding tasks"
+            assert await page.is_disabled("#findBtn")
+
+            await asyncio.wait_for(request_started.wait(), timeout=5)
+            assert len(requests) == 1
+            parsed = urllib.parse.urlparse(requests[0])
+            assert parsed.path == "/api/tasks/"
+            assert urllib.parse.parse_qs(parsed.query) == {
+                "country": ["Q1033"],
+                "topic": ["musicians"],
+                "type": ["missing_birthdate"],
+                "meta": ["1"],
+                "limit": ["20"],
+                "lang": ["en"],
+            }
+
+            release_response.set()
+            await page.wait_for_selector("#taskList li")
+            await page.wait_for_selector("#loadingState", state="hidden")
+
+            assert await page.is_visible("#resultsBar")
+            assert await page.inner_text("#taskCount") == "1 task"
+            assert await page.inner_text("#taskList li .task-title") == (
+                "Example Musician"
+            )
+            detail_href = await page.get_attribute(
+                "#taskList li .task-title", "href"
+            )
+            assert detail_href.startswith("/tasks/Q42/missing_birthdate?")
+            assert "country=Nigeria" in detail_href
+            assert "topic=musicians" in detail_href
+            assert await page.inner_text(".task-missing") == (
+                "Missing: Date of Birth (P569)"
+            )
+            assert "Find and add a valid birth date" in await page.inner_text(
+                ".task-detail"
+            )
+            assert await page.inner_text(".task-hint") == (
+                "Where to look: Use a reliable source."
+            )
+            assert await page.inner_text(".badge") == "Beginner"
+            assert not await page.is_visible("#errorState")
+            assert await page.inner_text("#findBtn") == "Find tasks"
+            assert not await page.is_disabled("#findBtn")
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+async def _wdqs_failure_fallback_flow(base_url):
+    cached_payload = _response_payload(
+        [_task_payload(
+            qid="Q99",
+            label="Cached Musician",
+            message="Missing place of birth",
+            action="Find and add the person's place of birth from a reliable source",
+            property_label="Place of birth (P19)",
+        )],
+        discovering=True,
+    )
+    empty_payload = _response_payload([], discovering=True)
+    responses = [cached_payload, empty_payload]
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(responses.pop(0)),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page()
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList li")
+            assert await page.inner_text("#taskList li .task-title") == (
+                "Cached Musician"
+            )
+            assert await page.inner_text(".task-missing") == (
+                "Missing: Place of birth (P19)"
+            )
+            assert await page.is_visible("#resultsNote")
+            assert await page.inner_text("#resultsNote") == (
+                "Scout is discovering more tasks for these filters in the "
+                "background. This page will update automatically."
+            )
+            assert not await page.is_visible("#errorState")
+
+            await page.click("#findBtn")
+            await page.wait_for_selector("#emptyState:not([hidden])")
+            assert await page.inner_text("#emptyMessage") == (
+                "Scout is discovering tasks for these filters — checking again "
+                "shortly (1/10)."
+            )
+            assert not await page.is_visible("#errorState")
+            assert await page.inner_text("#findBtn") == "Find tasks"
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def _run_browser_scenario(scenario, base_url):
+    try:
+        asyncio.run(scenario(base_url))
+    except BrowserUnavailable as exc:
+        pytest.skip(str(exc))
+
+
+def test_browser_smoke_finder_submission_loading_and_success(live_server):
+    _run_browser_scenario(_success_flow, live_server)
+
+
+def test_browser_smoke_wdqs_failure_fallback(live_server):
+    _run_browser_scenario(_wdqs_failure_fallback_flow, live_server)
+
+
+def _editor_task_payload(index, qid, task_type):
+    if task_type == "missing_place_of_birth":
+        message = "Missing place of birth"
+        action = f"Find place of birth {index}"
+        property_label = "Place of birth (P19)"
+    else:
+        message = "Missing description"
+        action = f"Write description {index}"
+        property_label = "Description"
+    return _task_payload(
+        qid=qid,
+        label=f"Editor Task {index}",
+        task_type=task_type,
+        message=message,
+        action=action,
+        property_label=property_label,
+        difficulty="intermediate",
+        hint=f"Use source {index}.",
+    )
+
+
+async def _inline_editor_context_flow(base_url):
+    page_one_tasks = [
+        _editor_task_payload(
+            index,
+            f"Q{100 + index}",
+            "missing_place_of_birth" if index % 2 == 0 else "missing_description",
+        )
+        for index in range(1, 21)
+    ]
+    page_two_tasks = [
+        _editor_task_payload(
+            index,
+            f"Q{200 + index}",
+            "missing_place_of_birth" if index % 2 == 0 else "missing_description",
+        )
+        for index in range(1, 21)
+    ]
+    page_one = _response_payload(page_one_tasks, total=40)
+    page_one["nextCursor"] = 20
+    page_two = _response_payload(page_two_tasks, total=40)
+    requests = []
+
+    async def mock_finder(route):
+        parsed = urllib.parse.urlparse(route.request.url)
+        params = urllib.parse.parse_qs(parsed.query)
+        requests.append(params)
+        payload = page_two if params.get("cursor") == ["20"] else page_one
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+
+            await page.select_option("#topic", "writers")
+            await page.select_option("#type", "any")
+            await page.select_option("#difficulty", "intermediate")
+            await page.select_option("#sort", "title")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+            assert await page.locator("#taskList > li").count() == 20
+
+            await page.click("#nextPageBtn")
+            await page.wait_for_function(
+                "document.getElementById('pageStatus').textContent === 'Batch 2'"
+            )
+            await page.wait_for_selector("#taskList > li")
+            assert requests[-1]["cursor"] == ["20"]
+
+            filters_before = {
+                selector: await page.input_value(selector)
+                for selector in ("#country", "#topic", "#type", "#difficulty", "#sort")
+            }
+            count_before = await page.inner_text("#taskCount")
+            page_status_before = await page.inner_text("#pageStatus")
+            assert filters_before == {
+                "#country": "all",
+                "#topic": "writers",
+                "#type": "any",
+                "#difficulty": "intermediate",
+                "#sort": "title",
+            }
+            assert count_before == "20 of 40 tasks"
+            assert page_status_before == "Batch 2"
+
+            card = page.locator("#taskList > li").nth(5)
+            title_href = await card.locator(".task-title").get_attribute("href")
+            wikidata_href = await card.locator(".task-open a").get_attribute("href")
+            assert title_href.startswith("/tasks/Q206/missing_place_of_birth?")
+            assert wikidata_href == "https://www.wikidata.org/wiki/Q206"
+
+            await card.scroll_into_view_if_needed()
+            scroll_before = await page.evaluate("() => window.scrollY")
+            trigger = card.locator("[data-task-edit]")
+            await trigger.click()
+            editor = card.locator("[data-task-editor]")
+            await editor.wait_for(state="visible")
+
+            assert await trigger.get_attribute("aria-expanded") == "true"
+            assert await editor.get_attribute("aria-label") == (
+                "Edit task: missing_place_of_birth for Editor Task 6"
+            )
+            assert await editor.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_place_of_birth"
+            )
+            assert await editor.locator('input[name="label"]').input_value() == (
+                "Editor Task 6"
+            )
+            assert await editor.locator('textarea[name="action"]').input_value() == (
+                "Find place of birth 6"
+            )
+            assert await editor.locator('textarea[name="hint"]').input_value() == (
+                "Use source 6."
+            )
+
+            assert urllib.parse.urlparse(page.url).path == "/"
+            assert {
+                selector: await page.input_value(selector)
+                for selector in ("#country", "#topic", "#type", "#difficulty", "#sort")
+            } == filters_before
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.inner_text("#pageStatus") == page_status_before
+            assert await page.is_visible("#resultsBar")
+            assert not await page.is_disabled("#previousPageBtn")
+            scroll_after = await page.evaluate("() => window.scrollY")
+            assert abs(scroll_after - scroll_before) <= 5
+
+            await editor.locator("[data-task-editor-cancel]").click()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await trigger.get_attribute("aria-expanded") == "false"
+            assert abs(await page.evaluate("() => window.scrollY") - scroll_before) <= 5
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.is_visible("#resultsBar")
+
+            other_card = page.locator("#taskList > li").nth(6)
+            other_trigger = other_card.locator("[data-task-edit]")
+            await other_trigger.click()
+            other_editor = other_card.locator("[data-task-editor]")
+            await other_editor.wait_for(state="visible")
+            assert await other_editor.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_description"
+            )
+            assert await page.locator("#taskList [data-task-editor]:not([hidden])").count() == 1
+            assert await card.locator("[data-task-editor]").is_hidden()
+            assert urllib.parse.urlparse(page.url).path == "/"
+            assert await page.inner_text("#pageStatus") == page_status_before
+            assert page_errors == []
+
+            await page.keyboard.press("Escape")
+            await other_editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.is_visible("#resultsBar")
+
+            await trigger.click()
+            await editor.wait_for(state="visible")
+            await page.wait_for_function(
+                "new URLSearchParams(window.location.search).get('editor') "
+                "=== 'Q206:missing_place_of_birth'"
+            )
+            editor_url = page.url
+
+            await page.go_back()
+            await editor.wait_for(state="hidden")
+            assert "editor=" not in page.url
+            assert urllib.parse.urlparse(page.url).path == "/"
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.inner_text("#pageStatus") == page_status_before
+            assert await page.is_visible("#resultsBar")
+            assert {
+                selector: await page.input_value(selector)
+                for selector in ("#country", "#topic", "#type", "#difficulty", "#sort")
+            } == filters_before
+
+            await page.go_forward()
+            await editor.wait_for(state="visible")
+            assert page.url == editor_url
+            assert await editor.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_place_of_birth"
+            )
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.is_visible("#resultsBar")
+
+            await page.keyboard.press("Escape")
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert urllib.parse.urlparse(page.url).path == "/"
+
+            scroll_before_reload = await page.evaluate("() => window.scrollY")
+            await trigger.click()
+            await editor.wait_for(state="visible")
+            await page.wait_for_function(
+                "new URLSearchParams(window.location.search).get('editor') "
+                "=== 'Q206:missing_place_of_birth'"
+            )
+            await page.reload(wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            restored_card = page.locator("#taskList > li").nth(5)
+            restored_editor = restored_card.locator("[data-task-editor]")
+            await restored_editor.wait_for(state="visible")
+
+            assert await restored_editor.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_place_of_birth"
+            )
+            assert {
+                selector: await page.input_value(selector)
+                for selector in ("#country", "#topic", "#type", "#difficulty", "#sort")
+            } == filters_before
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.inner_text("#pageStatus") == page_status_before
+            assert await page.is_visible("#resultsBar")
+            assert not await page.is_disabled("#previousPageBtn")
+            assert abs(
+                await page.evaluate("() => window.scrollY") - scroll_before_reload
+            ) <= 5
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_editor_preserves_filtered_results(live_server):
+    _run_browser_scenario(_inline_editor_context_flow, live_server)
+
+
+async def _discard_guard_flow(base_url):
+    tasks = [
+        _task_payload(
+            qid="Q301",
+            label="First Task",
+            task_type="missing_birthdate",
+            difficulty="beginner",
+        ),
+        _task_payload(
+            qid="Q302",
+            label="Second Task",
+            task_type="missing_description",
+            message="Missing description",
+            action="Write a description",
+            property_label="Description",
+            difficulty="beginner",
+        ),
+    ]
+    payload = _response_payload(tasks, total=2)
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            card_one = page.locator("#taskList > li").nth(0)
+            card_two = page.locator("#taskList > li").nth(1)
+            trigger_one = card_one.locator("[data-task-edit]")
+            trigger_two = card_two.locator("[data-task-edit]")
+            editor_one = card_one.locator("[data-task-editor]")
+            editor_two = card_two.locator("[data-task-editor]")
+            overlay = page.locator("[data-task-discard-overlay]")
+
+            # Untouched forms close immediately without confirmation.
+            await trigger_one.click()
+            await editor_one.wait_for(state="visible")
+            await editor_one.locator("[data-task-editor-cancel]").click()
+            await editor_one.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await overlay.is_visible() is False
+
+            # Dirty Cancel shows confirmation and preserves entered values.
+            await trigger_one.click()
+            await editor_one.wait_for(state="visible")
+            label_input = editor_one.locator('input[name="label"]')
+            await label_input.fill("Edited label")
+            await editor_one.locator("[data-task-editor-cancel]").click()
+            await overlay.wait_for(state="visible")
+            assert await overlay.locator("#taskDiscardTitle").inner_text() == (
+                "Discard unsaved changes?"
+            )
+            assert await editor_one.is_visible()
+            assert await label_input.input_value() == "Edited label"
+            assert "editor=" in page.url
+
+            await overlay.locator("[data-task-discard-continue]").click()
+            await overlay.wait_for(state="hidden")
+            assert await editor_one.is_visible()
+            assert await label_input.input_value() == "Edited label"
+
+            # Escape on a dirty editor opens confirmation; Escape again continues.
+            await page.keyboard.press("Escape")
+            await overlay.wait_for(state="visible")
+            assert await editor_one.is_visible()
+            await page.keyboard.press("Escape")
+            await overlay.wait_for(state="hidden")
+            assert await editor_one.is_visible()
+            assert await label_input.input_value() == "Edited label"
+
+            # Confirmation backdrop clicks keep editing without discarding.
+            await editor_one.locator("[data-task-editor-cancel]").click()
+            await overlay.wait_for(state="visible")
+            await overlay.click(position={"x": 4, "y": 4})
+            await overlay.wait_for(state="hidden")
+            assert await editor_one.is_visible()
+            assert await label_input.input_value() == "Edited label"
+
+            # Browser Back on a dirty editor keeps it open and asks first.
+            await page.go_back()
+            await overlay.wait_for(state="visible")
+            assert await editor_one.is_visible()
+            await page.wait_for_function(
+                "new URLSearchParams(window.location.search).get('editor') "
+                "=== 'Q301:missing_birthdate'"
+            )
+            await overlay.locator("[data-task-discard-continue]").click()
+            await overlay.wait_for(state="hidden")
+            assert await editor_one.is_visible()
+            assert await label_input.input_value() == "Edited label"
+
+            # Explicit discard closes the editor and leaves results intact.
+            await page.go_back()
+            await overlay.wait_for(state="visible")
+            assert await editor_one.is_visible()
+            await overlay.locator("[data-task-discard-confirm]").click()
+            await overlay.wait_for(state="hidden")
+            await editor_one.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.is_visible("#resultsBar")
+            assert await page.inner_text("#taskCount") == "2 tasks"
+
+            # Reopening shows the saved task values, not discarded edits.
+            await trigger_one.click()
+            await editor_one.wait_for(state="visible")
+            assert await label_input.input_value() == "First Task"
+
+            # Switching to another task with unsaved changes also guards.
+            await label_input.fill("Another edit")
+            await trigger_two.click()
+            await overlay.wait_for(state="visible")
+            assert await editor_one.is_visible()
+            assert await editor_two.is_hidden()
+            await overlay.locator("[data-task-discard-confirm]").click()
+            await overlay.wait_for(state="hidden")
+            await editor_one.wait_for(state="hidden")
+            await editor_two.wait_for(state="visible")
+            assert await editor_two.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_description"
+            )
+            await page.wait_for_function(
+                "new URLSearchParams(window.location.search).get('editor') "
+                "=== 'Q302:missing_description'"
+            )
+
+            # Clean Escape still closes immediately.
+            await page.keyboard.press("Escape")
+            await editor_two.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await overlay.is_visible() is False
+
+            # Saving closes immediately without confirmation and updates the card.
+            await trigger_one.click()
+            await editor_one.wait_for(state="visible")
+            await label_input.fill("Saved label")
+            await editor_one.locator(".task-editor-save").click()
+            await editor_one.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await overlay.is_visible() is False
+            assert await card_one.locator(".task-title").inner_text() == "Saved label"
+            assert await page.inner_text("#taskCount") == "2 tasks"
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_editor_dirty_state_and_discard_confirmation(live_server):
+    _run_browser_scenario(_discard_guard_flow, live_server)
+
+
+async def _reference_prerequisite_flow(base_url):
+    tasks = [
+        _task_payload(
+            qid="Q401",
+            label="Reference Task",
+            task_type="missing_reference",
+            message="This item likely lacks references",
+            action="Add a reliable source to support one of the statements",
+            property_label="Reference",
+            difficulty="beginner",
+        ),
+        _task_payload(
+            qid="Q402",
+            label="Instant Task",
+            task_type="missing_birthdate",
+            difficulty="beginner",
+        ),
+    ]
+    payload = _response_payload(tasks, total=2)
+    entity_requests = []
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    second_started = asyncio.Event()
+    release_second = asyncio.Event()
+    success_entity = {
+        "qid": "Q401",
+        "entity": {
+            "id": "Q401",
+            "claims": {
+                "P27": [
+                    {
+                        "id": "Q401$statement-1",
+                        "mainsnak": {
+                            "datavalue": {"value": {"id": "Q1033"}}
+                        },
+                        "references": [],
+                    }
+                ]
+            },
+        },
+    }
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_entity(route):
+        entity_requests.append(route.request.url)
+        if len(entity_requests) == 1:
+            first_started.set()
+            await release_first.wait()
+            await route.fulfill(
+                status=502,
+                content_type="application/json",
+                body=json.dumps({
+                    "error": "Could not load current Wikidata data. Please try again."
+                }),
+            )
+        else:
+            second_started.set()
+            await release_second.wait()
+            await route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps(success_entity),
+            )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(
+                re.compile(r".*/api/tasks/entities/Q401"),
+                mock_entity,
+            )
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.select_option("#topic", "politicians")
+            await page.select_option("#type", "any")
+            await page.select_option("#difficulty", "beginner")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            card_reference = page.locator("#taskList > li").nth(0)
+            card_instant = page.locator("#taskList > li").nth(1)
+            reference_editor = card_reference.locator("[data-task-editor]")
+            instant_editor = card_instant.locator("[data-task-editor]")
+
+            # Task types that do not need entity data still open immediately.
+            await card_instant.locator("[data-task-edit]").click()
+            await instant_editor.wait_for(state="visible")
+            assert await instant_editor.locator(
+                "[data-task-editor-loading]"
+            ).is_hidden()
+            assert await instant_editor.locator("[data-task-editor-form]").is_visible()
+            await instant_editor.locator("[data-task-editor-cancel]").click()
+            await instant_editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+
+            filters_before = {
+                selector: await page.input_value(selector)
+                for selector in ("#country", "#topic", "#type", "#difficulty", "#sort")
+            }
+            count_before = await page.inner_text("#taskCount")
+
+            trigger = card_reference.locator("[data-task-edit]")
+            await trigger.click()
+            await reference_editor.wait_for(state="visible")
+            loading = reference_editor.locator("[data-task-editor-loading]")
+            error_box = reference_editor.locator("[data-task-editor-error]")
+            form = reference_editor.locator("[data-task-editor-form]")
+            save_button = reference_editor.locator(".task-editor-save")
+
+            await loading.wait_for(state="visible")
+            assert "Loading" in await loading.inner_text()
+            assert "missing_reference" in await loading.inner_text()
+            assert "Q401" in await loading.inner_text()
+            assert await form.is_hidden()
+            assert await save_button.is_disabled()
+            assert await reference_editor.get_attribute(
+                "data-prerequisite-state"
+            ) == "loading"
+            await asyncio.wait_for(first_started.wait(), timeout=5)
+            assert len(entity_requests) == 1
+            assert "editor=Q401%3Amissing_reference" in page.url
+
+            # Submitting before data arrives is blocked.
+            await form.evaluate(
+                "form => form.dispatchEvent(new Event("
+                "'submit', {bubbles: true, cancelable: true}))"
+            )
+            assert await reference_editor.is_visible()
+            assert await card_reference.locator(".task-title").inner_text() == (
+                "Reference Task"
+            )
+
+            release_first.set()
+            await error_box.wait_for(state="visible")
+            error_text = await error_box.inner_text()
+            assert "Could not load current Wikidata data" in error_text
+            assert "missing_reference" in error_text
+            assert await form.is_hidden()
+            assert await save_button.is_disabled()
+            assert await reference_editor.is_visible()
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.is_visible("#resultsBar")
+            assert {
+                selector: await page.input_value(selector)
+                for selector in ("#country", "#topic", "#type", "#difficulty", "#sort")
+            } == filters_before
+
+            retry = reference_editor.locator("[data-task-editor-retry]")
+            await retry.wait_for(state="visible")
+            await retry.click()
+            await loading.wait_for(state="visible")
+            await asyncio.wait_for(second_started.wait(), timeout=5)
+            assert len(entity_requests) == 2
+            assert await error_box.is_hidden()
+            assert await form.is_hidden()
+            assert await save_button.is_disabled()
+            assert "Loading" in await loading.inner_text()
+            assert await page.inner_text("#taskCount") == count_before
+            assert "editor=Q401%3Amissing_reference" in page.url
+
+            release_second.set()
+            await form.wait_for(state="visible")
+            assert await loading.is_hidden()
+            assert await error_box.is_hidden()
+            assert not await save_button.is_disabled()
+            assert await reference_editor.get_attribute(
+                "data-prerequisite-state"
+            ) == "ready"
+            prerequisite = reference_editor.locator(
+                "[data-task-editor-prerequisite]"
+            )
+            assert await prerequisite.is_visible()
+            statement_select = prerequisite.locator(
+                "[data-task-editor-statement]"
+            )
+            assert await statement_select.locator("option").count() == 1
+            assert await statement_select.input_value() == "Q401$statement-1"
+            assert "Q1033" in await statement_select.locator("option").inner_text()
+            statement_field = reference_editor.locator(
+                '[data-task-editor-field="statement"]'
+            )
+            assert await statement_field.locator(
+                ".task-editor-required"
+            ).count() == 1
+            assert await statement_select.get_attribute("required") is not None
+            assert await statement_select.get_attribute(
+                "aria-required"
+            ) == "true"
+            assert await statement_field.locator(
+                ".task-editor-field-help"
+            ).inner_text() == (
+                "Select the statement that should receive the reference."
+            )
+            validation = reference_editor.locator(
+                "[data-task-editor-validation]"
+            )
+            assert await validation.get_attribute("role") == "alert"
+
+            await statement_select.evaluate("select => { select.value = ''; }")
+            await save_button.click()
+            await validation.wait_for(state="visible")
+            assert "Select a statement to reference." in await validation.inner_text()
+            assert await reference_editor.is_visible()
+            assert await statement_select.get_attribute(
+                "aria-invalid"
+            ) == "true"
+            await statement_select.select_option("Q401$statement-1")
+            await validation.wait_for(state="hidden")
+
+            label_input = reference_editor.locator('input[name="label"]')
+            await label_input.fill("Reference Task Updated")
+            await save_button.click()
+            await reference_editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await card_reference.locator(".task-title").inner_text() == (
+                "Reference Task Updated"
+            )
+            assert await page.inner_text("#taskCount") == count_before
+            assert await page.is_visible("#resultsBar")
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_prerequisite_loading_failure_and_retry(live_server):
+    _run_browser_scenario(_reference_prerequisite_flow, live_server)
+
+
+async def _task_detail_shared_editor_flow(base_url):
+    entity_started = asyncio.Event()
+    release_entity = asyncio.Event()
+    entity_requests = []
+    success_entity = {
+        "qid": "Q42",
+        "entity": {
+            "id": "Q42",
+            "claims": {
+                "P27": [
+                    {
+                        "id": "Q42$statement-1",
+                        "mainsnak": {
+                            "datavalue": {"value": {"id": "Q1033"}}
+                        },
+                        "references": [],
+                    }
+                ]
+            },
+        },
+    }
+
+    async def mock_entity(route):
+        entity_requests.append(route.request.url)
+        entity_started.set()
+        await release_entity.wait()
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(success_entity),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(
+                re.compile(r".*/api/tasks/entities/Q42"),
+                mock_entity,
+            )
+
+            await page.goto(
+                base_url + "/tasks/Q42/missing_birthdate"
+                "?label=Example%20Person&country=Nigeria&topic=musicians",
+                wait_until="domcontentloaded",
+            )
+            trigger = page.locator("[data-task-detail-edit]")
+            await trigger.wait_for(state="visible")
+            assert await trigger.get_attribute("aria-label") == (
+                "Edit task: missing_birthdate for Example Person"
+            )
+            wikidata_link = page.locator(".task-detail-edit-link")
+            assert await wikidata_link.get_attribute("href") == (
+                "https://www.wikidata.org/wiki/Q42"
+            )
+            assert await wikidata_link.inner_text() == (
+                "Open and edit this item on Wikidata"
+            )
+            editor = page.locator("#taskDetailEditor")
+            assert await editor.is_hidden()
+
+            await trigger.click()
+            await editor.wait_for(state="visible")
+            assert await editor.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_birthdate"
+            )
+            assert await editor.locator("[data-task-editor-form]").is_visible()
+            label_input = editor.locator('input[name="label"]')
+            await label_input.fill("Updated Person")
+            await editor.locator('textarea[name="action"]').fill(
+                "Updated action guidance"
+            )
+            await editor.locator(".task-editor-save").click()
+            await editor.wait_for(state="hidden")
+            assert await page.locator("[data-task-detail-label]").first.inner_text() == (
+                "Updated Person"
+            )
+            assert await page.locator("[data-task-detail-action]").inner_text() == (
+                "Updated action guidance"
+            )
+            assert await wikidata_link.get_attribute("href") == (
+                "https://www.wikidata.org/wiki/Q42"
+            )
+
+            await page.goto(
+                base_url + "/tasks/Q42/missing_reference"
+                "?label=Reference%20Person&country=Nigeria&topic=politicians",
+                wait_until="domcontentloaded",
+            )
+            trigger_ref = page.locator("[data-task-detail-edit]")
+            await trigger_ref.wait_for(state="visible")
+            assert await trigger_ref.get_attribute("aria-label") == (
+                "Edit task: missing_reference for Reference Person"
+            )
+            editor_ref = page.locator("#taskDetailEditor")
+            await trigger_ref.click()
+            await editor_ref.wait_for(state="visible")
+            loading = editor_ref.locator("[data-task-editor-loading]")
+            await loading.wait_for(state="visible")
+            await asyncio.wait_for(entity_started.wait(), timeout=5)
+            release_entity.set()
+            form = editor_ref.locator("[data-task-editor-form]")
+            await form.wait_for(state="visible")
+            assert len(entity_requests) == 1
+            assert await editor_ref.locator(
+                ".task-editor-heading"
+            ).inner_text() == "Edit task: missing_reference"
+            statement_select = editor_ref.locator(
+                "[data-task-editor-statement]"
+            )
+            assert await statement_select.locator("option").count() == 1
+            assert await statement_select.input_value() == "Q42$statement-1"
+            await page.keyboard.press("Escape")
+            await editor_ref.wait_for(state="hidden")
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_task_detail_reuses_shared_editor(live_server):
+    _run_browser_scenario(_task_detail_shared_editor_flow, live_server)
+
+
+async def _form_scaffold_validation_flow(base_url):
+    task = _task_payload(
+        qid="Q501",
+        label="Scaffold Task",
+        task_type="missing_birthdate",
+        action="Original action",
+        hint="Original hint",
+        difficulty="beginner",
+    )
+    payload = _response_payload([task], total=1)
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            trigger = page.locator("#taskList [data-task-edit]")
+            editor = page.locator("#taskList [data-task-editor]")
+            await trigger.click()
+            await editor.wait_for(state="visible")
+
+            form = editor.locator("[data-task-editor-form]")
+            validation = editor.locator("[data-task-editor-validation]")
+            label_field = editor.locator('[data-task-editor-field="label"]')
+            action_field = editor.locator('[data-task-editor-field="action"]')
+            hint_field = editor.locator('[data-task-editor-field="hint"]')
+            label_input = label_field.locator("input")
+            action_input = action_field.locator("textarea")
+            submit_button = form.locator("[data-task-editor-submit]")
+
+            assert await validation.get_attribute("role") == "alert"
+            assert await validation.get_attribute("aria-live") == "assertive"
+            assert await validation.is_hidden()
+            assert "Task label" in await label_field.locator("label").inner_text()
+            assert await label_field.locator(
+                ".task-editor-required"
+            ).count() == 1
+            assert "required" in await label_field.locator(
+                ".sr-only"
+            ).inner_text()
+            assert await label_input.get_attribute("required") is not None
+            assert await label_input.get_attribute("aria-required") == "true"
+            described_by = await label_input.get_attribute("aria-describedby")
+            assert described_by
+            assert "Shown as the task title in results." in await label_field.locator(
+                ".task-editor-field-help"
+            ).inner_text()
+            assert "birth date" in await action_field.locator(
+                ".task-editor-field-help"
+            ).inner_text()
+            assert await action_input.get_attribute("required") is not None
+            assert await hint_field.locator(
+                ".task-editor-required"
+            ).count() == 0
+            hint_input = hint_field.locator("textarea")
+            assert await hint_input.get_attribute("required") is None
+            assert await submit_button.inner_text() == "Save changes"
+            assert await editor.locator("[data-task-editor-cancel]").inner_text() == (
+                "Cancel"
+            )
+
+            await label_input.fill("")
+            await action_input.fill("")
+            await submit_button.click()
+            await validation.wait_for(state="visible")
+            summary = await validation.inner_text()
+            assert "Please fix the following before saving:" in summary
+            assert "Task label is required." in summary
+            assert "What to do is required." in summary
+            assert await label_input.get_attribute("aria-invalid") == "true"
+            assert await action_input.get_attribute("aria-invalid") == "true"
+            assert await label_field.locator("[data-field-error]").is_visible()
+            assert await action_field.locator("[data-field-error]").is_visible()
+            assert await editor.is_visible()
+            assert await editor.get_attribute("data-submitting") == "false"
+            assert "editor=Q501%3Amissing_birthdate" in page.url
+            assert await page.inner_text("#taskCount") == "1 task"
+            assert await page.is_visible("#resultsBar")
+
+            await label_input.fill("Updated Scaffold Task")
+            assert await label_input.get_attribute("aria-invalid") is None
+            assert await label_field.locator("[data-field-error]").is_hidden()
+            await action_input.fill("Updated guidance for editors")
+            assert await validation.is_hidden()
+
+            await page.evaluate("""() => {
+                const form = document.querySelector(
+                    "#taskList [data-task-editor-form]"
+                );
+                form.dispatchEvent(new Event("submit", {
+                    bubbles: true,
+                    cancelable: true
+                }));
+                form.dispatchEvent(new Event("submit", {
+                    bubbles: true,
+                    cancelable: true
+                }));
+            }""")
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await page.locator("#taskList .task-title").inner_text() == (
+                "Updated Scaffold Task"
+            )
+            assert await editor.get_attribute("data-submitting") == "true"
+            assert await submit_button.inner_text() == "Saving…"
+            assert await submit_button.is_disabled()
+            assert urllib.parse.urlparse(page.url).path == "/"
+
+            await trigger.click()
+            await editor.wait_for(state="visible")
+            assert await editor.get_attribute("data-submitting") == "false"
+            assert await submit_button.inner_text() == "Save changes"
+            assert not await submit_button.is_disabled()
+            assert await label_input.input_value() == "Updated Scaffold Task"
+            assert await validation.is_hidden()
+            await editor.locator("[data-task-editor-cancel]").click()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_shared_form_scaffold_validation(live_server):
+    _run_browser_scenario(_form_scaffold_validation_flow, live_server)
+
+
+async def _task_type_registry_flow(base_url):
+    task_known = _task_payload(
+        qid="Q601",
+        label="Birthdate Task",
+        task_type="missing_birthdate",
+        action="Add a birth date",
+        hint="Use a reliable source.",
+        difficulty="beginner",
+    )
+    task_unregistered = _task_payload(
+        qid="Q602",
+        label="Award Task",
+        task_type="missing_award",
+        action="Add an award",
+        hint="Use an awards database.",
+        difficulty="beginner",
+    )
+    payload = _response_payload([task_known, task_unregistered], total=2)
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            registry = await page.evaluate("""() => {
+                const api = window.ScoutTaskEditor;
+                const keys = Object.keys(api.TASK_TYPE_EDITORS);
+                const entries = keys.map(key => {
+                    const entry = api.getTaskTypeEditor(key);
+                    return {
+                        key,
+                        fields: entry.form.fields.length,
+                        builder: typeof entry.buildPayload === "function",
+                        message: entry.successMessage({
+                            qid: "Q999",
+                            taskType: key
+                        }),
+                        requiresEntityData: Boolean(entry.requiresEntityData),
+                        entityPropertyId: entry.entityPropertyId || null
+                    };
+                });
+                return { keys, entries };
+            }""")
+            assert set(registry["keys"]) >= {
+                "missing_birthdate",
+                "missing_genre",
+                "missing_description",
+                "missing_reference",
+                "missing_official_website",
+                "missing_place_of_birth",
+            }
+            assert all(entry["fields"] > 0 for entry in registry["entries"])
+            assert all(entry["builder"] for entry in registry["entries"])
+            assert all(entry["message"] for entry in registry["entries"])
+            assert len({entry["message"] for entry in registry["entries"]}) == (
+                len(registry["entries"])
+            )
+            reference_entry = next(
+                entry for entry in registry["entries"]
+                if entry["key"] == "missing_reference"
+            )
+            assert reference_entry["requiresEntityData"] is True
+            assert reference_entry["entityPropertyId"] == "P27"
+
+            # Unregistered task types show a graceful unsupported message.
+            card_known = page.locator("#taskList > li").nth(0)
+            card_new = page.locator("#taskList > li").nth(1)
+            await card_new.locator("[data-task-edit]").click()
+            unsupported_editor = card_new.locator("[data-task-editor]")
+            await unsupported_editor.wait_for(state="visible")
+            unsupported = unsupported_editor.locator(
+                "[data-task-editor-unsupported]"
+            )
+            assert await unsupported.is_visible()
+            assert "Inline editing is not available" in await unsupported.inner_text()
+            assert "missing_award" in await unsupported.inner_text()
+            assert await unsupported_editor.locator(
+                "[data-task-editor-form]"
+            ).count() == 0
+            await unsupported_editor.locator("[data-task-editor-cancel]").click()
+            await unsupported_editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+
+            # Registering a new task type is enough to get a working editor.
+            await page.evaluate("""() => {
+                window.ScoutTaskEditor.registerTaskTypeEditor("missing_award", {
+                    label: "Award received",
+                    form: {
+                        fields: [
+                            {
+                                name: "label",
+                                label: "Task label",
+                                type: "text",
+                                required: true,
+                                help: "Shown as the task title in results."
+                            },
+                            {
+                                name: "action",
+                                label: "What to do",
+                                type: "textarea",
+                                rows: 2,
+                                required: true,
+                                help: "Tell editors which award to add."
+                            },
+                            {
+                                name: "hint",
+                                label: "Where to look",
+                                type: "textarea",
+                                rows: 2,
+                                required: false,
+                                help: "Optional source suggestions."
+                            },
+                            {
+                                name: "note",
+                                label: "Reviewer note",
+                                type: "text",
+                                required: false,
+                                help: "Optional internal note."
+                            }
+                        ]
+                    },
+                    buildPayload: (task, values) => ({
+                        ...task,
+                        label: values.label || task.qid,
+                        action: values.action || task.action || "",
+                        hint: values.hint || null,
+                        note: values.note || null
+                    }),
+                    successMessage: (task) => (
+                        `Award task guidance saved for ${task.qid}.`
+                    )
+                });
+                renderTasks();
+            }""")
+
+            trigger_new = card_new.locator("[data-task-edit]")
+            editor_new = card_new.locator("[data-task-editor]")
+            await trigger_new.click()
+            await editor_new.wait_for(state="visible")
+            assert await editor_new.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_award"
+            )
+            form_new = editor_new.locator("[data-task-editor-form]")
+            await form_new.wait_for(state="visible")
+            note_field = editor_new.locator('[data-task-editor-field="note"]')
+            assert await note_field.is_visible()
+            assert await note_field.locator("input[name=\"note\"]").count() == 1
+            await editor_new.locator('input[name="label"]').fill(
+                "Updated Award Task"
+            )
+            await editor_new.locator('textarea[name="action"]').fill(
+                "Nominate a notable award"
+            )
+            await note_field.locator('input[name="note"]').fill("Award note")
+            await editor_new.locator("[data-task-editor-submit]").click()
+            await editor_new.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await card_new.locator(".task-title").inner_text() == (
+                "Updated Award Task"
+            )
+            status = page.locator("[data-task-editor-status]")
+            assert await status.is_visible()
+            assert await status.inner_text() == (
+                "Award task guidance saved for Q602."
+            )
+            assert await page.inner_text("#taskCount") == "2 tasks"
+            assert await page.is_visible("#resultsBar")
+
+            # Built-in registrations use their own task-specific success message.
+            await card_known.locator("[data-task-edit]").click()
+            editor_known = card_known.locator("[data-task-editor]")
+            await editor_known.wait_for(state="visible")
+            await editor_known.locator("[data-task-editor-submit]").click()
+            await editor_known.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await status.inner_text() == (
+                "Date of birth task guidance saved for Q601."
+            )
+            assert await page.inner_text("#taskCount") == "2 tasks"
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_task_type_editor_registry(live_server):
+    _run_browser_scenario(_task_type_registry_flow, live_server)
+
+
+async def _missing_genre_single_value_flow(base_url):
+    task = _task_payload(
+        qid="Q701",
+        label="Genre Task",
+        task_type="missing_genre",
+        message="Missing music genre",
+        action="Add the genre (e.g., Afrobeats, Hip-hop)",
+        property_label="Genre (P136)",
+        difficulty="intermediate",
+        hint="Check album liner notes or music journalism.",
+    )
+    payload = _response_payload([task], total=1)
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            card = page.locator("#taskList > li").first
+            trigger = card.locator("[data-task-edit]")
+            editor = card.locator("[data-task-editor]")
+            await trigger.click()
+            await editor.wait_for(state="visible")
+            assert await editor.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_genre"
+            )
+
+            genre_field = editor.locator(
+                '[data-task-editor-field="genre"]'
+            )
+            assert await genre_field.is_visible()
+            assert "Genre value" in await genre_field.locator("label").inner_text()
+            assert await genre_field.locator(
+                ".task-editor-required"
+            ).count() == 1
+            genre_input = genre_field.locator('input[name="genre"]')
+            assert await genre_input.count() == 1
+            assert await genre_input.get_attribute("type") == "text"
+            assert await genre_input.get_attribute("required") is not None
+            assert await genre_input.get_attribute("aria-required") == "true"
+            assert await genre_input.get_attribute("multiple") is None
+            genre_help = await genre_field.locator(
+                ".task-editor-field-help"
+            ).inner_text()
+            assert "one genre per save" in genre_help
+            assert "separate submissions" in genre_help
+            assert await editor.locator('input[name="genre"]').count() == 1
+
+            registry_contract = await page.evaluate("""() => {
+                const api = window.ScoutTaskEditor;
+                const entry = api.getTaskTypeEditor("missing_genre");
+                const field = entry.form.fields.find(
+                    item => item.name === "genre"
+                );
+                const baseTask = {
+                    qid: "Q701",
+                    taskType: "missing_genre",
+                    label: "Genre Task",
+                    action: "Old action",
+                    hint: "Old hint"
+                };
+                const values = {
+                    label: "Genre Task",
+                    action: "New action",
+                    hint: "New hint"
+                };
+                const payload = entry.buildPayload(baseTask, {
+                    ...values,
+                    genre: "  Afrobeats  "
+                });
+                const clearedPayload = entry.buildPayload(baseTask, {
+                    ...values,
+                    genre: ""
+                });
+                return {
+                    fieldName: field.name,
+                    fieldRequired: Boolean(field.required),
+                    fieldMultiple: field.multiple,
+                    genre: payload.genre,
+                    genreType: typeof payload.genre,
+                    hasGenres: Object.prototype.hasOwnProperty.call(
+                        payload,
+                        "genres"
+                    ),
+                    clearedGenre: clearedPayload.genre,
+                    clearedHasGenres: Object.prototype.hasOwnProperty.call(
+                        clearedPayload,
+                        "genres"
+                    )
+                };
+            }""")
+            assert registry_contract["fieldName"] == "genre"
+            assert registry_contract["fieldRequired"] is True
+            assert registry_contract["fieldMultiple"] is False
+            assert registry_contract["genre"] == "Afrobeats"
+            assert registry_contract["genreType"] == "string"
+            assert registry_contract["hasGenres"] is False
+            assert registry_contract["clearedGenre"] is None
+            assert registry_contract["clearedHasGenres"] is False
+
+            validation = editor.locator("[data-task-editor-validation]")
+            submit_button = editor.locator("[data-task-editor-submit]")
+            await submit_button.click()
+            await validation.wait_for(state="visible")
+            assert "Enter one genre value." in await validation.inner_text()
+            assert await genre_input.get_attribute("aria-invalid") == "true"
+            assert await genre_field.locator("[data-field-error]").is_visible()
+            assert await editor.is_visible()
+            assert "editor=Q701%3Amissing_genre" in page.url
+
+            await genre_input.fill("Afrobeats")
+            assert await validation.is_hidden()
+            assert await genre_input.get_attribute("aria-invalid") is None
+            await submit_button.click()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            status = page.locator("[data-task-editor-status]")
+            assert await status.is_visible()
+            assert await status.inner_text() == (
+                "Genre task guidance saved for Q701."
+            )
+            stored = await page.evaluate("""() => {
+                const task = currentTasks[0];
+                return {
+                    genre: task.genre,
+                    hasGenres: Object.prototype.hasOwnProperty.call(
+                        task,
+                        "genres"
+                    )
+                };
+            }""")
+            assert stored["genre"] == "Afrobeats"
+            assert stored["hasGenres"] is False
+
+            await trigger.click()
+            await editor.wait_for(state="visible")
+            assert await genre_input.input_value() == "Afrobeats"
+            await editor.locator("[data-task-editor-cancel]").click()
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_missing_genre_single_value_editor(live_server):
+    _run_browser_scenario(_missing_genre_single_value_flow, live_server)
+
+
+async def _missing_description_language_flow(base_url):
+    tasks = [
+        _task_payload(
+            qid="Q801",
+            label="French Description Task",
+            task_type="missing_description",
+            message="Missing description",
+            action="Write a description",
+            property_label="Description",
+            difficulty="beginner",
+            hint="Check reliable sources.",
+        ),
+        _task_payload(
+            qid="Q802",
+            label="English Description Task",
+            task_type="missing_description",
+            message="Missing description",
+            action="Write a description",
+            property_label="Description",
+            difficulty="beginner",
+            hint="Check reliable sources.",
+        ),
+        _task_payload(
+            qid="Q803",
+            label="Spanish Description Task",
+            task_type="missing_description",
+            message="Missing description",
+            action="Write a description",
+            property_label="Description",
+            difficulty="beginner",
+            hint="Check reliable sources.",
+        ),
+        _task_payload(
+            qid="Q804",
+            label="Unspecified Language Task",
+            task_type="missing_description",
+            message="Missing description",
+            action="Write a description",
+            property_label="Description",
+            difficulty="beginner",
+            hint="Check reliable sources.",
+        ),
+    ]
+    tasks[0]["language"] = "fr"
+    tasks[1]["language"] = "en"
+    tasks[2]["language"] = "es"
+    payload = _response_payload(tasks, total=4)
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            registry_contract = await page.evaluate("""() => {
+                const api = window.ScoutTaskEditor;
+                const entry = api.getTaskTypeEditor("missing_description");
+                const field = entry.form.fields.find(
+                    item => item.name === "language"
+                );
+                const baseTask = {
+                    qid: "Q899",
+                    taskType: "missing_description",
+                    label: "Label",
+                    action: "Action",
+                    hint: "Hint"
+                };
+                const values = {
+                    label: "New label",
+                    action: "New action",
+                    hint: "New hint"
+                };
+                const built = {};
+                ["fr", "es", "zh-hans", "en"].forEach(code => {
+                    const task = { ...baseTask, language: code };
+                    built[code] = entry.buildPayload(task, values).language;
+                });
+                const missingPayload = entry.buildPayload(baseTask, values);
+                return {
+                    fieldType: field.type,
+                    fieldLabel: field.label,
+                    fieldRequired: Boolean(field.required),
+                    built,
+                    missingLanguage: missingPayload.language,
+                    missingHasLanguage: Object.prototype.hasOwnProperty.call(
+                        missingPayload,
+                        "language"
+                    )
+                };
+            }""")
+            assert registry_contract["fieldType"] == "language"
+            assert registry_contract["fieldLabel"] == "Description language"
+            assert registry_contract["fieldRequired"] is False
+            assert registry_contract["built"] == {
+                "fr": "fr",
+                "es": "es",
+                "zh-hans": "zh-hans",
+                "en": "en",
+            }
+            assert registry_contract["missingLanguage"] is None
+            assert registry_contract["missingHasLanguage"] is True
+
+            card_fr = page.locator("#taskList > li").nth(0)
+            trigger_fr = card_fr.locator("[data-task-edit]")
+            editor_fr = card_fr.locator("[data-task-editor]")
+            await trigger_fr.click()
+            await editor_fr.wait_for(state="visible")
+
+            language_field = editor_fr.locator(
+                '[data-task-editor-field="language"]'
+            )
+            assert await language_field.is_visible()
+            assert await editor_fr.locator(".task-editor-heading").inner_text() == (
+                "Edit task: missing_description"
+            )
+            assert "Description language" in await language_field.locator(
+                ".task-editor-language-label"
+            ).inner_text()
+            assert "task metadata" in await language_field.locator(
+                ".task-editor-field-help"
+            ).inner_text()
+            language_panel = language_field.locator(
+                "[data-task-editor-language]"
+            )
+            assert await language_panel.get_attribute(
+                "data-language-code"
+            ) == "fr"
+            assert await language_field.locator(
+                "[data-task-editor-language-name]"
+            ).inner_text() == "French"
+            assert await language_field.locator(
+                "[data-task-editor-language-code]"
+            ).inner_text() == "fr"
+            guidance_fr = await language_field.locator(
+                "[data-task-editor-language-guidance]"
+            ).inner_text()
+            assert "French (fr)" in guidance_fr
+            assert "language code fr" in guidance_fr
+            assert "saved" in guidance_fr
+            mismatch_fr = await language_field.locator(
+                "[data-task-editor-language-mismatch]"
+            ).inner_text()
+            assert "English (en)" in mismatch_fr
+            assert "French (fr)" in mismatch_fr
+            assert await editor_fr.locator('[name="language"]').count() == 0
+
+            await editor_fr.locator('textarea[name="hint"]').fill(
+                "Check French-language sources."
+            )
+            await editor_fr.locator("[data-task-editor-submit]").click()
+            await editor_fr.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            status = page.locator("[data-task-editor-status]")
+            assert await status.is_visible()
+            assert await status.inner_text() == (
+                "Description task guidance saved for Q801."
+            )
+            saved = await page.evaluate("""() => {
+                const task = currentTasks[0];
+                return { language: task.language, hint: task.hint };
+            }""")
+            assert saved == {
+                "language": "fr",
+                "hint": "Check French-language sources.",
+            }
+
+            await trigger_fr.click()
+            await editor_fr.wait_for(state="visible")
+            assert await editor_fr.locator(
+                "[data-task-editor-language-code]"
+            ).inner_text() == "fr"
+            await editor_fr.locator("[data-task-editor-cancel]").click()
+            await editor_fr.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+
+            card_en = page.locator("#taskList > li").nth(1)
+            editor_en = card_en.locator("[data-task-editor]")
+            await card_en.locator("[data-task-edit]").click()
+            await editor_en.wait_for(state="visible")
+            language_en = editor_en.locator(
+                '[data-task-editor-field="language"]'
+            )
+            assert await language_en.locator(
+                "[data-task-editor-language-code]"
+            ).inner_text() == "en"
+            assert await language_en.locator(
+                "[data-task-editor-language-name]"
+            ).inner_text() == "English"
+            guidance_en = await language_en.locator(
+                "[data-task-editor-language-guidance]"
+            ).inner_text()
+            assert "English (en)" in guidance_en
+            assert "language code en" in guidance_en
+            assert await language_en.locator(
+                "[data-task-editor-language-mismatch]"
+            ).count() == 0
+            await editor_en.locator("[data-task-editor-cancel]").click()
+            await editor_en.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+
+            card_es = page.locator("#taskList > li").nth(2)
+            editor_es = card_es.locator("[data-task-editor]")
+            await card_es.locator("[data-task-edit]").click()
+            await editor_es.wait_for(state="visible")
+            language_es = editor_es.locator(
+                '[data-task-editor-field="language"]'
+            )
+            assert await language_es.locator(
+                "[data-task-editor-language-code]"
+            ).inner_text() == "es"
+            assert await language_es.locator(
+                "[data-task-editor-language-name]"
+            ).inner_text() == "Spanish"
+            mismatch_es = await language_es.locator(
+                "[data-task-editor-language-mismatch]"
+            ).inner_text()
+            assert "Spanish (es)" in mismatch_es
+            assert "English (en)" in mismatch_es
+            await editor_es.locator("[data-task-editor-cancel]").click()
+            await editor_es.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+
+            card_missing = page.locator("#taskList > li").nth(3)
+            editor_missing = card_missing.locator("[data-task-editor]")
+            await card_missing.locator("[data-task-edit]").click()
+            await editor_missing.wait_for(state="visible")
+            language_missing = editor_missing.locator(
+                '[data-task-editor-field="language"]'
+            )
+            missing_notice = language_missing.locator(
+                "[data-task-editor-language-missing]"
+            )
+            assert await missing_notice.is_visible()
+            assert await missing_notice.inner_text() == (
+                "Language not specified in task metadata."
+            )
+            assert await language_missing.locator(
+                "[data-task-editor-language-code]"
+            ).count() == 0
+            assert await language_missing.locator(
+                "[data-task-editor-language-mismatch]"
+            ).count() == 0
+            await editor_missing.locator("[data-task-editor-submit]").click()
+            await editor_missing.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            assert await status.inner_text() == (
+                "Description task guidance saved for Q804."
+            )
+            missing_saved = await page.evaluate("""() => {
+                const task = currentTasks[3];
+                return {
+                    language: task.language,
+                    hasLanguage: Object.prototype.hasOwnProperty.call(
+                        task,
+                        "language"
+                    )
+                };
+            }""")
+            assert missing_saved == {"language": None, "hasLanguage": True}
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_missing_description_language_editor(live_server):
+    _run_browser_scenario(_missing_description_language_flow, live_server)
+
+
+async def _inline_edit_funnel_analytics_flow(base_url):
+    tasks = [
+        _task_payload(
+            qid="Q901",
+            label="Analytics Task",
+            task_type="missing_birthdate",
+            message="Missing date of birth",
+            action="Add a birth date",
+            property_label="Date of Birth (P569)",
+            difficulty="beginner",
+            hint="Use a reliable source.",
+        ),
+        _task_payload(
+            qid="Q902",
+            label="Genre Analytics Task",
+            task_type="missing_genre",
+            message="Missing music genre",
+            action="Add a genre",
+            property_label="Genre (P136)",
+            difficulty="intermediate",
+            hint="Check music sources.",
+        ),
+        _task_payload(
+            qid="Q903",
+            label="Broken Task",
+            task_type="missing_broken",
+            message="Broken task",
+            action="Test failure handling",
+            property_label="Broken (P999)",
+            difficulty="beginner",
+            hint="None.",
+        ),
+    ]
+    payload = _response_payload(tasks, total=3)
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            analytics_requests = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.on(
+                "request",
+                lambda request: analytics_requests.append(request.url)
+                if request.url.endswith("/api/tasks/editor-events")
+                else None,
+            )
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                window.__analyticsRecorder = (
+                    analytics.createFakeEditEventRecorder()
+                );
+                analytics.setEditEventRecorder(window.__analyticsRecorder);
+                window.ScoutTaskEditor.registerTaskTypeEditor(
+                    "missing_broken",
+                    {
+                        label: "Broken",
+                        form: {
+                            fields: [
+                                {
+                                    name: "label",
+                                    label: "Task label",
+                                    type: "text",
+                                    required: true,
+                                    help: "Shown as the task title."
+                                },
+                                {
+                                    name: "action",
+                                    label: "What to do",
+                                    type: "textarea",
+                                    rows: 2,
+                                    required: true,
+                                    help: "Tell editors what to do."
+                                },
+                                {
+                                    name: "hint",
+                                    label: "Where to look",
+                                    type: "textarea",
+                                    rows: 2,
+                                    required: false,
+                                    help: "Optional suggestions."
+                                }
+                            ]
+                        },
+                        buildPayload: function () {
+                            throw new Error("simulated payload failure");
+                        },
+                        successMessage: "Broken task saved."
+                    }
+                );
+            }""")
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            card_birthdate = page.locator("#taskList > li").nth(0)
+            trigger_birthdate = card_birthdate.locator("[data-task-edit]")
+            editor_birthdate = card_birthdate.locator("[data-task-editor]")
+
+            await trigger_birthdate.click()
+            await editor_birthdate.wait_for(state="visible")
+            events = await page.evaluate(
+                "() => window.__analyticsRecorder.events.map("
+                "event => ({ ...event }))"
+            )
+            assert events == [{
+                "event": "editor_opened",
+                "taskType": "missing_birthdate",
+            }]
+
+            await editor_birthdate.locator(
+                "[data-task-editor-cancel]"
+            ).click()
+            await editor_birthdate.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            events = await page.evaluate(
+                "() => window.__analyticsRecorder.events.map("
+                "event => ({ ...event }))"
+            )
+            assert events == [
+                {"event": "editor_opened", "taskType": "missing_birthdate"},
+                {"event": "editor_cancelled", "taskType": "missing_birthdate"},
+            ]
+
+            await trigger_birthdate.click()
+            await editor_birthdate.wait_for(state="visible")
+            await editor_birthdate.locator('input[name="label"]').fill(
+                "Secret Private Label Value"
+            )
+            await editor_birthdate.locator('textarea[name="hint"]').fill(
+                "Secret Hint Value"
+            )
+            await editor_birthdate.locator("[data-task-editor-submit]").click()
+            await editor_birthdate.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            events = await page.evaluate(
+                "() => window.__analyticsRecorder.events.map("
+                "event => ({ ...event }))"
+            )
+            assert events == [
+                {"event": "editor_opened", "taskType": "missing_birthdate"},
+                {"event": "editor_cancelled", "taskType": "missing_birthdate"},
+                {"event": "editor_opened", "taskType": "missing_birthdate"},
+                {"event": "editor_submitted", "taskType": "missing_birthdate"},
+                {"event": "editor_succeeded", "taskType": "missing_birthdate"},
+            ]
+            serialized_events = json.dumps(events)
+            assert "Secret Private Label Value" not in serialized_events
+            assert "Secret Hint Value" not in serialized_events
+            assert "Q901" not in serialized_events
+            assert all(
+                set(event) == {"event", "taskType"}
+                for event in events
+            )
+
+            # Invalid submissions do not emit submitted/succeeded events.
+            await trigger_birthdate.click()
+            await editor_birthdate.wait_for(state="visible")
+            label_input = editor_birthdate.locator('input[name="label"]')
+            await label_input.fill("")
+            await editor_birthdate.locator("[data-task-editor-submit]").click()
+            validation = editor_birthdate.locator(
+                "[data-task-editor-validation]"
+            )
+            await validation.wait_for(state="visible")
+            events = await page.evaluate(
+                "() => window.__analyticsRecorder.events.map("
+                "event => ({ ...event }))"
+            )
+            assert len(events) == 6  # only the reopened editor_opened event
+
+            await editor_birthdate.locator(
+                "[data-task-editor-cancel]"
+            ).click()
+            overlay = page.locator("[data-task-discard-overlay]")
+            await overlay.wait_for(state="visible")
+            await overlay.locator("[data-task-discard-confirm]").click()
+            await overlay.wait_for(state="hidden")
+            await editor_birthdate.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            events = await page.evaluate(
+                "() => window.__analyticsRecorder.events.map("
+                "event => ({ ...event }))"
+            )
+            assert events[-1] == {
+                "event": "editor_cancelled",
+                "taskType": "missing_birthdate",
+            }
+
+            # A failing payload builder records submitted then failed, and the
+            # editor stays open for the contributor to recover or cancel.
+            card_broken = page.locator("#taskList > li").nth(2)
+            editor_broken = card_broken.locator("[data-task-editor]")
+            await card_broken.locator("[data-task-edit]").click()
+            await editor_broken.wait_for(state="visible")
+            await editor_broken.locator("[data-task-editor-submit]").click()
+            assert await editor_broken.is_visible()
+            assert await editor_broken.get_attribute(
+                "data-submitting"
+            ) == "false"
+            events = await page.evaluate(
+                "() => window.__analyticsRecorder.events.map("
+                "event => ({ ...event }))"
+            )
+            assert events[-2:] == [
+                {"event": "editor_submitted", "taskType": "missing_broken"},
+                {"event": "editor_failed", "taskType": "missing_broken"},
+            ]
+            await editor_broken.locator(
+                "[data-task-editor-cancel]"
+            ).click()
+            await editor_broken.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            events = await page.evaluate(
+                "() => window.__analyticsRecorder.events.map("
+                "event => ({ ...event }))"
+            )
+            assert events[-1] == {
+                "event": "editor_cancelled",
+                "taskType": "missing_broken",
+            }
+            assert all(
+                set(event) == {"event", "taskType"}
+                for event in events
+            )
+
+            registry_contract = await page.evaluate("""() => {
+                const analytics = window.ScoutEditAnalytics;
+                const expectedEvents = [
+                    "editor_opened",
+                    "editor_cancelled",
+                    "editor_submitted",
+                    "editor_succeeded",
+                    "editor_already_resolved",
+                    "editor_conflicted",
+                    "editor_failed"
+                ];
+                const taskTypes = [
+                    "missing_birthdate",
+                    "missing_genre",
+                    "missing_description",
+                    "missing_reference",
+                    "missing_official_website",
+                    "missing_place_of_birth"
+                ];
+                window.__analyticsRecorder.clear();
+                const recorded = analytics.EVENTS.map((eventName, index) => {
+                    const taskType = taskTypes[index % taskTypes.length];
+                    return analytics.recordEvent(eventName, taskType);
+                });
+                const stored = window.__analyticsRecorder.events.map(
+                    event => ({ ...event })
+                );
+                const extraArguments = analytics.recordEvent(
+                    "editor_opened",
+                    "missing_genre",
+                    { label: "Secret extra value", username: "EditorOne" }
+                );
+                const invalid = [
+                    analytics.recordEvent("unknown_event", "missing_birthdate"),
+                    analytics.recordEvent("editor_opened", "free text value"),
+                    analytics.buildEventPayload("editor_opened", "EditorOne"),
+                    analytics.buildEventPayload(
+                        "editor_opened",
+                        "missing_birthdate<script>"
+                    )
+                ];
+                return {
+                    events: analytics.EVENTS,
+                    expectedEvents: expectedEvents,
+                    recorded: recorded,
+                    stored: stored,
+                    extraArguments: extraArguments,
+                    invalid: invalid
+                };
+            }""")
+            assert registry_contract["events"] == (
+                registry_contract["expectedEvents"]
+            )
+            assert registry_contract["invalid"] == [None, None, None, None]
+            assert registry_contract["extraArguments"] == {
+                "event": "editor_opened",
+                "taskType": "missing_genre",
+            }
+            assert registry_contract["recorded"] == registry_contract["stored"]
+            assert len(registry_contract["stored"]) == 7
+            assert all(
+                set(event) == {"event", "taskType"}
+                for event in registry_contract["stored"]
+            )
+            assert all(
+                event["taskType"] in {
+                    "missing_birthdate",
+                    "missing_genre",
+                    "missing_description",
+                    "missing_reference",
+                    "missing_official_website",
+                    "missing_place_of_birth",
+                }
+                for event in registry_contract["stored"]
+            )
+            assert analytics_requests == []
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_edit_funnel_analytics(live_server):
+    _run_browser_scenario(_inline_edit_funnel_analytics_flow, live_server)
+
+
+async def _duplicate_submit_request_flow(base_url):
+    task = _task_payload(
+        qid="Q42",
+        label="Example Musician",
+        task_type="missing_birthdate",
+        difficulty="beginner",
+    )
+    payload = _response_payload([task], total=1)
+    edit_requests = []
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async def mock_edit(route):
+        request = route.request
+        try:
+            body = request.post_data_json
+        except Exception:
+            body = None
+        edit_requests.append({
+            "method": request.method,
+            "headers": request.headers,
+            "json": body,
+        })
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"status": "saved"}),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.route(re.compile(r".*/api/tasks/edits$"), mock_edit)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            csrf_token = await page.evaluate(
+                "() => document.querySelector("
+                "'meta[name=\"csrf-token\"]').content"
+            )
+            assert csrf_token
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            card = page.locator("#taskList > li").first
+            editor = card.locator("[data-task-editor]")
+            await card.locator("[data-task-edit]").click()
+            await editor.wait_for(state="visible")
+            await editor.locator('input[name="label"]').fill(
+                "Rapid Save Label"
+            )
+            await page.evaluate("""() => {
+                const form = document.querySelector(
+                    "#taskList [data-task-editor-form]"
+                );
+                form.dispatchEvent(new Event("submit", {
+                    bubbles: true,
+                    cancelable: true
+                }));
+                form.dispatchEvent(new Event("submit", {
+                    bubbles: true,
+                    cancelable: true
+                }));
+            }""")
+            await editor.wait_for(state="hidden")
+            await page.wait_for_function(
+                "!new URLSearchParams(window.location.search).has('editor')"
+            )
+            for _ in range(20):
+                if edit_requests:
+                    break
+                await page.wait_for_timeout(50)
+            await page.wait_for_timeout(150)
+
+            assert len(edit_requests) == 1
+            sent = edit_requests[0]
+            assert sent["method"] == "POST"
+            assert sent["headers"].get("x-csrf-token") == csrf_token
+            assert sent["json"]["qid"] == "Q42"
+            assert sent["json"]["taskType"] == "missing_birthdate"
+            assert sent["json"]["changes"]["label"] == "Rapid Save Label"
+            assert await page.locator(
+                "[data-task-editor-status]"
+            ).inner_text() == "Date of birth task guidance saved for Q42."
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_edit_duplicate_submit_guard(live_server):
+    _run_browser_scenario(_duplicate_submit_request_flow, live_server)
+
+
+async def _feature_flag_disabled_flow(base_url):
+    task = _task_payload()
+    payload = _response_payload([task], total=1)
+
+    async def mock_finder(route):
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    async with playwright_api.async_playwright() as playwright:
+        browser = await _launch_browser(playwright)
+        try:
+            page = await browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            await page.route(re.compile(r".*/api/tasks/\?.*"), mock_finder)
+            await page.goto(base_url, wait_until="domcontentloaded")
+            await page.wait_for_function(
+                "document.querySelector('#country').options.length > 0"
+            )
+            assert await page.get_attribute(
+                "body", "data-inline-editing-enabled"
+            ) == "false"
+            await page.select_option("#type", "any")
+            await page.click("#findBtn")
+            await page.wait_for_selector("#taskList > li")
+
+            assert await page.locator(
+                "#taskList [data-task-edit]"
+            ).count() == 0
+            assert await page.locator("#taskList .task-edit").count() == 0
+            assert await page.locator("#taskList .task-title").is_visible()
+
+            await page.goto(
+                f"{base_url}/tasks/Q42/missing_birthdate"
+                "?label=Example%20Musician",
+                wait_until="domcontentloaded",
+            )
+            assert await page.get_attribute(
+                "body", "data-inline-editing-enabled"
+            ) == "false"
+            assert await page.locator("[data-task-detail-edit]").count() == 0
+            assert await page.locator("[data-task-edit]").count() == 0
+            assert await page.locator(
+                "#taskDetailEditorMount [data-task-editor]"
+            ).count() == 0
+            assert await page.locator(
+                ".task-detail-edit-link"
+            ).is_visible()
+            assert page_errors == []
+        finally:
+            await browser.close()
+
+
+def test_browser_smoke_inline_editing_feature_flag_disabled(
+    live_server_editing_disabled,
+):
+    _run_browser_scenario(
+        _feature_flag_disabled_flow,
+        live_server_editing_disabled,
+    )

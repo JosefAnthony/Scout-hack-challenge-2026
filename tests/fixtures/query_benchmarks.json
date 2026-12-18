@@ -1,0 +1,28 @@
+{
+  "benchmarks": [
+    {
+      "name": "musician_missing_birthdate",
+      "country": "nigeria",
+      "topic": "musicians",
+      "task_type": "missing_birthdate"
+    },
+    {
+      "name": "footballer_missing_description",
+      "country": "nigeria",
+      "topic": "footballers",
+      "task_type": "missing_description"
+    },
+    {
+      "name": "broad_topic_missing_birthdate",
+      "country": "all",
+      "topic": "all",
+      "task_type": "missing_birthdate"
+    },
+    {
+      "name": "politician_missing_description",
+      "country": "ghana",
+      "topic": "politicians",
+      "task_type": "missing_description"
+    }
+  ]
+}

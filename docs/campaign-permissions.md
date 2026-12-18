@@ -2,7 +2,7 @@
 
 ## Permission matrix
 
-| Role | View published campaigns | View drafts and unpublished campaigns | Create drafts | Edit campaigns | Publish or unpublish | Archive | Delete |
+| Role | View published campaigns | View drafts and unpublished campaigns | Create drafts | Edit campaigns | Publish or unpublish | Archive (specified, not implemented) | Delete |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Public visitor | Yes | No | No | No | No | Not available | Not available |
 | Signed-in non-maintainer | Yes | No | No | No | No | Not available | Not available |
@@ -11,8 +11,11 @@
 New campaigns are private drafts and can be saved as a draft or published
 immediately from the creation form. Publishing and unpublishing are reversible
 visibility changes; unpublishing preserves campaign details and task
-assignments. Archive and delete operations do not exist and are not granted to
-any role.
+assignments. The [campaign lifecycle](campaign-lifecycle.md) specifies a future
+`archived` state whose archive and restore transitions are maintainer-only, but
+no archive/restore route or dashboard control exists yet. Archive is therefore
+not available to any role. Delete is outside the lifecycle and is not granted
+to any role.
 
 The campaign creator does not receive separate ownership permissions. Create,
 edit, preview, publish, and unpublish permissions are global: every configured
@@ -50,7 +53,18 @@ own.
   only. Drafts and unpublished campaigns remain available only to authorized
   maintainers through the management dashboard and preview routes.
 
+## Review state
+
+There is no separate review state or reviewer role. Drafts are private,
+maintainers can preview appearance and matching tasks, and publishing requires
+an explicit confirmation dialog. A single maintainer role performs creation,
+review, and publication. Adding multi-person review later requires a distinct
+reviewer role, new permissions, and a `pending_review` lifecycle state; see
+[Campaign lifecycle](campaign-lifecycle.md).
+
 ## Approval
 
 This permission matrix was approved during task scoping on 2026-12-14. The
-application does not store an individual approver identity.
+lifecycle rules and the no-separate-review-state decision are recorded in
+[Campaign lifecycle](campaign-lifecycle.md). The application does not store an
+individual approver identity.

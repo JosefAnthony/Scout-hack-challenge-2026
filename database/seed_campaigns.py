@@ -2,10 +2,12 @@ import json
 from contextlib import closing
 
 from database.db import BASE_DIR, ensure_schema, get_connection
+from services.campaign_dates import normalize_campaign_dates
 from services.property_catalog import campaign_task_types_are_valid
 
 
 SEED_FILE = BASE_DIR / "data" / "seed_campaigns.json"
+MAX_CAMPAIGN_EVENT_LENGTH = 120
 
 
 def _load_campaigns():
@@ -34,6 +36,25 @@ def _load_campaigns():
             for field in required_fields[:-1]
         ):
             raise ValueError("Campaign seed entries must include all metadata fields")
+        event = campaign.get("event")
+        if event is not None and (
+            not isinstance(event, str)
+            or not event.strip()
+            or event != event.strip()
+            or len(event) > MAX_CAMPAIGN_EVENT_LENGTH
+        ):
+            raise ValueError(
+                f"Campaign '{campaign.get('id')}' has invalid event metadata"
+            )
+        try:
+            campaign["start_date"], campaign["end_date"] = normalize_campaign_dates(
+                campaign.get("start_date"),
+                campaign.get("end_date"),
+            )
+        except ValueError as exc:
+            raise ValueError(
+                f"Campaign '{campaign['id']}' has invalid schedule dates: {exc}"
+            ) from exc
         task_types = campaign.get("task_types")
         if (
             not isinstance(task_types, list)
@@ -68,8 +89,9 @@ def seed_campaigns():
                 inserted = conn.execute(
                     """
                     INSERT INTO campaigns (
-                        id, name, description, country, geographic_scope, topic, image_url, status, position
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        id, name, description, country, geographic_scope, topic,
+                        event, start_date, end_date, image_url, status, position
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO NOTHING
                     """,
                     (
@@ -79,6 +101,9 @@ def seed_campaigns():
                         campaign["country"],
                         campaign["geographic_scope"],
                         campaign["topic"],
+                        campaign.get("event"),
+                        campaign["start_date"],
+                        campaign["end_date"],
                         campaign.get("image_url"),
                         campaign["status"],
                         position,

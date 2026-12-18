@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Create a Scout campaign as a draft or publish it immediately.">
     <title>New campaign — Scout</title>
-    <link rel="stylesheet" href="/static/style.css?v=13">
+    <link rel="stylesheet" href="/static/style.css?v=14">
+    <script src="/static/campaign-task-preview.js?v=1" defer></script>
 </head>
 <body>
 <header class="site-header"><div class="inner">
@@ -50,6 +51,16 @@
                 <input name="geographic_scope" type="text" maxlength="120" required value="{{ values.geographic_scope }}">
             </label>
         </div>
+        <div class="campaign-edit-grid">
+            <label>Start date (optional)
+                <input name="start_date" type="date" value="{{ values.start_date or '' }}">
+            </label>
+            <label>End date (optional)
+                <input name="end_date" type="date" value="{{ values.end_date or '' }}"
+                       aria-describedby="campaign-date-help">
+            </label>
+        </div>
+        <small class="campaign-field-help" id="campaign-date-help">Dates use the UTC calendar. The end date remains active through that day.</small>
         <label>Campaign banner image URL (optional)
             <input name="image_url" type="url" maxlength="2048" value="{{ values.image_url or '' }}"
                    placeholder="https://upload.wikimedia.org/..." aria-describedby="campaign-image-help">
@@ -85,8 +96,13 @@
                     type="submit" name="action" value="draft">Save as draft</button>
             <button class="campaign-action" type="submit"
                     name="action" value="publish">Save and publish</button>
+            <button class="campaign-action" type="button"
+                    data-campaign-task-preview
+                    data-campaign-task-preview-url="{{ url_for('campaign_tasks_preview') }}">Preview matching tasks</button>
             <a class="campaign-detail-link" href="{{ url_for('manage_campaigns') }}">Cancel</a>
         </div>
+        <div class="campaign-task-preview" data-campaign-task-preview-results
+             aria-live="polite" aria-atomic="true" hidden></div>
         <p class="campaign-edit-hint">
             Drafts stay private until published. Save and publish makes the
             campaign public immediately and records the publication.

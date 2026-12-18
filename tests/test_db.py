@@ -20,6 +20,8 @@ def test_ensure_schema_creates_tables(temp_db):
     assert "seen_tasks" in tables
     assert "refresh_requests" in tables
     assert "combo_tasks" in tables
+    assert "discovery_metrics" in tables
+    assert "discovery_sampling" in tables
     assert "campaigns" in tables
     assert "campaign_task_types" in tables
     assert "campaign_publication_history" in tables
@@ -166,7 +168,15 @@ def test_ensure_schema_migrates_campaign_publication_status(temp_db):
     published = conn.execute(
         "SELECT is_published FROM campaigns WHERE id = 'legacy_campaign'"
     ).fetchone()[0]
+    legacy_dates = conn.execute(
+        "SELECT start_date, end_date FROM campaigns WHERE id = 'legacy_campaign'"
+    ).fetchone()
     conn.close()
 
     assert "is_published" in columns
+    assert {
+        "start_date", "end_date", "image_url", "updated_at", "updated_by",
+        "revision",
+    } <= columns
     assert published == 1
+    assert legacy_dates == (None, None)

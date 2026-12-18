@@ -6,6 +6,8 @@
     "country": "nigeria",
     "geographic_scope": "Nigeria",
     "topic": "musicians",
+    "start_date": null,
+    "end_date": null,
     "status": "published",
     "task_types": [
       "missing_genre",
@@ -20,6 +22,8 @@
     "country": "ghana",
     "geographic_scope": "Ghana",
     "topic": "writers",
+    "start_date": null,
+    "end_date": null,
     "status": "published",
     "task_types": [
       "missing_birthdate",
@@ -34,6 +38,8 @@
     "country": "kenya",
     "geographic_scope": "Kenya",
     "topic": "politicians",
+    "start_date": null,
+    "end_date": null,
     "status": "draft",
     "task_types": [
       "missing_description",
@@ -48,6 +54,8 @@
     "country": "africa",
     "geographic_scope": "Across Africa",
     "topic": "women_scientists",
+    "start_date": null,
+    "end_date": null,
     "status": "archived",
     "task_types": [
       "missing_birthdate",

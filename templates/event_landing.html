@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="{{ ui_language.code }}" dir="{{ ui_language.dir }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Explore Scout events and discover Wikidata contribution campaigns.">
+    <title>Scout Event Hub</title>
+    <link rel="stylesheet" href="/static/style.css?v=16">
+</head>
+<body>
+    <header class="site-header">
+        <div class="inner">
+            <a class="brand" href="/">Scout</a>
+            <nav class="site-nav" aria-label="{{ t('scout-nav-label') }}">
+                <a href="/">{{ t('scout-nav-finder') }}</a>
+                <a href="/campaigns">{{ t('scout-nav-campaigns') }}</a>
+                {% if is_campaign_maintainer %}
+                <a href="/campaigns/manage">{{ t('scout-nav-manage-campaigns') }}</a>
+                {% endif %}
+                {% include "_account.html" %}
+                {% include "_language_selector.html" %}
+            </nav>
+        </div>
+    </header>
+
+    <main class="event-landing">
+        <section class="event-hero" aria-labelledby="event-title">
+            <p class="eyebrow">Discover. Contribute. Improve knowledge.</p>
+            <h1 id="event-title">Welcome to Scout Events</h1>
+            <p>
+                Scout helps contributors discover Wikidata tasks and improve
+                structured knowledge. Explore campaigns and take part in
+                activities that make knowledge more complete.
+            </p>
+            <a class="event-finder-link" href="/#finder">
+                Explore the task finder
+            </a>
+        </section>
+
+        <section class="event-campaigns" aria-labelledby="campaign-heading">
+            <h2 id="campaign-heading">Featured campaigns</h2>
+            <p>Explore published campaigns available through Scout.</p>
+
+            {% if campaigns %}
+            <div class="event-campaign-grid">
+                {% for campaign in campaigns %}
+                <article class="event-campaign-card">
+                    <h3>{{ campaign.name }}</h3>
+
+                    {% if campaign.description %}
+                    <p>{{ campaign.description }}</p>
+                    {% endif %}
+
+                    {% if campaign.country %}
+                    <p><strong>Country:</strong> {{ campaign.country }}</p>
+                    {% endif %}
+
+                    {% if campaign.topic %}
+                    <p><strong>Topic:</strong> {{ campaign.topic }}</p>
+                    {% endif %}
+
+                    <a href="{{ url_for('campaign_detail', campaign_id=campaign.id) }}">
+                        View campaign
+                    </a>
+                </article>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p role="status">No published campaigns are available at the moment.</p>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>

@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Edit a Scout campaign.">
     <title>Edit {{ campaign.name }} — Scout</title>
-    <link rel="stylesheet" href="/static/style.css?v=13">
+    <link rel="stylesheet" href="/static/style.css?v=14">
+    <script src="/static/campaign-task-preview.js?v=1" defer></script>
 </head>
 <body>
 <header class="site-header">
@@ -52,6 +53,17 @@
                 <input name="geographic_scope" type="text" maxlength="120" required value="{{ values.geographic_scope }}">
             </label>
         </div>
+        <div class="campaign-edit-grid">
+            <label>Start date (optional)
+                <input name="start_date" type="date" value="{{ values.start_date or '' }}"
+                       aria-describedby="campaign-date-help">
+            </label>
+            <label>End date (optional)
+                <input name="end_date" type="date" value="{{ values.end_date or '' }}"
+                       aria-describedby="campaign-date-help">
+            </label>
+        </div>
+        <small class="campaign-field-help" id="campaign-date-help">Dates use the UTC calendar. The end date remains active through that day.</small>
         <label>Campaign banner image URL (optional)
             <input name="image_url" type="url" maxlength="2048" value="{{ values.image_url or '' }}"
                    placeholder="https://upload.wikimedia.org/..." aria-describedby="campaign-image-help">
@@ -59,8 +71,11 @@
         </label>
         <label>Topic
             <select name="topic" required>
+                <option value="" disabled {% if not values.topic %}selected{% endif %}>Select a topic</option>
                 {% for value, label in topic_options %}
+                {% if value != "all" %}
                 <option value="{{ value }}"{% if values.topic == value %} selected{% endif %}>{{ label }}</option>
+                {% endif %}
                 {% endfor %}
             </select>
         </label>
@@ -84,8 +99,13 @@
             <button type="submit"
                     formaction="{{ url_for('preview_campaign', campaign_id=campaign.id) }}"
                     formmethod="post" formtarget="_blank">Preview appearance</button>
+            <button class="campaign-action" type="button"
+                    data-campaign-task-preview
+                    data-campaign-task-preview-url="{{ url_for('campaign_tasks_preview') }}">Preview matching tasks</button>
             <a class="campaign-detail-link" href="{{ url_for('manage_campaigns') }}">Cancel</a>
         </div>
+        <div class="campaign-task-preview" data-campaign-task-preview-results
+             aria-live="polite" aria-atomic="true" hidden></div>
     </form>
 </main>
 <footer class="site-footer"><div class="inner"><a href="/campaigns">Public campaigns</a></div></footer>

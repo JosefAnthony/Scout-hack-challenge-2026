@@ -204,6 +204,8 @@ def test_maintainer_can_edit_campaign_and_changes_are_public(client, temp_db):
             "description": "Updated campaign description.",
             "country": "Nigeria",
             "geographic_scope": "Nigeria",
+            "start_date": "2020-01-01",
+            "end_date": "9999-12-31",
             "topic": "musicians",
             "task_types": ["missing_birthdate"],
         },
@@ -214,6 +216,8 @@ def test_maintainer_can_edit_campaign_and_changes_are_public(client, temp_db):
         if item["id"] == "nigerian_musicians"
     )
     assert public_campaign["name"] == "Nigerian Musicians - updated"
+    assert public_campaign["start_date"] == "2020-01-01"
+    assert public_campaign["end_date"] == "9999-12-31"
     assert b"Nigerian Musicians - updated" in client.get(
         "/campaigns/nigerian_musicians"
     ).data
@@ -265,6 +269,99 @@ def test_campaign_update_validation_rejects_invalid_configuration():
         })
 
 
+@pytest.mark.parametrize("topic", ["all", "unsupported_topic"])
+def test_campaign_validation_requires_a_supported_topic(topic):
+    with pytest.raises(ValueError, match="supported topic"):
+        validate_campaign_update({
+            "name": "Valid campaign",
+            "description": "A valid description.",
+            "country": "Nigeria",
+            "geographic_scope": "Nigeria",
+            "topic": topic,
+            "task_types": ["missing_birthdate"],
+        })
+
+
+def test_campaign_validation_normalizes_optional_schedule_dates():
+    values = {
+        "name": "Scheduled campaign",
+        "description": "A campaign with date metadata.",
+        "country": "Nigeria",
+        "geographic_scope": "Nigeria",
+        "topic": "musicians",
+        "task_types": ["missing_birthdate"],
+    }
+
+    cleaned = validate_campaign_update({
+        **values,
+        "start_date": "2026-01-01",
+        "end_date": "2026-12-31",
+    })
+    assert cleaned["start_date"] == "2026-01-01"
+    assert cleaned["end_date"] == "2026-12-31"
+
+    unscheduled = validate_campaign_update(values)
+    assert unscheduled["start_date"] is None
+    assert unscheduled["end_date"] is None
+
+
+@pytest.mark.parametrize(
+    ("dates", "message"),
+    [
+        ({"start_date": "2026-02-30"}, "valid date"),
+        ({"start_date": "15/12/2026"}, "YYYY-MM-DD"),
+        (
+            {"start_date": "2026-12-31", "end_date": "2026-12-30"},
+            "on or after start date",
+        ),
+    ],
+)
+def test_campaign_validation_rejects_invalid_schedule_dates(dates, message):
+    with pytest.raises(ValueError, match=message):
+        validate_campaign_update({
+            "name": "Invalid schedule",
+            "description": "A campaign with invalid dates.",
+            "country": "Nigeria",
+            "geographic_scope": "Nigeria",
+            "topic": "musicians",
+            "task_types": ["missing_birthdate"],
+            **dates,
+        })
+
+
+def test_campaign_edit_topic_selector_only_lists_supported_topics(client):
+    sign_in(client, "Trusted Editor")
+
+    form = client.get("/campaigns/manage/nigerian_musicians/edit")
+
+    assert form.status_code == 200
+    assert b'<option value="" disabled' in form.data
+    assert b">All topics<" not in form.data
+    assert b'value="musicians"' in form.data
+
+
+def test_campaign_edit_rejects_an_unsupported_topic(client):
+    sign_in(client, "Trusted Editor")
+    client.get("/campaigns/manage/nigerian_musicians/edit")
+
+    response = client.post(
+        "/campaigns/manage/nigerian_musicians/edit",
+        data={
+            "csrf_token": _csrf_token(client),
+            "revision": "1",
+            "name": "Nigerian Musicians",
+            "description": "Campaign description.",
+            "country": "Nigeria",
+            "geographic_scope": "Nigeria",
+            "topic": "unsupported_topic",
+            "task_types": ["missing_birthdate"],
+        },
+    )
+
+    assert response.status_code == 400
+    assert b"Select a supported topic." in response.data
+
+
 def test_maintainer_can_publish_a_valid_draft_campaign(client, temp_db):
     sign_in(client, "Trusted Editor")
     client.get("/campaigns/manage")
@@ -285,6 +382,23 @@ def test_maintainer_can_publish_a_valid_draft_campaign(client, temp_db):
     campaign = next(item for item in public if item["id"] == "politicians_cleanup")
     assert campaign["status"] == "published"
     assert client.get("/campaigns/politicians_cleanup").status_code == 200
+
+    conn = sqlite3.connect(temp_db)
+    stored = conn.execute(
+        "SELECT status, is_published FROM campaigns "
+        "WHERE id = 'politicians_cleanup'"
+    ).fetchone()
+    history = conn.execute(
+        "SELECT action, actor_username, changed_at "
+        "FROM campaign_publication_history "
+        "WHERE campaign_id = 'politicians_cleanup' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    conn.close()
+
+    assert stored == ("published", 1)
+    assert history[0] == "published"
+    assert history[1] == "Trusted Editor"
+    assert history[2]
 
 
 def test_campaign_preview_is_maintainer_only_and_not_indexed(client):
@@ -359,6 +473,9 @@ def test_maintainer_can_save_a_private_campaign_draft(client, temp_db):
     assert b'name="image_url"' in form.data
     assert b"upload.wikimedia.org" in form.data
     assert b"1200 x 400" in form.data
+    assert b'name="start_date" type="date"' in form.data
+    assert b'name="end_date" type="date"' in form.data
+    assert b"end date remains active through that day" in form.data
 
     response = client.post(
         "/campaigns/manage/new",
@@ -368,6 +485,8 @@ def test_maintainer_can_save_a_private_campaign_draft(client, temp_db):
             "description": "A draft campaign for Nigerian musicians.",
             "country": "Nigeria",
             "geographic_scope": "Nigeria",
+            "start_date": "2026-01-01",
+            "end_date": "9999-12-31",
             "image_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a9/Example.jpg/1200px-Example.jpg",
             "topic": "musicians",
             "task_types": ["missing_birthdate"],
@@ -389,8 +508,8 @@ def test_maintainer_can_save_a_private_campaign_draft(client, temp_db):
 
     conn = sqlite3.connect(temp_db)
     campaign = conn.execute(
-        "SELECT name, status, is_published, updated_by, revision, image_url "
-        "FROM campaigns WHERE id = 'new_draft_campaign'"
+        "SELECT name, status, is_published, updated_by, revision, image_url, "
+        "start_date, end_date FROM campaigns WHERE id = 'new_draft_campaign'"
     ).fetchone()
     task_types = conn.execute(
         "SELECT task_type FROM campaign_task_types "
@@ -404,6 +523,8 @@ def test_maintainer_can_save_a_private_campaign_draft(client, temp_db):
         "Trusted Editor",
         1,
         "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a9/Example.jpg/1200px-Example.jpg",
+        "2026-01-01",
+        "9999-12-31",
     )
     assert task_types == [("missing_birthdate",)]
 
@@ -568,3 +689,71 @@ def test_campaign_preview_shows_configured_banner(client):
     assert b'campaign-image-frame' in response.data
     assert b'https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg' in response.data
     assert b'Campaign banner for Preview name' in response.data
+
+
+def test_campaign_edit_form_loads_current_saved_values(client, temp_db):
+    sign_in(client, "Trusted Editor")
+    assert client.get("/campaigns/manage/nigerian_musicians/edit").status_code == 200
+    conn = sqlite3.connect(temp_db)
+    conn.execute(
+        """
+        UPDATE campaigns
+        SET name = ?, description = ?, geographic_scope = ?,
+            start_date = ?, end_date = ?, image_url = ?,
+            is_published = 0, status = 'unpublished'
+        WHERE id = 'nigerian_musicians'
+        """,
+        (
+            "Saved Campaign Title",
+            "Saved campaign description.",
+            "West Africa focus",
+            "2026-03-01",
+            "2026-04-15",
+            "https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    response = client.get("/campaigns/manage/nigerian_musicians/edit")
+
+    assert response.status_code == 200
+    assert b'value="Saved Campaign Title"' in response.data
+    assert b"Saved campaign description." in response.data
+    assert b'value="West Africa focus"' in response.data
+    assert b'value="2026-03-01"' in response.data
+    assert b'value="2026-04-15"' in response.data
+    assert (
+        b'value="https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg"'
+        in response.data
+    )
+    assert b'value="missing_birthdate"' in response.data
+    assert b'name="revision" value="1"' in response.data
+
+
+def test_campaign_edit_form_has_clear_not_found_handling(client):
+    sign_in(client, "Trusted Editor")
+
+    missing = client.get("/campaigns/manage/campaign_that_does_not_exist/edit")
+
+    assert missing.status_code == 404
+
+
+def test_campaign_edit_rejects_post_without_csrf_token(client):
+    sign_in(client, "Trusted Editor")
+    client.get("/campaigns/manage/nigerian_musicians/edit")
+
+    response = client.post(
+        "/campaigns/manage/nigerian_musicians/edit",
+        data={
+            "revision": "1",
+            "name": "Should not save",
+            "description": "Missing CSRF token.",
+            "country": "Nigeria",
+            "geographic_scope": "Nigeria",
+            "topic": "musicians",
+            "task_types": ["missing_birthdate"],
+        },
+    )
+
+    assert response.status_code == 400

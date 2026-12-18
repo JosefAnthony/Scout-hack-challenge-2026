@@ -4,6 +4,7 @@ from pathlib import Path
 
 from database.seed_campaigns import seed_campaigns
 from services.campaigns import (
+    get_campaign_by_id,
     get_campaign_country_label,
     get_campaign_country_options,
     get_campaigns,
@@ -18,6 +19,8 @@ def test_campaign_import_is_repeatable_and_preserves_seed_configuration(temp_db)
     with (ROOT / "data" / "seed_campaigns.json").open(encoding="utf-8") as seed_file:
         expected = json.load(seed_file)
 
+    for campaign in expected:
+        campaign["event"] = None
     first_import = get_campaigns()
     assert first_import == expected
 
@@ -104,3 +107,44 @@ def test_campaign_validation_saves_stable_country_identifier(temp_db):
 
     assert validate_campaign_update(values)["country"] == "Q1033"
     assert validate_campaign_update({**values, "country": "all"})["country"] == "ALL"
+
+
+def test_get_campaign_by_id_returns_complete_campaign(temp_db):
+    expected = next(
+        campaign
+        for campaign in get_campaigns(include_unpublished=True)
+        if campaign["id"] == "nigerian_musicians"
+    )
+
+    campaign = get_campaign_by_id("nigerian_musicians", include_unpublished=True)
+
+    assert campaign == expected
+    assert campaign["name"] == "Nigerian Musicians"
+    assert campaign["task_types"] == ["missing_genre", "missing_birthdate"]
+    assert campaign["revision"] == 1
+    assert "event" in campaign
+    assert "start_date" in campaign
+    assert "end_date" in campaign
+    assert "image_url" in campaign
+
+
+def test_get_campaign_by_id_returns_none_for_missing_campaign(temp_db):
+    assert get_campaign_by_id("campaign_that_does_not_exist") is None
+    assert get_campaign_by_id("campaign_that_does_not_exist", include_unpublished=True) is None
+    assert get_campaign_by_id("") is None
+
+
+def test_get_campaign_by_id_respects_publication_state(temp_db):
+    get_campaigns(include_unpublished=True)
+    conn = sqlite3.connect(temp_db)
+    conn.execute(
+        "UPDATE campaigns SET is_published = 0, status = 'unpublished' "
+        "WHERE id = 'nigerian_musicians'"
+    )
+    conn.commit()
+    conn.close()
+
+    assert get_campaign_by_id("nigerian_musicians") is None
+    hidden = get_campaign_by_id("nigerian_musicians", include_unpublished=True)
+    assert hidden is not None
+    assert hidden["is_published"] is False

@@ -2,7 +2,21 @@ import csv
 import logging
 import os
 import secrets
-from flask import Flask, abort, jsonify, render_template, request, session
+from io import StringIO
+
+from flask import (
+    Flask,
+    abort,
+    flash,
+    jsonify,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask_cors import CORS
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -10,24 +24,35 @@ from database.db import ensure_schema
 from routes.auth import auth_routes, fetch_wikidata_editcount
 from routes.contributions import contributions_routes
 from routes.language import language_routes
+from routes.task_detail import task_detail_routes
 from routes.tasks import task_routes
 from services.campaign_analytics import (
     get_campaign_analytics_report,
     record_campaign_view,
 )
 from services.campaigns import (
+    campaign_filter_options,
     create_campaign,
+    get_campaign_by_id,
     get_campaign_country_label,
     get_campaign_country_options,
     get_campaign_publication_history,
     get_campaigns,
     get_campaign_task_estimate,
     is_campaign_maintainer,
+    preview_campaign_tasks,
     set_campaign_publication,
     update_campaign,
+    validate_campaign_filters,
     validate_campaign_update,
 )
+from services.feature_flags import (
+    inline_editing_available,
+    inline_editing_enabled,
+    read_only_mode,
+)
 from services.preferences_service import get_preferences, DEFAULT_PREFERENCES
+from services.task_edit_service import inline_edit_csrf_token
 from services.property_catalog import (
     get_property,
     get_topic,
@@ -35,7 +60,9 @@ from services.property_catalog import (
     property_descriptions,
     property_options,
     task_labels,
+    topic_metadata,
     topic_options,
+    PROPERTIES,
 )
 
 logging.basicConfig(
@@ -77,11 +104,16 @@ def handle_request_too_large(error):
     if request.content_length and request.content_length > app.config["MAX_CONTENT_LENGTH"]:
         return 
         jsonify(error="Request body is too large."), 400
+        request.content_length
+        and request.content_length > app.config["MAX_CONTENT_LENGTH"]
+    ):
+        return jsonify(error="Request body is too large."), 400
 
 
 @app.errorhandler(RequestEntityTooLarge)
 def handle_request_too_large(error):
     return jsonify(error="Request body is too large."), 400
+
 
 CORS(app)
 
@@ -112,16 +144,19 @@ app.register_blueprint(task_routes, url_prefix="/api/tasks")
 app.register_blueprint(auth_routes)
 app.register_blueprint(contributions_routes)
 app.register_blueprint(language_routes)
+app.register_blueprint(task_detail_routes)
 
 
 @app.context_processor
 def inject_property_catalog():
     return {
         "topic_options": topic_options(),
+        "topic_metadata_json": topic_metadata(),
         "property_options": property_options(),
         "property_topics_json": property_applicability_map(),
         "property_descriptions": property_descriptions(),
         "task_labels_json": task_labels(),
+        "property_catalog": {k: {"description": v.description} for k, v in PROPERTIES.items()},
     }
 
 
@@ -144,6 +179,15 @@ def load_preferences_for_signed_in_user():
     user = session.get("user")
     if user and not session.get("preferences"):
         session["preferences"] = _load_user_preferences(user)
+
+
+@app.context_processor
+def inject_inline_edit_flags():
+    return {
+        "inline_editing_enabled": inline_editing_enabled(),
+        "inline_editing_available": inline_editing_available(),
+        "read_only_mode": read_only_mode(),
+    }
 
 
 @app.context_processor
@@ -175,12 +219,37 @@ def inject_current_user():
 
 @app.route("/")
 def home():
-    return render_template("index.html")
+    return render_template(
+        "index.html",
+        inline_edit_csrf_token=inline_edit_csrf_token(),
+    )
 
 
-@app.route("/campaigns")
+@app.route("/campaigns", methods=["GET"])
 def campaigns():
-    return render_template("campaigns.html")
+    public_campaigns = get_campaigns()
+    try:
+        topic, scope = validate_campaign_filters(
+            request.args.get("topic"),
+            request.args.get("scope"),
+            public_campaigns,
+        )
+    except ValueError as exc:
+        abort(400, description=str(exc))
+
+    filter_options = campaign_filter_options(public_campaigns)
+    return render_template(
+        "campaigns.html",
+        campaign_topic_options=filter_options["topics"],
+        campaign_scope_options=filter_options["scopes"],
+        campaign_filters={"topic": topic, "scope": scope},
+    )
+
+
+@app.route("/events")
+def event_landing():
+    campaigns = get_campaigns(status="published")
+    return render_template("event_landing.html", campaigns=campaigns)
 
 
 def _require_campaign_maintainer():
@@ -214,6 +283,51 @@ def _validate_campaign_csrf():
         submitted_token, expected_token
     ):
         abort(400, description="Invalid campaign-management token")
+
+
+def _campaign_form_values():
+    return {
+        "name": request.form.get("name", ""),
+        "description": request.form.get("description", ""),
+        "country": request.form.get("country", ""),
+        "geographic_scope": request.form.get("geographic_scope", ""),
+        "start_date": request.form.get("start_date", ""),
+        "end_date": request.form.get("end_date", ""),
+        "image_url": request.form.get("image_url", ""),
+        "topic": request.form.get("topic", ""),
+        "task_types": request.form.getlist("task_types"),
+    }
+
+
+def _campaign_preview_json(payload, status_code):
+    response = jsonify(payload)
+    response.status_code = status_code
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    return response
+
+
+@app.route("/campaigns/manage/tasks-preview", methods=["POST"])
+def campaign_tasks_preview():
+    _, response = _require_campaign_maintainer()
+    if response is not None:
+        return response
+
+    _validate_campaign_csrf()
+    try:
+        preview = preview_campaign_tasks(_campaign_form_values())
+    except ValueError as exc:
+        return _campaign_preview_json(
+            {
+                "status": "error",
+                "message": str(exc),
+                "tasks": [],
+            },
+            400,
+        )
+
+    status_code = 502 if preview["status"] == "error" else 200
+    return _campaign_preview_json(preview, status_code)
 
 
 @app.route("/campaigns/manage")
@@ -290,6 +404,8 @@ def create_campaign_form():
         "description": "",
         "country": "",
         "geographic_scope": "",
+        "start_date": "",
+        "end_date": "",
         "image_url": "",
         "topic": "",
         "task_types": [],
@@ -309,6 +425,8 @@ def create_campaign_form():
         "description": request.form.get("description", ""),
         "country": request.form.get("country", ""),
         "geographic_scope": request.form.get("geographic_scope", ""),
+        "start_date": request.form.get("start_date", ""),
+        "end_date": request.form.get("end_date", ""),
         "image_url": request.form.get("image_url", ""),
         "topic": request.form.get("topic", ""),
         "task_types": request.form.getlist("task_types"),
@@ -353,8 +471,7 @@ def edit_campaign(campaign_id):
     if response is not None:
         return response
 
-    campaigns = get_campaigns(include_unpublished=True)
-    campaign = next((item for item in campaigns if item["id"] == campaign_id), None)
+    campaign = get_campaign_by_id(campaign_id, include_unpublished=True)
     if campaign is None:
         abort(404)
 
@@ -377,6 +494,8 @@ def edit_campaign(campaign_id):
         "description": request.form.get("description", ""),
         "country": request.form.get("country", ""),
         "geographic_scope": request.form.get("geographic_scope", ""),
+        "start_date": request.form.get("start_date", ""),
+        "end_date": request.form.get("end_date", ""),
         "image_url": request.form.get("image_url", ""),
         "topic": request.form.get("topic", ""),
         "task_types": request.form.getlist("task_types"),
@@ -394,10 +513,9 @@ def edit_campaign(campaign_id):
     if result is None:
         abort(404)
     if result["status"] == "stale":
-        current = next(
-            item for item in get_campaigns(include_unpublished=True)
-            if item["id"] == campaign_id
-        )
+        current = get_campaign_by_id(campaign_id, include_unpublished=True)
+        if current is None:
+            abort(404)
         return render_template(
             "campaign_edit.html",
             campaign=current,
@@ -474,6 +592,8 @@ def preview_campaign(campaign_id):
         "description": request.form.get("description", ""),
         "country": request.form.get("country", ""),
         "geographic_scope": request.form.get("geographic_scope", ""),
+        "start_date": request.form.get("start_date", ""),
+        "end_date": request.form.get("end_date", ""),
         "image_url": request.form.get("image_url", ""),
         "topic": request.form.get("topic", ""),
         "task_types": request.form.getlist("task_types"),

@@ -2,27 +2,27 @@
 <div class="account">
     <a class="user-chip"
        href="https://www.wikidata.org/wiki/User:{{ current_user.username|replace(' ', '_')|urlencode }}"
-       target="_blank" rel="noopener" title="Your Wikidata user page">
+       target="_blank" rel="noopener" title="{{ t('scout-account-user-page') }}">
         <span class="avatar" aria-hidden="true">{{ current_user.username[:1]|upper }}</span>
         <span class="user-identity">
             <span class="user-name">{{ current_user.username }}</span>
             <span class="user-edits">
                 {%- if current_user.editcount is not none -%}
-                {{ "{:,}".format(current_user.editcount) }} edit{{ "" if current_user.editcount == 1 else "s" }}
+                {{ t('scout-account-edits-one' if current_user.editcount == 1 else 'scout-account-edits', "{:,}".format(current_user.editcount)) }}
                 {%- else -%}
-                Wikimedia editor
+                {{ t('scout-account-editor') }}
                 {%- endif -%}
             </span>
         </span>
     </a>
     <a class="account-link"
        href="{{ url_for('contributions.contributions') }}"
-       {% if request.endpoint == 'contributions.contributions' %}aria-current="page"{% endif %}>Contributions</a>
+       {% if request.endpoint == 'contributions.contributions' %}aria-current="page"{% endif %}>{{ t('scout-account-contributions') }}</a>
     <form method="post" action="{{ url_for('auth.logout') }}">
-        <button class="link-button" type="submit">Log out</button>
+        <button class="link-button" type="submit">{{ t('scout-account-logout') }}</button>
     </form>
 </div>
 {% else %}
-<a class="login-button" href="{{ url_for('auth.login', next=request.path) }}">Login</a>
+<a class="login-button" href="{{ url_for('auth.login', next=request.path) }}">{{ t('scout-account-login') }}</a>
 {% endif %}
-<a href="{{ url_for('auth.oauth_help') }}">Why does Scout request Wikimedia access?</a>
+<a href="{{ url_for('auth.oauth_help') }}">{{ t('scout-account-oauth-help') }}</a>

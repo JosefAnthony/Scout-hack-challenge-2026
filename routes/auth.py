@@ -6,6 +6,7 @@ The access token is used once to fetch the profile and is not stored in the
 session - only the public fields needed by the header are kept.
 """
 
+import functools
 import os
 import secrets
 from urllib.parse import urlencode, urlsplit
@@ -71,6 +72,25 @@ def safe_next(value):
     if not value.startswith("/") or value.startswith("//") or "\\" in value:
         return None
     return value
+
+
+def current_path():
+    """Return the current request path with query string for re-login preservation."""
+    return request.full_path.rstrip("?")
+
+
+def require_login(view_func):
+    """Decorator that redirects to login with current path as next if no user session.
+
+    Expired or missing sessions never expose protected data. The original
+    destination is preserved so the user returns after re-authentication.
+    """
+    @functools.wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if not session.get("user"):
+            return redirect(url_for("auth.login", next=current_path()))
+        return view_func(*args, **kwargs)
+    return wrapped
 
 
 def post_login_target(next_path):

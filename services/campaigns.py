@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from contextlib import closing
@@ -6,21 +7,40 @@ from urllib.parse import urlsplit
 
 from database.db import ensure_schema, get_connection
 from database.seed_campaigns import seed_campaigns
-from services.cache_service import count_pool_tasks, make_search_key
+from services import campaign_lifecycle, task_search
+from services.cache_service import count_combo_tasks_detailed, count_pool_tasks, make_search_key
+from services.campaign_dates import normalize_campaign_dates
 from services.contributions import (
     MAX_PAGES,
     PAGE_LIMIT,
     fetch_contributions,
 )
 from services.country_service import ALL_COUNTRIES, get_countries, resolve_country
-from services.property_catalog import campaign_task_types_are_valid
-from services.sparql_builder import supports_all_countries
+from services.property_catalog import campaign_task_types_are_valid, get_topic
+from services.sparql_builder import QUERY_LIMIT, supports_all_countries
+from utils.fetcher import FetchError
 
 
-VALID_CAMPAIGN_STATUSES = ("draft", "published", "unpublished", "archived")
+VALID_CAMPAIGN_STATUSES = campaign_lifecycle.STATES
+CAMPAIGN_TEXT_FIELD_LIMITS = {
+    "name": 120,
+    "description": 1000,
+    "country": 100,
+    "geographic_scope": 120,
+    "topic": 80,
+}
 CAMPAIGN_ACTIVITY_WINDOW_DAYS = 90
+MAX_CAMPAIGN_EVENT_LENGTH = 120
 CAMPAIGN_ACTIVITY_VISIT_LIMIT = 500
 CAMPAIGN_ACTIVITY_CONTRIBUTION_LIMIT = PAGE_LIMIT * MAX_PAGES
+MAX_CAMPAIGN_TASK_PREVIEW = 5
+
+logger = logging.getLogger(__name__)
+
+
+def search_tasks(resolved_country, topic, task_type, limit):
+    """Call the shared task engine through one replaceable service seam."""
+    return task_search.search_tasks(resolved_country, topic, task_type, limit)
 
 
 def get_campaign_country_options(selected=None, include_all=True):
@@ -63,8 +83,13 @@ def get_campaigns(status=None, search=None, include_unpublished=False):
         rows = conn.execute(
             f"""
             SELECT c.id, c.name, c.description, c.country, c.geographic_scope,
-                   c.topic, c.image_url, c.status, c.is_published, c.updated_at, c.updated_by,
-                   c.revision, t.task_type
+                   c.topic, c.event, c.start_date, c.end_date, c.image_url, c.status,
+                   c.is_published, c.updated_at, c.updated_by,
+                   c.revision, t.task_type,
+                   EXISTS(
+                       SELECT 1 FROM campaign_publication_history AS h
+                       WHERE h.campaign_id = c.id
+                   ) AS has_publication_history
             FROM campaigns AS c
             LEFT JOIN campaign_task_types AS t ON t.campaign_id = c.id
             {" " if include_unpublished else "WHERE c.is_published = 1"}
@@ -76,6 +101,12 @@ def get_campaigns(status=None, search=None, include_unpublished=False):
     for row in rows:
         campaign = campaigns_by_id.get(row["id"])
         if campaign is None:
+            campaign_status = row["status"]
+            if campaign_status not in VALID_CAMPAIGN_STATUSES:
+                campaign_status = campaign_lifecycle.derive_campaign_state(
+                    is_published=bool(row["is_published"]),
+                    has_publication_history=bool(row["has_publication_history"]),
+                )
             campaign = {
                 "id": row["id"],
                 "name": row["name"],
@@ -83,8 +114,11 @@ def get_campaigns(status=None, search=None, include_unpublished=False):
                 "country": row["country"],
                 "geographic_scope": row["geographic_scope"],
                 "topic": row["topic"],
+                "event": row["event"],
+                "start_date": row["start_date"],
+                "end_date": row["end_date"],
                 "image_url": row["image_url"],
-                "status": row["status"],
+                "status": campaign_status,
                 "task_types": [],
             }
             if include_unpublished:
@@ -97,8 +131,7 @@ def get_campaigns(status=None, search=None, include_unpublished=False):
             campaign["task_types"].append(row["task_type"])
 
     campaigns = list(campaigns_by_id.values())
-    if not campaign_task_types_are_valid(campaigns):
-        raise ValueError("A campaign uses a task type that is not applicable")
+    validate_campaign_records(campaigns)
 
     if status in VALID_CAMPAIGN_STATUSES:
         campaigns = [campaign for campaign in campaigns if campaign["status"] == status]
@@ -111,6 +144,185 @@ def get_campaigns(status=None, search=None, include_unpublished=False):
             or search_text in campaign["description"].casefold()
         ]
     return campaigns
+
+
+def validate_campaign_records(campaigns):
+    """Reject malformed stored campaign metadata before API or UI use."""
+    for campaign in campaigns:
+        if not isinstance(campaign, dict):
+            raise ValueError("Campaign data contains invalid metadata.")
+        campaign_id = campaign.get("id")
+        if (
+            not isinstance(campaign_id, str)
+            or not campaign_id.strip()
+            or campaign_id != campaign_id.strip()
+        ):
+            raise ValueError("Campaign data contains invalid metadata.")
+        for field, max_length in CAMPAIGN_TEXT_FIELD_LIMITS.items():
+            value = campaign.get(field)
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or value != value.strip()
+                or len(value) > max_length
+            ):
+                raise ValueError("Campaign data contains invalid metadata.")
+        event = campaign.get("event")
+        if event is not None and (
+            not isinstance(event, str)
+            or not event.strip()
+            or event != event.strip()
+            or len(event) > MAX_CAMPAIGN_EVENT_LENGTH
+        ):
+            raise ValueError("Campaign data contains invalid event metadata.")
+        task_types = campaign.get("task_types")
+        if (
+            not isinstance(task_types, list)
+            or not task_types
+            or any(not isinstance(task_type, str) for task_type in task_types)
+        ):
+            raise ValueError("Campaign data contains invalid metadata.")
+        try:
+            normalize_campaign_dates(
+                campaign.get("start_date"),
+                campaign.get("end_date"),
+            )
+        except ValueError as exc:
+            raise ValueError(
+                "Campaign data contains invalid schedule dates."
+            ) from exc
+
+    if not campaign_task_types_are_valid(campaigns):
+        raise ValueError("A campaign uses a task type that is not applicable")
+
+
+def validate_campaign_filters(topic, scope, campaigns):
+    """Return canonical selections only when they match available metadata."""
+    if topic is not None and not isinstance(topic, str):
+        raise ValueError("Unsupported campaign topic filter.")
+    if scope is not None and not isinstance(scope, str):
+        raise ValueError("Unsupported campaign geographic scope filter.")
+    topic = topic.strip() if topic else None
+    scope = scope.strip() if scope else None
+
+    topics = {campaign["topic"] for campaign in campaigns}
+    scopes = {campaign["geographic_scope"] for campaign in campaigns}
+    if topic and topic not in topics:
+        raise ValueError("Unsupported campaign topic filter.")
+    if scope and scope not in scopes:
+        raise ValueError("Unsupported campaign geographic scope filter.")
+    return topic, scope
+
+
+def _campaign_topic_label(topic):
+    definition = get_topic(topic)
+    if definition:
+        return definition.label
+    if topic == "all":
+        return "All topics"
+    return topic
+
+
+def campaign_filter_options(campaigns):
+    topics = sorted(
+        {campaign["topic"] for campaign in campaigns},
+        key=lambda topic: _campaign_topic_label(topic).casefold(),
+    )
+    scopes = sorted(
+        {campaign["geographic_scope"] for campaign in campaigns},
+        key=str.casefold,
+    )
+    return {
+        "topics": [
+            (topic, _campaign_topic_label(topic)) for topic in topics
+        ],
+        "scopes": scopes,
+    }
+
+
+def filter_campaigns(campaigns, topic=None, scope=None, available_campaigns=None):
+    topic, scope = validate_campaign_filters(
+        topic,
+        scope,
+        available_campaigns if available_campaigns is not None else campaigns,
+    )
+    return [
+        campaign
+        for campaign in campaigns
+        if (topic is None or campaign["topic"] == topic)
+        and (scope is None or campaign["geographic_scope"] == scope)
+    ]
+
+
+def get_campaign_by_id(campaign_id, include_unpublished=False):
+    """Return one campaign by its stable ID, or None when unavailable."""
+    ensure_schema()
+    if not isinstance(campaign_id, str) or not campaign_id.strip():
+        return None
+
+    with closing(get_connection()) as conn:
+        has_campaigns = conn.execute(
+            "SELECT EXISTS(SELECT 1 FROM campaigns)"
+        ).fetchone()[0]
+    if not has_campaigns:
+        seed_campaigns()
+
+    with closing(get_connection()) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT c.id, c.name, c.description, c.country, c.geographic_scope,
+                   c.topic, c.event, c.start_date, c.end_date, c.image_url,
+                   c.status, c.is_published, c.updated_at, c.updated_by,
+                   c.revision, t.task_type,
+                   EXISTS(
+                       SELECT 1 FROM campaign_publication_history AS h
+                       WHERE h.campaign_id = c.id
+                   ) AS has_publication_history
+            FROM campaigns AS c
+            LEFT JOIN campaign_task_types AS t ON t.campaign_id = c.id
+            WHERE c.id = ?
+            {"AND c.is_published = 1" if not include_unpublished else ""}
+            ORDER BY t.position
+            """,
+            (campaign_id,),
+        ).fetchall()
+
+    if not rows:
+        return None
+
+    row = rows[0]
+    campaign_status = row["status"]
+    if campaign_status not in VALID_CAMPAIGN_STATUSES:
+        campaign_status = campaign_lifecycle.derive_campaign_state(
+            is_published=bool(row["is_published"]),
+            has_publication_history=bool(row["has_publication_history"]),
+        )
+    campaign = {
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"],
+        "country": row["country"],
+        "geographic_scope": row["geographic_scope"],
+        "topic": row["topic"],
+        "event": row["event"],
+        "start_date": row["start_date"],
+        "end_date": row["end_date"],
+        "image_url": row["image_url"],
+        "status": campaign_status,
+        "task_types": [
+            item["task_type"]
+            for item in rows
+            if item["task_type"] is not None
+        ],
+    }
+    if include_unpublished:
+        campaign["is_published"] = bool(row["is_published"])
+        campaign["updated_at"] = row["updated_at"]
+        campaign["updated_by"] = row["updated_by"]
+        campaign["revision"] = row["revision"]
+
+    validate_campaign_records([campaign])
+    return campaign
 
 
 def get_campaign_task_estimate(campaign):
@@ -126,6 +338,95 @@ def get_campaign_task_estimate(campaign):
         for task_type in campaign["task_types"]
     )
     return estimate if estimate else None
+
+
+def get_campaign_task_counts(campaign):
+    """Return available, completed, and unresolved task counts for a campaign.
+
+    Available = total tasks in the campaign cache (completed + unresolved)
+    Completed = tasks with resolved_at not null
+    Unresolved = tasks with resolved_at null (open tasks)
+
+    Returns a dict with keys: available, completed, unresolved.
+    If the campaign country cannot be resolved, returns zeros.
+    """
+    resolved = resolve_country(campaign["country"])
+    if not resolved:
+        return {"available": 0, "completed": 0, "unresolved": 0}
+
+    total_available = 0
+    total_completed = 0
+    total_unresolved = 0
+
+    for task_type in campaign["task_types"]:
+        combo_key = make_search_key(resolved["name"], campaign["topic"], task_type)
+        counts = count_combo_tasks_detailed(combo_key)
+        total_available += counts["available"]
+        total_completed += counts["completed"]
+        total_unresolved += counts["unresolved"]
+
+    return {
+        "available": total_available,
+        "completed": total_completed,
+        "unresolved": total_unresolved,
+    }
+
+
+def preview_campaign_tasks(configuration, limit=MAX_CAMPAIGN_TASK_PREVIEW):
+    """Return a small, read-only sample using the shared task search engine."""
+    changes = validate_campaign_update(configuration)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("Preview limit must be a positive integer.")
+    preview_limit = min(limit, MAX_CAMPAIGN_TASK_PREVIEW)
+    resolved = resolve_country(changes["country"])
+    if not resolved:
+        raise ValueError("Campaign country could not be resolved.")
+
+    tasks = []
+    seen = set()
+    try:
+        for task_type in changes["task_types"]:
+            remaining = preview_limit - len(tasks)
+            if remaining <= 0:
+                break
+            batch = search_tasks(
+                resolved,
+                changes["topic"],
+                task_type,
+                min(remaining, QUERY_LIMIT),
+            )
+            for task in batch:
+                key = (task["qid"], task["taskType"])
+                if key not in seen:
+                    seen.add(key)
+                    tasks.append(task)
+                    if len(tasks) == preview_limit:
+                        break
+    except FetchError:
+        logger.exception("Wikidata task preview failed")
+        return {
+            "status": "error",
+            "message": (
+                "Wikidata is temporarily unavailable. Please try the task "
+                "preview again."
+            ),
+            "tasks": [],
+        }
+
+    if not tasks:
+        return {
+            "status": "empty",
+            "message": (
+                "No open tasks currently match this campaign configuration. "
+                "Try again later or adjust the campaign filters."
+            ),
+            "tasks": [],
+        }
+    return {
+        "status": "ready",
+        "message": f"Showing {len(tasks)} matching task examples.",
+        "tasks": tasks,
+    }
 
 
 def get_campaign_activity_window():
@@ -267,15 +568,8 @@ def get_campaign_country_label(value):
 
 
 def validate_campaign_update(values):
-    text_fields = {
-        "name": 120,
-        "description": 1000,
-        "country": 100,
-        "geographic_scope": 120,
-        "topic": 80,
-    }
     cleaned = {}
-    for field, max_length in text_fields.items():
+    for field, max_length in CAMPAIGN_TEXT_FIELD_LIMITS.items():
         value = values.get(field)
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field.replace('_', ' ').capitalize()} is required.")
@@ -286,6 +580,9 @@ def validate_campaign_update(values):
                 f"{max_length} characters or fewer."
             )
         cleaned[field] = value
+
+    if not get_topic(cleaned["topic"]):
+        raise ValueError("Select a supported topic.")
 
     image_url = values.get("image_url", "")
     if image_url is None:
@@ -319,6 +616,10 @@ def validate_campaign_update(values):
                 "hosted on upload.wikimedia.org."
             )
     cleaned["image_url"] = image_url or None
+    cleaned["start_date"], cleaned["end_date"] = normalize_campaign_dates(
+        values.get("start_date"),
+        values.get("end_date"),
+    )
 
     task_types = values.get("task_types")
     if not isinstance(task_types, (list, tuple)):
@@ -374,8 +675,9 @@ def create_campaign(changes, creator):
                 """
                 INSERT INTO campaigns (
                     id, name, description, country, geographic_scope, topic,
-                    image_url, status, is_published, position, updated_at, updated_by, revision
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, 1)
+                    start_date, end_date, image_url, status, is_published,
+                    position, updated_at, updated_by, revision
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, 1)
                 """,
                 (
                     campaign_id,
@@ -384,6 +686,8 @@ def create_campaign(changes, creator):
                     changes["country"],
                     changes["geographic_scope"],
                     changes["topic"],
+                    changes.get("start_date"),
+                    changes.get("end_date"),
                     changes.get("image_url"),
                     position,
                     created_at,
@@ -421,12 +725,15 @@ def update_campaign(campaign_id, expected_revision, changes, updater):
                 """
                 UPDATE campaigns
                 SET name = ?, description = ?, country = ?, geographic_scope = ?,
-                    topic = ?, image_url = ?, updated_at = ?, updated_by = ?, revision = ?
+                    topic = ?, start_date = ?, end_date = ?, image_url = ?,
+                    updated_at = ?, updated_by = ?, revision = ?
                 WHERE id = ? AND revision = ?
                 """,
                 (
                     changes["name"], changes["description"], changes["country"],
-                    changes["geographic_scope"], changes["topic"], changes.get("image_url"),
+                    changes["geographic_scope"], changes["topic"],
+                    changes.get("start_date"), changes.get("end_date"),
+                    changes.get("image_url"),
                     updated_at, updater, next_revision, campaign_id, expected_revision,
                 ),
             )

@@ -1,0 +1,323 @@
+{
+  "entities": {
+    "Q1001": {
+      "id": "Q1001",
+      "labels": {
+        "en": {
+          "language": "en",
+          "value": "Ada Example"
+        }
+      },
+      "descriptions": {
+        "en": {
+          "language": "en",
+          "value": "Nigerian musician"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datavalue": {
+                "type": "wikibase-entityid",
+                "value": {
+                  "id": "Q1033"
+                }
+              }
+            },
+            "references": []
+          }
+        ],
+        "P106": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P106",
+              "datavalue": {
+                "type": "wikibase-entityid",
+                "value": {
+                  "id": "Q639669"
+                }
+              }
+            },
+            "references": []
+          }
+        ]
+      }
+    },
+    "Q1002": {
+      "id": "Q1002",
+      "labels": {
+        "en": {
+          "language": "en",
+          "value": "Bola Complete"
+        }
+      },
+      "descriptions": {
+        "en": {
+          "language": "en",
+          "value": "Nigerian singer and songwriter"
+        }
+      },
+      "claims": {
+        "P19": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ],
+        "P27": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ],
+        "P106": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ],
+        "P136": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ],
+        "P569": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ],
+        "P856": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ]
+      }
+    },
+    "Q1003": {
+      "id": "Q1003",
+      "labels": {
+        "en": {
+          "language": "en",
+          "value": "Chidi Draft"
+        }
+      },
+      "descriptions": {},
+      "claims": {
+        "P27": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ],
+        "P106": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ],
+        "P569": [
+          {
+            "references": [
+              {}
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "wdqs": [
+    {
+      "name": "nigeria_musicians_any",
+      "contains": [
+        "wdt:P27 wd:Q1033",
+        "wdt:P106 wd:Q639669",
+        "FILTER(?taskType"
+      ],
+      "bindings": [
+        {
+          "item": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1001"
+          },
+          "topicName": {
+            "type": "literal",
+            "value": "musicians"
+          },
+          "taskType": {
+            "type": "literal",
+            "value": "missing_birthdate"
+          }
+        },
+        {
+          "item": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1003"
+          },
+          "topicName": {
+            "type": "literal",
+            "value": "musicians"
+          },
+          "taskType": {
+            "type": "literal",
+            "value": "missing_description"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nigeria_musicians_missing_birthdate",
+      "contains": [
+        "wdt:P27 wd:Q1033",
+        "wdt:P106 wd:Q639669",
+        "FILTER NOT EXISTS { ?item wdt:P569 ?birthDate. }",
+        "BIND(\"missing_birthdate\" AS ?taskType)"
+      ],
+      "bindings": [
+        {
+          "item": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1001"
+          },
+          "topicName": {
+            "type": "literal",
+            "value": "musicians"
+          },
+          "taskType": {
+            "type": "literal",
+            "value": "missing_birthdate"
+          }
+        },
+        {
+          "item": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1002"
+          },
+          "topicName": {
+            "type": "literal",
+            "value": "musicians"
+          },
+          "taskType": {
+            "type": "literal",
+            "value": "missing_birthdate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nigeria_writers_missing_description",
+      "contains": [
+        "wdt:P27 wd:Q1033",
+        "wdt:P106 wd:Q36180",
+        "FILTER(LANG(?itemDescription) = \"en\")",
+        "BIND(\"missing_description\" AS ?taskType)"
+      ],
+      "bindings": [
+        {
+          "item": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1002"
+          },
+          "topicName": {
+            "type": "literal",
+            "value": "writers"
+          },
+          "taskType": {
+            "type": "literal",
+            "value": "missing_description"
+          }
+        },
+        {
+          "item": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1003"
+          },
+          "topicName": {
+            "type": "literal",
+            "value": "writers"
+          },
+          "taskType": {
+            "type": "literal",
+            "value": "missing_description"
+          }
+        }
+      ]
+    },
+    {
+      "name": "countries",
+      "contains": [
+        "wdt:P31 wd:Q3624078"
+      ],
+      "bindings": [
+        {
+          "country": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1033"
+          },
+          "countryLabel": {
+            "type": "literal",
+            "value": "Nigeria"
+          },
+          "code": {
+            "type": "literal",
+            "value": "NG"
+          },
+          "region": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q15"
+          }
+        },
+        {
+          "country": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q117"
+          },
+          "countryLabel": {
+            "type": "literal",
+            "value": "Ghana"
+          },
+          "code": {
+            "type": "literal",
+            "value": "GH"
+          },
+          "region": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q15"
+          }
+        },
+        {
+          "country": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q114"
+          },
+          "countryLabel": {
+            "type": "literal",
+            "value": "Kenya"
+          },
+          "code": {
+            "type": "literal",
+            "value": "KE"
+          },
+          "region": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q15"
+          }
+        }
+      ]
+    }
+  ]
+}

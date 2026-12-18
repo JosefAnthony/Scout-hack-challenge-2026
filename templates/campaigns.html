@@ -72,6 +72,28 @@
                 </select>
             </div>
         </div>
+        <form class="campaign-filter-form" method="get" action="/campaigns">
+            <div>
+                <label for="campaign-topic-filter">Topic</label>
+                <select id="campaign-topic-filter" name="topic">
+                    <option value=""{% if not campaign_filters.topic %} selected{% endif %}>All topics</option>
+                    {% for value, label in campaign_topic_options %}
+                    <option value="{{ value }}"{% if campaign_filters.topic == value %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="campaign-scope-filter">Geographic scope</label>
+                <select id="campaign-scope-filter" name="scope">
+                    <option value=""{% if not campaign_filters.scope %} selected{% endif %}>All scopes</option>
+                    {% for scope in campaign_scope_options %}
+                    <option value="{{ scope }}"{% if campaign_filters.scope == scope %} selected{% endif %}>{{ scope }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button type="submit">Filter campaigns</button>
+            <a href="/campaigns">Clear filters</a>
+        </form>
         <p id="campaignsStatus" class="section-desc" role="status">Loading campaigns…</p>
         <ul class="campaign-list campaign-list-full" id="campaignList" aria-label="All campaigns"></ul>
     </section>
@@ -89,6 +111,7 @@
 // Labels are derived from the central property catalog.
 const TASK_LABELS = {{ task_labels_json | tojson }};
 const CAMPAIGN_PAGE_SIZE = 10;
+const CAMPAIGN_FILTERS = {{ campaign_filters | tojson }};
 let currentStatusFilter = "all";
 let currentCampaignSearch = "";
 let campaignSearchTimer = null;
@@ -124,6 +147,27 @@ function renderCampaignActivity(activity) {
     </section>`;
 }
 
+function renderCampaignSchedule(campaign) {
+    if (campaign.schedule_status === "expired") {
+        return `<p class="campaign-schedule campaign-schedule--expired" role="status">
+            Expired${campaign.end_date ? ` · Ended ${escapeHtml(campaign.end_date)}` : ""}
+        </p>`;
+    }
+    if (campaign.schedule_status === "upcoming") {
+        return `<p class="campaign-schedule campaign-schedule--upcoming" role="status">
+            Starts ${escapeHtml(campaign.start_date)}
+        </p>`;
+    }
+
+    const dates = [
+        campaign.start_date ? `Starts ${escapeHtml(campaign.start_date)}` : "",
+        campaign.end_date ? `Ends ${escapeHtml(campaign.end_date)}` : ""
+    ].filter(Boolean);
+    return dates.length
+        ? `<p class="campaign-schedule">Active · ${dates.join(" · ")}</p>`
+        : "";
+}
+
 async function showCampaigns() {
     const list = document.getElementById("campaignList");
     const status = document.getElementById("campaignsStatus");
@@ -131,6 +175,8 @@ async function showCampaigns() {
         const params = new URLSearchParams();
         if (currentStatusFilter !== "all") params.set("status", currentStatusFilter);
         if (currentCampaignSearch) params.set("search", currentCampaignSearch);
+        if (CAMPAIGN_FILTERS.topic) params.set("topic", CAMPAIGN_FILTERS.topic);
+        if (CAMPAIGN_FILTERS.scope) params.set("scope", CAMPAIGN_FILTERS.scope);
         const query = params.toString();
         const url = query ? `/api/tasks/campaigns?${query}` : "/api/tasks/campaigns";
         const response = await fetch(url);
@@ -143,6 +189,7 @@ async function showCampaigns() {
                 `<li>${escapeHtml(TASK_LABELS[type] || type.replace(/_/g, " "))}</li>`
             ).join("");
             const activity = renderCampaignActivity(campaign.activity);
+            const schedule = renderCampaignSchedule(campaign);
             const resultsId = `campaign-tasks-${campaign.id}`;
             const statusBadge = campaign.status
                 ? `<span class="badge badge-${escapeHtml(campaign.status)}">${escapeHtml(campaign.status)}</span>`
@@ -154,10 +201,12 @@ async function showCampaigns() {
                         ${statusBadge}
                     </div>
                     <p class="campaign-description">${escapeHtml(campaign.description || "Explore this curated set of Wikidata tasks.")}</p>
+                    ${schedule}
                     <dl class="campaign-facts">
                         <div><dt>Country or region</dt><dd>${escapeHtml(campaign.country_label || campaign.country)}</dd></div>
                         <div><dt>Geographic scope</dt><dd>${escapeHtml(campaign.geographic_scope)}</dd></div>
                         <div><dt>Topic</dt><dd>${escapeHtml(campaign.topic.replace(/_/g, " "))}</dd></div>
+                        ${campaign.event ? `<div><dt>Event</dt><dd>${escapeHtml(campaign.event)}</dd></div>` : ""}
                     </dl>
                     ${activity}
                     <div class="campaign-task-types">
@@ -217,7 +266,7 @@ function renderTask(task) {
         ? `<p class="task-message">${escapeHtml(task.message)}</p>` : "";
     return `<li>
         <div class="task-head">
-            <a class="task-title" href="${escapeHtml(ScoutLabels.wikidataUrl(task))}" data-scout-qid="${escapeHtml(task.qid)}" target="_blank" rel="noopener"${ScoutLabels.titleAttributes(task)}>${escapeHtml(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
+            <a class="task-title" href="${escapeHtml(taskDetailUrl(task))}" data-scout-qid="${escapeHtml(task.qid)}"${ScoutLabels.titleAttributes(task)}>${escapeHtml(task.label)}${ScoutLabels.fallbackBadge(task)}</a>
             <span class="badge badge-${escapeHtml(task.difficulty)}">${escapeHtml(task.difficulty)}</span>
         </div>
         <p class="task-meta">${meta.join(" · ")}</p>
@@ -234,6 +283,16 @@ function formatTaskDate(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return null;
     return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function taskDetailUrl(task) {
+    const params = new URLSearchParams();
+    if (task.label) params.set("label", task.label);
+    if (task.country) params.set("country", task.country);
+    if (task.topic) params.set("topic", task.topic);
+    const query = params.toString();
+    const path = `/tasks/${encodeURIComponent(task.qid)}/${encodeURIComponent(task.taskType)}`;
+    return query ? `${path}?${query}` : path;
 }
 
 function formatRelativeTime(value) {
