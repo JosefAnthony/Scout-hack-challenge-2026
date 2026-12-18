@@ -331,21 +331,49 @@
                     `Reference task guidance saved for ${task.qid}.`
                 )
             },
-            missing_official_website: {
+           missing_official_website: {
                 label: "Official website",
                 form: {
-                    fields: createCommonTaskFields(
-                        "Tell editors what counts as an official website " +
-                        "and how to verify it."
-                    )
+                    fields: [
+                        {
+                            name: "website",
+                            label: "Official website address",
+                            type: "url",
+                            required: true,
+                            help: (
+                                "Enter the full address of the subject's " +
+                                "own website, starting with https://. " +
+                                "Warnings are advice only and will not " +
+                                "stop you from saving."
+                            ),
+                            requiredMessage: (
+                                "Enter the official website address."
+                            )
+                        },
+                        ...createCommonTaskFields(
+                            "Tell editors what counts as an official " +
+                            "website and how to verify it."
+                        )
+                    ]
                 },
-                buildPayload: createTaskPayloadBuilder(
-                    "missing_official_website"
-                ),
+                buildPayload: function buildWebsitePayload(task, values) {
+                    const basePayload = createTaskPayloadBuilder(
+                        "missing_official_website"
+                    )(task, values);
+                    const website = (
+                        typeof values.website === "string"
+                            ? values.website.trim()
+                            : ""
+                    );
+                    return {
+                        ...basePayload,
+                        website: website || null
+                    };
+                },
                 successMessage: task => (
                     `Official website task guidance saved for ${task.qid}.`
                 )
-            },
+            }, 
             missing_place_of_birth: {
                 label: "Place of birth",
                 form: {
