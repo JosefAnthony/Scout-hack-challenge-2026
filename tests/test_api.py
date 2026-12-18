@@ -15,6 +15,8 @@ from services.cache_service import (
     link_combo_tasks,
     make_direct_search_key,
     make_search_key,
+      save_tasks,
+)
     save_search,
     save_tasks,
 )

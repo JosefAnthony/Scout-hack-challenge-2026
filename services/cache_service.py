@@ -373,6 +373,10 @@ def link_combo_tasks(combo_key, task_ids, discovered_at=None):
     conn.commit()
     conn.close()
 
+def get_pool_page(combo_key, cursor=None, limit=20):
+    """Keyset page from the pool, newest discoveries first (no SQL OFFSET)."""
+    limit = max(1, min(int(limit), MAX_CACHE_PAGE_SIZE))   
+ """Keyset page from the pool, newest discoveries first (no SQL OFFSET)."""
 
 def get_pool_page(combo_key, cursor=None, limit=20, difficulty=None):
     """Keyset page from the pool, newest discoveries first (no SQL OFFSET)."""
