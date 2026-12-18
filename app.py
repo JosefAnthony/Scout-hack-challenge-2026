@@ -42,11 +42,37 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s"
 )
-
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
-MAX_QUERY_VALUE_LENGTH = 256
 
+MAX_REQUEST_BODY_BYTES = 16 * 1024
+MAX_QUERY_VALUE_LENGTH = 256
+MAX_QUERY_PARAMETERS = 30
+
+app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BODY_BYTES
+
+
+@app.before_request
+def validate_request_limits():
+    if len(request.args) > MAX_QUERY_PARAMETERS:
+        return jsonify(error="Too many query parameters."), 400
+
+    for key, value in request.args.items(multi=True):
+        if (
+            len(key) > MAX_QUERY_VALUE_LENGTH
+            or len(value) > MAX_QUERY_VALUE_LENGTH
+        ):
+            return jsonify(error="Query parameter is too long."), 400
+
+    if (
+        request.content_length is not None
+        and request.content_length > MAX_REQUEST_BODY_BYTES
+    ):
+        return jsonify(error="Request body is too large."), 400
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def handle_request_too_large(error):
+    return jsonify(error="Request body is too large."), 400
 
 @app.before_request
 def validate_request_limits():
