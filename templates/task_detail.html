@@ -94,6 +94,7 @@
 </footer>
 
 <script src="/static/edit-analytics.js"></script>
+<script>window.ScoutEditMessages = {{ edit_messages | tojson }};</script>
 <script src="/static/task-editor.js"></script>
 <script>
 (function () {
@@ -146,6 +147,16 @@
         "[data-task-detail-edit]"
     );
     if (detailEditTrigger) {
+        document.addEventListener("scout:task-resolved", function () {
+            detailEditTrigger.disabled = true;
+            const note = document.createElement("p");
+            note.className = "task-resolved-note";
+            note.setAttribute("role", "status");
+            note.textContent = (window.ScoutEditMessages || {})[
+                "scout-edit-already-resolved"
+            ] || "Someone else has already completed this task.";
+            detailEditTrigger.insertAdjacentElement("afterend", note);
+        });
         ScoutTaskEditor.mountSingle({
             task: detailTask,
             trigger: detailEditTrigger,

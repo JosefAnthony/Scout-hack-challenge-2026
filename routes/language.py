@@ -13,6 +13,7 @@ from services.i18n import (
     get_language,
     normalize_language,
     resolve_language,
+    messages_with_prefix,
     translate,
 )
 
@@ -76,6 +77,7 @@ def inject_language():
         "ui_language": get_language(code),
         "ui_languages": available_languages(),
         "t": lambda key, *params: translate(key, code, *params),
+        "edit_messages": messages_with_prefix("scout-edit-", code),
     }
 
 

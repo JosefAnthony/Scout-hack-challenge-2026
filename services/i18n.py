@@ -154,6 +154,12 @@ def resolve_language(request) -> str:
     )
 
 
+def messages_with_prefix(prefix: str, language: str) -> dict[str, str]:
+    """Return unescaped messages for scripts, with English filling any gaps."""
+    merged = {**MESSAGES[DEFAULT_LANGUAGE], **MESSAGES.get(language, {})}
+    return {key: text for key, text in merged.items() if key.startswith(prefix)}
+
+
 def translate(key: str, language: str, *params) -> Markup:
     """Return the message ``key`` in ``language`` as safe HTML.
 
